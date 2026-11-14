@@ -2,6 +2,7 @@ import time
 import unittest
 
 from token_meter.domain.agents import (
+    agent_category,
     aggregate_agent_usage,
     build_agent_graph,
     build_agent_groups,
@@ -41,6 +42,11 @@ def agent(agent_id, *, parent_id=None, session_id=None, kind="spawned",
         **extra,
     }
     return row
+
+
+def meter_projection(usage):
+    from token_meter.projections import agent_usage_projection
+    return agent_usage_projection(usage)
 
 
 def session(session_id, *records, project=None):
@@ -470,8 +476,13 @@ class AgentGroupDomainTests(unittest.TestCase):
             "depth": 1,
             "label": "Heisenberg",
             "role": "token_meter_reviewer",
+            "category": "review",
+            "effort": None,
+            "launch": None,
             "model": "model-a",
             "activity_state": "incomplete",
+            "started_at": 10.0,
+            "ended_at": 20.0,
             "last_activity_at": 25.0,
             "tokens": 200,
             "tokens_available": True,
@@ -515,6 +526,57 @@ class AgentGroupDomainTests(unittest.TestCase):
         self.assertEqual(
             [row["id"] for row in many_usage["inventory"]],
             ["child-0003", "child-0002"],
+        )
+
+    def test_agent_category_comes_from_the_role_name_only(self):
+        cases = {
+            "Explore": "explore", "scout": "explore", "researcher": "research",
+            "Plan": "plan", "reviewer": "review", "code-review": "review",
+            "verifier": "test", "ops": "ops", "coder": "code", "worker": "code",
+            "general-purpose": "general", "claude": "general",
+            "communication-manager": "custom", "": "unassigned", None: "unassigned",
+        }
+        for role, expected in cases.items():
+            with self.subTest(role=role):
+                self.assertEqual(agent_category(role), expected)
+        self.assertIsNone(agent_category("reviewer", "root"))
+
+    def test_inventory_and_categories_carry_effort_launch_and_category(self):
+        groups = build_agent_groups([session(
+            "root-session",
+            agent("root", session_id="root-session", kind="root", depth=0),
+            agent("a", parent_id="root", role="Explore", effort="HIGH",
+                  launch="background", cost=1),
+            agent("b", parent_id="root", role="scout", effort="not an effort",
+                  launch="sideways", cost=2),
+            agent("c", parent_id="root", cost=3),
+        )], now=30)
+
+        usage = aggregate_agent_usage(groups, now=30)
+        rows = {row["id"]: row for row in usage["inventory"]}
+
+        self.assertEqual(
+            (rows["a"]["category"], rows["a"]["effort"], rows["a"]["launch"]),
+            ("explore", "high", "background"),
+        )
+        self.assertEqual(
+            (rows["b"]["category"], rows["b"]["effort"], rows["b"]["launch"]),
+            ("explore", None, None),
+        )
+        self.assertEqual(rows["c"]["category"], "unassigned")
+        categories = {row["category"]: row for row in usage["categories"]}
+        self.assertEqual(set(categories), {"explore", "unassigned"})
+        self.assertEqual(categories["explore"]["agents"], 2)
+        self.assertAlmostEqual(categories["explore"]["known_cost"], 3)
+        self.assertEqual(categories["explore"]["complete_agents"], 0)
+        projected = meter_projection(usage)
+        self.assertEqual(
+            {row["category"] for row in projected["categories"]},
+            {"explore", "unassigned"},
+        )
+        self.assertEqual(
+            {row["id"]: row["category"] for row in projected["inventory"]},
+            {"a": "explore", "b": "explore", "c": "unassigned"},
         )
 
     def test_usage_statistics_support_time_runtime_and_kind_scopes(self):

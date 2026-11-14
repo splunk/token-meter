@@ -121,6 +121,15 @@ function agentIdentityPresentation(agent,index){
  if(role)return {primary:role,secondary:label&&label!==role?label:''};
  return {primary:label||`Agent ${index+1}`,secondary:''};
 }
+function subagentCategoryLabels(){return {research:'Research',explore:'Explore / search',plan:'Plan',review:'Review',test:'Verify / test',ops:'Ops',code:'Code',general:'General purpose',custom:'Custom role',unassigned:'No role reported'};}
+function subagentCategoryLabel(category){const key=String(category||'');return key?subagentCategoryLabels()[key]||key:'';}
+function subagentTimestampLabel(seconds){const value=Number(seconds);return Number.isFinite(value)&&value>0?new Date(value*1000).toLocaleString([],{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'}):'--';}
+function subagentCategoryCounts(rows){
+ const counts=new Map();
+ (Array.isArray(rows)?rows:[]).forEach(row=>{const key=String(row?.category||'unassigned');counts.set(key,(counts.get(key)||0)+1);});
+ const order=Object.keys(subagentCategoryLabels());
+ return [...counts.entries()].map(([category,runs])=>({category,runs})).sort((a,b)=>b.runs-a.runs||order.indexOf(a.category)-order.indexOf(b.category));
+}
 function agentDisplayLabel(agent,index){
  return agentIdentityPresentation(agent,index).primary;
 }
@@ -165,7 +174,7 @@ function renderAgentActivity(s){
   const model=agent.model&&agent.model!=='unknown'?agent.model:'model unavailable',state=agent.activity_state||'unknown';
   const tokenValue=agent.tokens_available===true?f(agent.tokens):'--',costValue=agent.cost_available===true?money(agent.cost):'--';
   const share=agent.group_cost_share==null?'--':pct(agent.group_cost_share),workTime=agent.work_time_s==null?'--':durationShort(agent.work_time_s);
-  const secondary=identity.secondary?`${identity.secondary} · `:'',kind=agent.kind==='root'?'session':agent.kind;
+  const secondary=identity.secondary?`${identity.secondary} · `:'',kind=agent.kind==='root'?'session':[subagentCategoryLabel(agent.category)||agent.kind,agent.effort?`${agent.effort} effort`:'',agent.launch].filter(Boolean).join(' · ');
   const destination=agent.navigable&&agent.session_id?` data-agent-session="${esc(agent.session_id)}"`:'';
   const heat=agent.kind==='root'?'':subagentCostHeat(agent.cost,maximumChildCost,agent.cost_available);
   return `<button class="agentRow${selectedRow?' selected':''}" type=button role=treeitem aria-level="${Math.max(1,Number(agent.depth||0)+1)}" aria-selected="${selectedRow?'true':'false'}" style="--agent-depth:${Math.max(0,Number(agent.depth)||0)}" data-agent-id="${esc(agent.id)}"${destination}><span class=agentIdentity><strong><span>${esc(label)}</span></strong><small>${esc(secondary+kind)}</small></span><span class=agentMetric>${esc(model)}</span><span class="agentState ${esc(state)}">${esc(state)}</span><span class=agentMetric>${esc(tokenValue)}</span><span class="agentMetric${heat?' subagentCostHeat':''}"${heat?` style="${heat}" title="Relative child cost in this session"`:''}>${esc(costValue)}</span><span class=agentMetric>${esc(share)}</span><span class=agentMetric>${esc(workTime)}</span></button>`;

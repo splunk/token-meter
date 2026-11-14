@@ -158,7 +158,7 @@ let globalTime=localStorage.getItem('tm_global_time')||DEFAULT_TIME_FILTER_WINDO
 let globalShowChildren=localStorage.getItem('tm_global_children')==='show';
 let childSessionMap=new Map();
 let subagentUsageDimension=localStorage.getItem('tm_subagent_usage_dimension')||'runtimes';
-if(!['runtimes','models','depths','kinds','roles'].includes(subagentUsageDimension))subagentUsageDimension='runtimes';
+if(!['runtimes','models','depths','kinds','roles','categories'].includes(subagentUsageDimension))subagentUsageDimension='runtimes';
 let subagentUsageSort=localStorage.getItem('tm_subagent_usage_sort')||'cost';
 if(!['cost','tokens','agents','output'].includes(subagentUsageSort))subagentUsageSort='cost';
 let subagentView=localStorage.getItem('tm_subagent_view')||'roles';
@@ -169,6 +169,7 @@ let subagentFilters={
  query:localStorage.getItem('tm_subagent_filter_search')||'',
  role:localStorage.getItem('tm_subagent_filter_role')||'',
  kind:localStorage.getItem('tm_subagent_filter_kind')||'',
+ category:localStorage.getItem('tm_subagent_filter_category')||'',
  runtime:localStorage.getItem('tm_subagent_filter_app')||'',
  project:localStorage.getItem('tm_subagent_filter_project')||'',
  model:localStorage.getItem('tm_subagent_filter_model')||'',

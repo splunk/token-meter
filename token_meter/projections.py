@@ -14,7 +14,7 @@ AGENT_FIELDS = (
     "cache_write_tokens", "reasoning_tokens", "tokens", "tokens_available",
     "cost", "cost_available", "executions", "attempts", "retries",
     "failed_attempts", "tool_calls", "work_time_s", "group_cost_share",
-    "navigable", "attention_level",
+    "navigable", "attention_level", "effort", "launch", "category",
 )
 AGENT_TOTAL_FIELDS = (
     "agents", "tokens", "known_tokens", "tokens_available", "cost",
@@ -34,15 +34,15 @@ AGENT_ROLE_ACTIVITY_FIELDS = (
     "complete_agents", "incomplete_agents", "working_agents",
 )
 AGENT_COHORT_IDENTITY_FIELDS = (
-    "id", "runtime", "model", "depth", "kind", "role",
+    "id", "runtime", "model", "depth", "kind", "role", "category",
 )
 MAX_AGENT_USAGE_SCOPES = 768
 MAX_AGENT_USAGE_INVENTORY = 1000
 MAX_AGENT_ROLE_DAYS = 4000
 AGENT_USAGE_INVENTORY_FIELDS = (
     "id", "root_session_id", "project", "runtime", "client", "kind",
-    "depth", "label", "role", "model", "activity_state",
-    "last_activity_at", "tokens", "tokens_available", "cost",
+    "depth", "label", "role", "category", "effort", "launch", "model",
+    "activity_state", "started_at", "ended_at", "last_activity_at", "tokens", "tokens_available", "cost",
     "cost_available", "work_time_s", "executions", "attempts", "retries",
     "failed_attempts", "tool_calls",
 )
@@ -358,7 +358,10 @@ def _agent_usage_body_projection(usage):
         "totals": _agent_totals_projection(usage.get("totals")),
         **{
             key: _agent_cohort_projection(usage.get(key))
-            for key in ("runtimes", "models", "model_runtimes", "depths", "kinds", "roles")
+            for key in (
+                "runtimes", "models", "model_runtimes", "depths", "kinds",
+                "roles", "categories",
+            )
         },
     }
 

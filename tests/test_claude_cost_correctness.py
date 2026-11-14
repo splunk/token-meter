@@ -590,6 +590,58 @@ class ClaudeGroupedDiscoveryTests(unittest.TestCase):
         self.assertNotIn("agent-one", encoded)
         self.assertNotIn("private response", encoded)
 
+    def test_nested_subagent_reports_role_effort_and_launch_from_meta(self):
+        self.adapter.compatibility = meter._claude_compatibility()
+        rows = [
+            assistant("shared", claude_usage(input_tokens=10, output_tokens=1)),
+            assistant(
+                "unique", claude_usage(input_tokens=20, output_tokens=2),
+                "2026-09-07T00:00:01.000Z",
+            ),
+            assistant(
+                "third", claude_usage(input_tokens=5, output_tokens=1),
+                "2026-09-07T00:00:02.000Z",
+            ),
+        ]
+        rows[1]["perTurnEffort"] = "High"
+        rows[2]["perTurnEffort"] = "high"
+        self.nested.write_text("".join(json.dumps(row) + "\n" for row in rows))
+        self.nested.with_suffix(".meta.json").write_text(json.dumps({
+            "agentType": "reviewer",
+            "description": "private task description",
+            "requestShape": "background",
+            "spawnDepth": 1,
+        }))
+        source = self.adapter.discover_legacy(
+            DiscoveryContext(home=str(self.root)),
+        )[0]
+
+        records = self.adapter.summarize_legacy(source)["_agent_records"]
+        root, child = records
+
+        self.assertIsNone(root["role"])
+        self.assertIsNone(root["launch"])
+        self.assertEqual(child["role"], "reviewer")
+        self.assertEqual(child["effort"], "high")
+        self.assertEqual(child["launch"], "background")
+        self.assertNotIn("private task description", repr(records))
+
+    def test_nested_subagent_meta_rejects_prose_roles_and_unknown_launch(self):
+        self.adapter.compatibility = meter._claude_compatibility()
+        self.nested.with_suffix(".meta.json").write_text(json.dumps({
+            "agentType": "Find every place the token is read, then explain it",
+            "requestShape": "sideways",
+        }))
+        source = self.adapter.discover_legacy(
+            DiscoveryContext(home=str(self.root)),
+        )[0]
+
+        child = self.adapter.summarize_legacy(source)["_agent_records"][1]
+
+        self.assertIsNone(child["role"])
+        self.assertIsNone(child["launch"])
+        self.assertIsNone(child["effort"])
+
     def test_nested_components_report_completed_work_time_not_wall_lifespan(self):
         self.adapter.compatibility = meter._claude_compatibility()
         self.main.write_text("".join((

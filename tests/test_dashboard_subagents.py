@@ -18,7 +18,7 @@ const fs=require('fs');
 const page=fs.readFileSync({json.dumps(str(Path(DASHBOARD_PAGE)))},'utf8');
 function extract(name){{let start=page.indexOf(`function ${{name}}(`);if(start<0)throw Error(`missing ${{name}}`);let i=page.indexOf('{{',start),depth=0;for(;i<page.length;i++){{if(page[i]==='{{')depth++;else if(page[i]==='}}'&&--depth===0)return page.slice(start,i+1);}}throw Error(`unclosed ${{name}}`);}}
 eval(extract('agentIdentityPresentation'));
-eval(extract('timeFilterBounds'));eval(extract('filterSubagentInventory'));
+eval(extract('timeFilterBounds'));eval(extract('subagentCategoryLabels'));eval(extract('subagentCategoryLabel'));eval(extract('filterSubagentInventory'));
 const usage={{inventory_count:3,inventory_truncated:false,inventory:[
  {{id:'a',root_session_id:'root-a',project:'/token-meter',runtime:'codex',model:'gpt',role:'token_meter_reviewer',label:'Heisenberg',activity_state:'complete',last_activity_at:100,tokens:10,tokens_available:true,cost:1,cost_available:true,work_time_s:30,attention:[]}},
  {{id:'b',root_session_id:'root-a',project:'/token-meter',runtime:'codex',model:'gpt',role:null,label:'Gauss',activity_state:'incomplete',last_activity_at:200,tokens:20,tokens_available:true,cost:4,cost_available:true,work_time_s:60,attention:[{{code:'peer_cost_outlier',explanation:'3x peers'}}]}},
@@ -161,7 +161,7 @@ process.stdout.write(JSON.stringify({{
 const fs=require('fs');
 const page=fs.readFileSync({json.dumps(str(Path(DASHBOARD_PAGE)))},'utf8');
 function extract(name){{let start=page.indexOf(`function ${{name}}(`);if(start<0)throw Error(`missing ${{name}}`);let i=page.indexOf('{{',start),depth=0;for(;i<page.length;i++){{if(page[i]==='{{')depth++;else if(page[i]==='}}'&&--depth===0)return page.slice(start,i+1);}}throw Error(`unclosed ${{name}}`);}}
-eval(extract('timeFilterBounds'));eval(extract('filterSubagentInventory'));
+eval(extract('timeFilterBounds'));eval(extract('subagentCategoryLabels'));eval(extract('subagentCategoryLabel'));eval(extract('filterSubagentInventory'));
 const result=filterSubagentInventory({{inventory_count:1001,inventory_truncated:true,inventory:[{{id:'a',root_session_id:'root',runtime:'codex',label:'Agent A',activity_state:'complete',last_activity_at:100,attention:[]}}]}},{{query:'agent',runtime:'',project:'',model:'',status:'all',signal:'all',window:'all',sort:'recent'}},200);
 process.stdout.write(JSON.stringify(result));
 """
@@ -280,7 +280,7 @@ const initEnd=page.indexOf('const SUBAGENT_PAGE_SIZE',initStart);
 eval(page.slice(initStart,initEnd).replace('let subagentFilters=','subagentFilters='));
 const subagentFilterDefaults={{query:'',role:'',kind:'',runtime:'',project:'',model:'',status:'all',signal:'all',window:DEFAULT_TIME_FILTER_WINDOW,sort:'recent'}};
 eval(extract('normalizedSubagentNavigationState'));
-eval(extract('subagentActiveFilterItems'));
+eval(extract('subagentCategoryLabels'));eval(extract('subagentCategoryLabel'));eval(extract('subagentActiveFilterItems'));
 const restored=normalizedSubagentNavigationState('sessions',{{sort:'elapsed'}});
 const chip=subagentActiveFilterItems({{...subagentFilterDefaults,sort:'work'}}).find(item=>item.key==='sort');
 process.stdout.write(JSON.stringify({{saved:subagentFilters.sort,stored:stored.get('tm_subagent_filter_sort'),writes,restored:restored.filters.sort,chip}}));
@@ -438,7 +438,7 @@ process.stdout.write(JSON.stringify({{subagents:sessionScopeRoute('subagents'),a
 const fs=require('fs');
 const page=fs.readFileSync({json.dumps(str(Path(DASHBOARD_PAGE)))},'utf8');
 function extract(name){{let start=page.indexOf(`function ${{name}}(`);if(start<0)throw Error(`missing ${{name}}`);let i=page.indexOf('{{',start),depth=0;for(;i<page.length;i++){{if(page[i]==='{{')depth++;else if(page[i]==='}}'&&--depth===0)return page.slice(start,i+1);}}throw Error(`unclosed ${{name}}`);}}
-eval(extract('timeFilterBounds'));eval(extract('filterSubagentInventory'));
+eval(extract('timeFilterBounds'));eval(extract('subagentCategoryLabels'));eval(extract('subagentCategoryLabel'));eval(extract('filterSubagentInventory'));
 eval(extract('subagentModelDistribution'));
 const rows=[
  {{id:'1',runtime:'codex',kind:'spawned',role:'token_meter_reviewer',model:'gpt-x',cost:2,cost_available:true}},
@@ -471,7 +471,7 @@ const esc=value=>String(value),f=value=>String(value),countWord=(value,word)=>va
 const agentIdentityPresentation=(row)=>({{primary:row.role||row.label,secondary:''}}),subagentParentPresentation=()=>({{title:'Parent run',project:'token-meter'}});
 eval(extract('groupSubagentSessions'));
 eval(extract('subagentCostHeat'));
-eval(extract('subagentGroupHtml'));
+eval(extract('subagentCategoryLabels'));eval(extract('subagentCategoryLabel'));eval(extract('subagentGroupHtml'));
 const rows=[
  {{id:'a',role:'reviewer',kind:'spawned',activity_state:'complete',model:'gpt',cost:1,cost_available:true,tokens:10,tokens_available:true,work_time_s:600,attention:[]}},
  {{id:'b',role:'tester',kind:'spawned',activity_state:'incomplete',model:'gpt',cost:2,cost_available:true,tokens:20,tokens_available:true,work_time_s:null,attention:[]}},
@@ -492,6 +492,42 @@ process.stdout.write(JSON.stringify({{html}}));
         self.assertIn("--cost-fill:100%", payload["html"])
         self.assertNotIn("Need review", payload["html"])
         self.assertNotIn("Needs attention", payload["html"])
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js is required for dashboard JavaScript")
+    def test_subagent_rows_show_category_effort_launch_and_filter_by_category(self):
+        script = f"""
+const fs=require('fs');
+const page=fs.readFileSync({json.dumps(str(Path(DASHBOARD_PAGE)))},'utf8');
+function extract(name){{let start=page.indexOf(`function ${{name}}(`);if(start<0)throw Error(`missing ${{name}}`);let i=page.indexOf('{{',start),depth=0;for(;i<page.length;i++){{if(page[i]==='{{')depth++;else if(page[i]==='}}'&&--depth===0)return page.slice(start,i+1);}}throw Error(`unclosed ${{name}}`);}}
+const selectedSubagentId='',expandedSubagentRoot='root';
+const esc=value=>String(value),f=value=>String(value),countWord=(value,word)=>value===1?word:`${{word}}s`,money=value=>`$${{Number(value).toFixed(2)}}`,compactNumber=value=>String(value),durationShort=value=>`${{value}}s`;
+const agentIdentityPresentation=(row)=>({{primary:row.role||row.label||'Agent',secondary:''}}),subagentParentPresentation=()=>({{title:'Parent run',project:'token-meter'}});
+eval(extract('timeFilterBounds'));eval(extract('groupSubagentSessions'));let themeFigures='bars';eval(extract('subagentCostHeat'));
+eval(extract('subagentCategoryLabels'));eval(extract('subagentCategoryLabel'));eval(extract('subagentCategoryCounts'));
+eval(extract('subagentGroupHtml'));eval(extract('filterSubagentInventory'));
+const rows=[
+ {{id:'a',role:'Explore',category:'explore',effort:'high',launch:'background',kind:'spawned',activity_state:'complete',model:'m',cost:1,cost_available:true,tokens:10,tokens_available:true,work_time_s:5,attention:[]}},
+ {{id:'b',role:null,category:'unassigned',kind:'spawned',activity_state:'complete',model:'m',cost:2,cost_available:true,tokens:20,tokens_available:true,work_time_s:5,attention:[]}},
+];
+rows.forEach(row=>{{row.root_session_id='root';row.project='/token-meter';}});
+const html=subagentGroupHtml(groupSubagentSessions(rows,false,'recent')[0],0,new Map(),false);
+const base={{status:'all',signal:'all',window:'all',sort:'recent'}};
+process.stdout.write(JSON.stringify({{html,
+ explore:filterSubagentInventory({{inventory:rows}},{{...base,category:'explore'}}).rows.map(row=>row.id),
+ search:filterSubagentInventory({{inventory:rows}},{{...base,query:'no role'}}).rows.map(row=>row.id),
+ counts:subagentCategoryCounts(rows)}}));
+"""
+        completed = subprocess.run(["node", "-e", script], capture_output=True, text=True)
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        payload = json.loads(completed.stdout)
+        self.assertIn("Explore / search · high effort · background", payload["html"])
+        self.assertIn("No role reported", payload["html"])
+        self.assertEqual(payload["explore"], ["a"])
+        self.assertEqual(payload["search"], ["b"])
+        self.assertEqual(
+            {item["category"]: item["runs"] for item in payload["counts"]},
+            {"explore": 1, "unassigned": 1},
+        )
 
     @unittest.skipUnless(shutil.which("node"), "Node.js is required for dashboard JavaScript")
     def test_subagent_cost_color_is_relative_and_unavailable_cost_is_neutral(self):

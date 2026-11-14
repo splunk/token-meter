@@ -70,6 +70,56 @@ def _turn_effort(value):
     return value if value.isalpha() and len(value) <= 12 else ""
 
 
+_SUBAGENT_ROLE_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 _.:-]{0,63}$")
+_SUBAGENT_META_MAX_BYTES = 64 * 1024
+
+
+def _subagent_meta(path):
+    """Content-free launch facts from a subagent's ``.meta.json`` sidecar.
+
+    Only the agent type (a short definition name), the launch mode, and a
+    configured effort are kept; the free-text task description is never read
+    into the result.
+    """
+    path = str(path or "")
+    if not path.endswith(".jsonl"):
+        return {}
+    try:
+        with open(path[:-len(".jsonl")] + ".meta.json", "rb") as handle:
+            raw = handle.read(_SUBAGENT_META_MAX_BYTES + 1)
+        if len(raw) > _SUBAGENT_META_MAX_BYTES:
+            return {}
+        meta = json.loads(raw.decode("utf-8"))
+    except (OSError, UnicodeDecodeError, ValueError):
+        return {}
+    if not isinstance(meta, dict):
+        return {}
+    role = meta.get("agentType")
+    role = (
+        " ".join(role.split())
+        if isinstance(role, str) and _SUBAGENT_ROLE_PATTERN.match(role.strip())
+        else ""
+    )
+    shape = meta.get("requestShape")
+    return {
+        "role": role,
+        "launch": shape if shape in ("background", "foreground") else None,
+        "effort": _turn_effort(meta.get("effort")),
+    }
+
+
+def _dominant_effort(messages):
+    """The effort most turns of one agent ran at, "" when no turn records one."""
+    counts = defaultdict(int)
+    for message in messages:
+        effort = message.get("effort") or ""
+        if effort:
+            counts[effort] += 1
+    if not counts:
+        return ""
+    return max(sorted(counts), key=lambda effort: counts[effort])
+
+
 def _file_signature(path):
     try:
         stat = os.stat(path)
@@ -1593,6 +1643,9 @@ class ClaudeRuntimeAdapter:
         records = []
         for component in self._component_layout(source, owned_messages):
             messages = component["messages"]
+            meta = (
+                _subagent_meta(component["path"]) if component["depth"] else {}
+            )
             work_samples = claude_wait_samples(
                 tuple(rows_by_path.get(component["path"]) or ()),
             )
@@ -1700,7 +1753,9 @@ class ClaudeRuntimeAdapter:
                 "kind": "root" if component["depth"] == 0 else "spawned",
                 "depth": component["depth"],
                 "label": "",
-                "role": None,
+                "role": meta.get("role") or None,
+                "effort": _dominant_effort(messages) or meta.get("effort") or None,
+                "launch": meta.get("launch"),
                 "model": model,
                 "started_at": first_ts,
                 "ended_at": last_ts if terminal else None,

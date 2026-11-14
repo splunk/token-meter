@@ -13,6 +13,7 @@ function subagentUsageIdentity(row,dimension){
  if(dimension==='depths')return {label:`Depth ${Number(row?.depth)||0}`,detail:`${runtime} · ${kindLabel}`};
  if(dimension==='kinds')return {label:kindLabel,detail:runtime};
  if(dimension==='roles')return {label:row?.role||'Unreported role',detail:`${runtime} · ${kindLabel} · provider-reported`};
+ if(dimension==='categories')return {label:subagentCategoryLabel(row?.category)||'No role reported',detail:`${runtime} · from role name`};
  return {label:runtime,detail:'all child-agent kinds'};
 }
 function applySubagentPreset(filters,preset){
@@ -50,6 +51,7 @@ function subagentActiveFilterItems(filters){
  if(filters.query)items.push({key:'query',label:'Search',value:filters.query});
  if(filters.role)items.push({key:'role',label:'Role',value:filters.role});
  if(filters.kind)items.push({key:'kind',label:'Kind',value:filters.kind});
+ if(filters.category)items.push({key:'category',label:'Category',value:subagentCategoryLabel(filters.category)});
  if(filters.runtime)items.push({key:'runtime',label:'App',value:appFilterLabel({provider:filters.runtime})});
  if(filters.project)items.push({key:'project',label:'Project',value:projectFilterLabel(filters.project)});
  if(filters.window!==DEFAULT_TIME_FILTER_WINDOW)items.push({key:'window',label:'Time',value:TIME_FILTER_LABELS[filters.window]||filters.window});
@@ -62,7 +64,7 @@ function subagentActiveFilterItems(filters){
 function filterSubagentInventory(usage,filters,nowSeconds){
  filters=filters||{};nowSeconds=nowSeconds==null?Date.now()/1000:Number(nowSeconds);
  const inventory=Array.isArray(usage?.inventory)?usage.inventory:[],query=String(filters.query||'').trim().toLowerCase();
- const runtime=String(filters.runtime||''),project=String(filters.project||''),model=String(filters.model||''),role=String(filters.role||''),kind=String(filters.kind||''),status=String(filters.status||'all'),signal=String(filters.signal||'all'),window=String(filters.window||'all'),sort=String(filters.sort||'recent');
+ const runtime=String(filters.runtime||''),project=String(filters.project||''),model=String(filters.model||''),role=String(filters.role||''),kind=String(filters.kind||''),category=String(filters.category||''),status=String(filters.status||'all'),signal=String(filters.signal||'all'),window=String(filters.window||'all'),sort=String(filters.sort||'recent');
  const {start:rangeStart,end:rangeEnd}=timeFilterBounds(window,Number(nowSeconds)*1000);
  const rows=inventory.filter(row=>{
   const reasons=Array.isArray(row?.attention)?row.attention:[];
@@ -71,12 +73,13 @@ function filterSubagentInventory(usage,filters,nowSeconds){
   if(model&&String(row?.model||'')!==model)return false;
   if(role&&String(row?.role||'')!==role)return false;
   if(kind&&String(row?.kind||'')!==kind)return false;
+  if(category&&String(row?.category||'unassigned')!==category)return false;
   if(status!=='all'&&String(row?.activity_state||'unknown')!==status)return false;
   if(signal==='attention'&&!reasons.length)return false;
   if(signal!=='all'&&signal!=='attention'&&!reasons.some(reason=>String(reason?.code||'')===signal))return false;
   if(rangeStart&&Number(row?.last_activity_at||0)<rangeStart)return false;
   if(rangeEnd&&Number(row?.last_activity_at||0)>=rangeEnd)return false;
-  if(query&&!['role','label','model','project','runtime','client'].some(key=>String(row?.[key]||'').toLowerCase().includes(query)))return false;
+  if(query&&!(['role','label','model','project','runtime','client','effort','launch'].some(key=>String(row?.[key]||'').toLowerCase().includes(query))||subagentCategoryLabel(row?.category).toLowerCase().includes(query)))return false;
   return true;
  });
  const name=row=>String(row?.role||row?.label||row?.id||'').toLowerCase();

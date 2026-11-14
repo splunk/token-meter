@@ -6,7 +6,7 @@ function subagentGroupHtml(group,index,parentSessions,issuesOnly=false){
  const maximumChildCost=Math.max(0,...group.rows.filter(row=>row?.cost_available===true).map(row=>Number(row.cost)||0));
  const children=visibleRows.map((row,rowIndex)=>{
   const identity=agentIdentityPresentation(row,rowIndex),state=String(row?.activity_state||'unknown'),model=row?.model&&row.model!=='unknown'?row.model:'model unavailable',costValue=row?.cost_available===true?money(row.cost):'--',tokenValue=row?.tokens_available===true?compactNumber(row.tokens):'tokens --',workTimeValue=row?.work_time_s==null?'work time --':`work time ${durationShort(row.work_time_s)}`,id=String(row?.id||''),isSelected=id&&id===selectedSubagentId,heat=subagentCostHeat(row.cost,maximumChildCost,row.cost_available);
-  return `<button class="subagentChildRow${isSelected?' selected':''}" type=button data-subagent-id="${esc(id)}"${isSelected?' aria-current=true':''} aria-label="Inspect ${esc(identity.primary)}"><span class=subagentChildIdentity><strong><span>${esc(identity.primary)}</span></strong><small>${esc([identity.secondary,row.kind,tokenValue,workTimeValue].filter(Boolean).join(' · '))}</small></span><span class=subagentChildMetric>${esc(model)}</span><span class="agentState ${esc(state)}">${esc(state)}</span><span class="subagentChildMetric${heat?' subagentCostHeat':''}"${heat?` style="${heat}" title="Relative child cost in this session"`:''}>${esc(costValue)}</span></button>`;
+  return `<button class="subagentChildRow${isSelected?' selected':''}" type=button data-subagent-id="${esc(id)}"${isSelected?' aria-current=true':''} aria-label="Inspect ${esc(identity.primary)}"><span class=subagentChildIdentity><strong><span>${esc(identity.primary)}</span></strong><small>${esc([identity.secondary,subagentCategoryLabel(row.category),row.effort?`${row.effort} effort`:'',row.launch,tokenValue,workTimeValue].filter(Boolean).join(' · '))}</small></span><span class=subagentChildMetric>${esc(model)}</span><span class="agentState ${esc(state)}">${esc(state)}</span><span class="subagentChildMetric${heat?' subagentCostHeat':''}"${heat?` style="${heat}" title="Relative child cost in this session"`:''}>${esc(costValue)}</span></button>`;
  }).join('');
  const hiddenSiblings=group.agents-visibleRows.length,footer=issuesOnly&&hiddenSiblings?`<button class=subagentSiblingLink type=button data-subagent-show-session="${esc(group.rootSessionId)}">View ${f(hiddenSiblings)} other ${hiddenSiblings===1?'child':'children'} in Sessions</button>`:'',spawnedRunMetric=issuesOnly?'':`<span class=subagentSessionMetric><span>Spawned runs</span><b>${f(group.agents)}</b></span>`;
  return `<details class=subagentSessionGroup data-subagent-root="${esc(group.rootSessionId)}"${open?' open':''}><summary aria-label="${esc(`${parent.title}, ${group.agents} child agents, ${group.incomplete} incomplete`)}"><div class=subagentSessionIdentity><strong><span title="${esc(parent.title)}">${esc(parent.title)}</span>${badges}</strong><small title="${esc(parent.project)} · ${f(group.agents)} ${countWord(group.agents,'child agent')}">${esc(parent.project)} · ${f(group.agents)} ${countWord(group.agents,'child agent')}</small></div><div class=subagentSessionMetrics>${spawnedRunMetric}<span class=subagentSessionMetric><span>Child cost</span><b>${esc(cost)}</b></span><span class=subagentSessionMetric><span>Tokens</span><b>${esc(tokens)}</b></span><span class=subagentSessionMetric><span>Work time</span><b>${esc(workTime)}</b></span></div></summary><div class=subagentChildHeader><span>Agent</span><span>Model</span><span>Status</span><span>Est. cost</span></div>${children}${footer}</details>`;
@@ -19,7 +19,7 @@ function renderSubagentInspector(row,allRows,parentSessions=subagentParentSessio
  const peers=(allRows||[]).filter(item=>item?.cost_available===true&&item?.runtime===row.runtime&&item?.model===row.model&&item?.kind===row.kind&&Number(item?.depth||0)===Number(row.depth||0)).map(item=>Number(item.cost)||0).sort((a,b)=>a-b),middle=Math.floor(peers.length/2),peerMedian=!peers.length?null:peers.length%2?peers[middle]:(peers[middle-1]+peers[middle])/2,comparison=row.cost_available===true&&peerMedian>0&&peers.length>1?`${(Number(row.cost)/peerMedian).toFixed(1)}× cohort median · ${f(peers.length)} comparable agents`:'Comparable cost baseline unavailable';
  const reasons=attention?`<ul>${row.attention.map(reason=>`<li><strong>${esc(String(reason?.code||'').replaceAll('_',' '))}:</strong> ${esc(reason?.explanation||'Evidence threshold met.')}</li>`).join('')}</ul>`:'';
  const metric=(label,value)=>`<div class=subagentInspectorMetric><span>${esc(label)}</span><b>${esc(value)}</b></div>`;
- setSubagentHtml(inspector,`<div class=subagentInspectorHead><div><h3>${esc(identity.primary)}</h3><p>${esc(identity.secondary?`Provider role · nickname ${identity.secondary}`:'Child-agent evidence')}</p></div><button class=subagentInspectorClose type=button data-subagent-close-detail aria-label="Close agent inspector">×</button></div><div class=subagentInspectorParent><span>Parent session</span><strong title="${esc(parent.title)}">${esc(parent.title)}</strong><small>${esc(parent.project)} · child ${f(siblingIndex)} of ${f(siblings.length)}</small></div><div class=subagentInspectorTags><span>${esc(appFilterLabel({provider:row.runtime}))}</span><span>${esc(model)}</span><span>${esc(row.kind||'child')}</span><span>${esc(state)}</span></div><div class=subagentInspectorGrid>${metric('Estimated cost',cost)}${metric('Tokens',tokens)}${metric('Work time',workTime)}${metric('Executions',f(row.executions||0))}${metric('Tool calls',f(row.tool_calls||0))}${metric('Retry evidence',f(attempts))}</div><div class=subagentInspectorSignals><strong>Cost and retry evidence</strong>${reasons}<p>${esc(comparison)}</p></div><button class="subagentOpenParent subagentInspectorAction" type=button data-subagent-open-parent="${esc(row.root_session_id)}">Open parent session</button>`);
+ setSubagentHtml(inspector,`<div class=subagentInspectorHead><div><h3>${esc(identity.primary)}</h3><p>${esc(identity.secondary?`Provider role · nickname ${identity.secondary}`:row.role?'Provider-reported role':'Child-agent evidence')}</p></div><button class=subagentInspectorClose type=button data-subagent-close-detail aria-label="Close agent inspector">×</button></div><div class=subagentInspectorParent><span>Parent session</span><strong title="${esc(parent.title)}">${esc(parent.title)}</strong><small>${esc(parent.project)} · child ${f(siblingIndex)} of ${f(siblings.length)}</small></div><div class=subagentInspectorTags><span>${esc(appFilterLabel({provider:row.runtime}))}</span><span>${esc(model)}</span><span>${esc(subagentCategoryLabel(row.category)||row.kind||'child')}</span><span>${esc(state)}</span></div><div class=subagentInspectorGrid>${metric('Role',row.role||'not reported')}${metric('Category',subagentCategoryLabel(row.category)||'--')}${metric('Effort',row.effort||'not recorded')}${metric('Launch',row.launch||'--')}${metric('Depth',row.depth==null?'--':f(row.depth))}${metric('Agent ID',String(row.id||'').replace(/^[a-z-]+agent:/,'').slice(0,12)||'--')}${metric('Started',subagentTimestampLabel(row.started_at))}${metric('Last activity',subagentTimestampLabel(row.last_activity_at))}${metric('Ended',subagentTimestampLabel(row.ended_at))}${metric('Parent session ID',String(row.root_session_id||'').slice(0,8)||'--')}${metric('Estimated cost',cost)}${metric('Tokens',tokens)}${metric('Work time',workTime)}${metric('Executions',f(row.executions||0))}${metric('Tool calls',f(row.tool_calls||0))}${metric('Retry evidence',f(attempts))}</div><div class=subagentInspectorSignals><strong>Cost and retry evidence</strong>${reasons}<p>${esc(comparison)}</p></div><button class="subagentOpenParent subagentInspectorAction" type=button data-subagent-open-parent="${esc(row.root_session_id)}">Open parent session</button>`);
 }
 function renderSubagentRoles(rows){
  const roles=buildSubagentRoleRows(rows);
@@ -57,16 +57,18 @@ function renderSubagentExplorer(usage){
  if(localStorage.getItem('tm_subagent_view')!==subagentView)localStorage.setItem('tm_subagent_view',subagentView);
  if(subagentExplorerUnchanged(subagentExplorerInputs(usage)))return;
  const values=key=>[...new Set(inventory.map(row=>String(row?.[key]||'')).filter(Boolean))].sort((a,b)=>a.localeCompare(b,undefined,{sensitivity:'base'}));
- const runtimes=values('runtime'),projects=values('project'),models=values('model');
+ const runtimes=values('runtime'),projects=values('project'),models=values('model'),categories=subagentCategoryCounts(inventory).map(item=>item.category);
  if(filters.runtime&&!runtimes.includes(filters.runtime))filters.runtime='';
  if(filters.project&&!projects.includes(filters.project))filters.project='';
  if(filters.model&&!models.includes(filters.model))filters.model='';
+ if(filters.category&&!categories.includes(filters.category))filters.category='';
+ setLogSelectOptions($('subagent-filter-category'),'<option value="">All categories</option>'+categories.map(value=>`<option value="${esc(value)}">${esc(subagentCategoryLabel(value))}</option>`).join(''),filters.category);
  setLogSelectOptions($('subagent-filter-app'),'<option value="">All apps</option>'+runtimes.map(value=>`<option value="${esc(value)}">${esc(appFilterLabel({provider:value}))}</option>`).join(''),filters.runtime);
  setLogSelectOptions($('subagent-filter-project'),'<option value="">All projects</option>'+projects.map(value=>`<option value="${esc(value)}">${esc(projectFilterLabel(value))}</option>`).join(''),filters.project);
  setLogSelectOptions($('subagent-filter-model'),'<option value="">All models</option>'+models.map(value=>`<option value="${esc(value)}">${esc(value)}</option>`).join(''),filters.model);
  const setValue=(id,value)=>{const element=$(id);if(element.value!==value)element.value=value;},setHidden=(element,hidden)=>{if(element.hidden!==hidden)element.hidden=hidden;};
  setValue('subagent-filter-search',filters.query);setValue('subagent-filter-status',filters.status);setValue('subagent-filter-signal',filters.signal);setValue('subagent-filter-time',filters.window);setValue('subagent-filter-sort',filters.sort);
- const advancedCount=[filters.model,filters.status!=='all',filters.signal!=='all',filters.sort!=='recent'].filter(Boolean).length;
+ const advancedCount=[filters.model,filters.category,filters.status!=='all',filters.signal!=='all',filters.sort!=='recent'].filter(Boolean).length;
  setHidden($('subagent-filter-advanced'),!subagentAdvancedOpen);setLogAttribute($('subagent-filter-more'),'aria-expanded',String(subagentAdvancedOpen));setLogText($('subagent-filter-more-count'),advancedCount?String(advancedCount):'');
  const filterItems=subagentActiveFilterItems(filters);
  setSubagentHtml($('subagent-active-filters'),filterItems.length?'<span>Filtered by</span>'+filterItems.map(item=>`<button class=subagentFilterChip type=button data-subagent-clear-filter="${esc(item.key)}" aria-label="Remove ${esc(item.label)} filter"><b>${esc(item.label)}: ${esc(item.value)}</b><i aria-hidden=true>×</i></button>`).join(''):'');
@@ -82,7 +84,8 @@ function renderSubagentExplorer(usage){
  const signalLabels={peer_cost_outlier:'cost outliers',active_cost_concentration:'active concentrations',retry_pressure:'retry pressure'};
  const signalPills=Object.entries(context.signalCounts).filter(([,count])=>count>0).map(([code,count])=>compact(signalLabels[code]||code.replaceAll('_',' '),f(count),'warn',code));
  const incompletePill=compact('Incomplete',context.summary.complete?f(context.summary.incomplete):'--',context.summary.incomplete?'warn':'dim','incomplete');
-  setSubagentHtml($('subagent-compact-summary'),(subagentView==='roles'?[incompletePill]:[incompletePill,compact('Matching child cost',exact&&summary.costCovered?money(summary.cost):'--'),compact('Cost evidence',exact?`${f(summary.costCovered)} / ${f(summary.agents)}`:'--'),...signalPills]).join(''));
+  const categoryPills=subagentCategoryCounts(context.rows).map(item=>`<button class="subagentCompactMetric actionable" type=button data-subagent-category-filter="${esc(item.category)}" aria-pressed="${String(filters.category===item.category)}"><span>${esc(subagentCategoryLabel(item.category))}</span><b>${esc(f(item.runs))}</b></button>`);
+  setSubagentHtml($('subagent-compact-summary'),(subagentView==='roles'?[incompletePill,...categoryPills]:[incompletePill,compact('Matching child cost',exact&&summary.costCovered?money(summary.cost):'--'),compact('Cost evidence',exact?`${f(summary.costCovered)} / ${f(summary.agents)}`:'--'),...signalPills,...categoryPills]).join(''));
   const warning=$('subagent-inventory-warning');setHidden(warning,!result.truncated);setLogText(warning,result.truncated?'Display limit reached — filtered totals withheld.':'');
   const unresolved=Number(usage?.totals?.unresolved_agents)||0,unresolvedCost=Number(usage?.totals?.unresolved_known_cost)||0,coverageNote=$('subagent-coverage-note');
   setHidden(coverageNote,!unresolved);
@@ -191,7 +194,7 @@ function renderSubagentUsage(usage,filters=subagentFilters,hasRowFilters=false){
 }
 $('subagent-usage-dimension')?.addEventListener('click',event=>{
  const dimension=event.target.closest('[data-subagent-dimension]')?.dataset.subagentDimension;
- if(!['runtimes','models','depths','kinds','roles'].includes(dimension))return;
+ if(!['runtimes','models','depths','kinds','roles','categories'].includes(dimension))return;
  subagentUsageDimension=dimension;
  localStorage.setItem('tm_subagent_usage_dimension',dimension);
  renderSubagentExplorer(LATEST?.xsession?.agent_usage);
@@ -207,13 +210,14 @@ const subagentFilterBindings={
  'subagent-filter-app':['runtime','tm_subagent_filter_app'],
  'subagent-filter-project':['project','tm_subagent_filter_project'],
  'subagent-filter-model':['model','tm_subagent_filter_model'],
+ 'subagent-filter-category':['category','tm_subagent_filter_category'],
  'subagent-filter-status':['status','tm_subagent_filter_status'],
  'subagent-filter-signal':['signal','tm_subagent_filter_signal'],
  'subagent-filter-time':['window','tm_subagent_filter_time'],
  'subagent-filter-sort':['sort','tm_subagent_filter_sort'],
 };
-const subagentFilterStorage={query:'tm_subagent_filter_search',role:'tm_subagent_filter_role',kind:'tm_subagent_filter_kind',runtime:'tm_subagent_filter_app',project:'tm_subagent_filter_project',model:'tm_subagent_filter_model',status:'tm_subagent_filter_status',signal:'tm_subagent_filter_signal',window:'tm_subagent_filter_time',sort:'tm_subagent_filter_sort'};
-const subagentFilterDefaults={query:'',role:'',kind:'',runtime:'',project:'',model:'',status:'all',signal:'all',window:DEFAULT_TIME_FILTER_WINDOW,sort:'recent'};
+const subagentFilterStorage={query:'tm_subagent_filter_search',role:'tm_subagent_filter_role',kind:'tm_subagent_filter_kind',category:'tm_subagent_filter_category',runtime:'tm_subagent_filter_app',project:'tm_subagent_filter_project',model:'tm_subagent_filter_model',status:'tm_subagent_filter_status',signal:'tm_subagent_filter_signal',window:'tm_subagent_filter_time',sort:'tm_subagent_filter_sort'};
+const subagentFilterDefaults={query:'',role:'',kind:'',category:'',runtime:'',project:'',model:'',status:'all',signal:'all',window:DEFAULT_TIME_FILTER_WINDOW,sort:'recent'};
 function persistSubagentFilter(key){
  const storage=subagentFilterStorage[key],value=subagentFilters[key],fallback=subagentFilterDefaults[key];
  if(!storage)return;
@@ -223,7 +227,7 @@ function resetSubagentResultView(){subagentVisibleLimit=SUBAGENT_PAGE_SIZE;selec
 function normalizedSubagentNavigationState(view,filters){
  const allowed={status:['all','working','complete','incomplete','waiting','recent','unknown'],signal:['all','attention','peer_cost_outlier','active_cost_concentration','retry_pressure'],window:['today','yesterday','7d','30d','90d','month','last_month','all'],sort:['recent','cost','tokens','work','name']},rawSource=filters&&typeof filters==='object'?(filters.window==='24h'?{...filters,window:'today'}:filters):{},source=rawSource.sort==='elapsed'?{...rawSource,sort:'work'}:rawSource;
  const normalized={...subagentFilterDefaults};
- ['query','role','kind','runtime','project','model'].forEach(key=>normalized[key]=String(source[key]??subagentFilterDefaults[key]??''));
+ ['query','role','kind','category','runtime','project','model'].forEach(key=>normalized[key]=String(source[key]??subagentFilterDefaults[key]??''));
  Object.entries(allowed).forEach(([key,values])=>normalized[key]=values.includes(source[key])?source[key]:subagentFilterDefaults[key]);
  return {view:['issues','sessions','roles'].includes(view)?view:'roles',filters:normalized};
 }
@@ -275,6 +279,8 @@ $('subagent-view-tabs').onkeydown=event=>{
  buttons[next].focus();buttons[next].click();
 };
 $('subagent-compact-summary').onclick=event=>{
+ const categoryButton=event.target.closest('[data-subagent-category-filter]');
+ if(categoryButton){const category=categoryButton.dataset.subagentCategoryFilter;subagentFilters.category=subagentFilters.category===category?'':category;persistSubagentFilter('category');resetSubagentResultView();renderSubagentExplorer(LATEST?.xsession?.agent_usage);return;}
  const filter=event.target.closest('[data-subagent-summary-filter]')?.dataset.subagentSummaryFilter;
  if(!filter)return;
  subagentFilters=toggleSubagentSummaryFilter(subagentFilters,filter);
