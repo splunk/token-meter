@@ -25,7 +25,12 @@ from token_meter.models.catalog import ANTHROPIC_PRICE
 from token_meter.mcp.projections import standardized_trace_projection
 from token_meter.mcp.schema import METRICS
 from token_meter.projections import projection_bundle
-from token_meter.runtimes.claude import ClaudeRuntimeAdapter, _normalized_usage
+from token_meter.runtimes.claude import (
+    ClaudeRuntimeAdapter,
+    _normalized_usage,
+    subagent_display_title,
+    subagent_task_texts,
+)
 from tests.dashboard_page import DASHBOARD_PAGE
 
 
@@ -641,6 +646,61 @@ class ClaudeGroupedDiscoveryTests(unittest.TestCase):
         self.assertIsNone(child["role"])
         self.assertIsNone(child["launch"])
         self.assertIsNone(child["effort"])
+
+    def test_subagent_task_text_is_keyed_by_record_id_and_kept_out_of_summaries(self):
+        self.adapter.compatibility = meter._claude_compatibility()
+        prompt_row = {
+            "type": "user",
+            "message": {"role": "user", "content": (
+                "<planning-item-pack id=\"x\">\n"
+                "Check the pricing tables for drift\nThen report back."
+            )},
+        }
+        self.nested.write_text(
+            json.dumps(prompt_row) + "\n" + self.nested.read_text(),
+        )
+        self.nested.with_suffix(".meta.json").write_text(json.dumps({
+            "agentType": "reviewer",
+            "description": "Audit pricing table drift",
+        }))
+        source = self.adapter.discover_legacy(
+            DiscoveryContext(home=str(self.root)),
+        )[0]
+        summary = self.adapter.summarize_legacy(source)
+        child = summary["_agent_records"][1]
+
+        texts = subagent_task_texts(source)
+
+        self.assertEqual(set(texts), {child["id"]})
+        text = texts[child["id"]]
+        self.assertEqual(text["title"], "Audit pricing table drift")
+        self.assertEqual(text["description"], "Audit pricing table drift")
+        self.assertTrue(text["prompt"].startswith("<planning-item-pack"))
+        self.assertFalse(text["prompt_truncated"])
+        # Free text is served on request only; summaries never carry it.
+        self.assertNotIn("Audit pricing", repr(summary))
+        self.assertNotIn("pricing tables for drift", repr(summary))
+        self.assertEqual(subagent_task_texts({"provider": "codex"}), {})
+        self.assertEqual(subagent_task_texts(None), {})
+
+    def test_subagent_display_title_picks_the_more_specific_text(self):
+        # A launch description of three or more words wins.
+        self.assertEqual(subagent_display_title(
+            "", "Find subagent rendering code", "You are inside the app, view: X",
+        ), "Find subagent rendering code")
+        # A terse description loses to a prompt line that says more.
+        self.assertEqual(subagent_display_title(
+            "", "Research", "Compare OTLP exporters for the agent gateway",
+        ), "Compare OTLP exporters for the agent gateway")
+        # The name wins ties and fills in when nothing else is known.
+        self.assertEqual(
+            subagent_display_title("pricing-auditor", "", ""), "pricing-auditor",
+        )
+        self.assertEqual(subagent_display_title("", "", ""), "")
+        # Titles are one bounded line.
+        long_title = subagent_display_title("", "word " * 100, "")
+        self.assertLessEqual(len(long_title), 160)
+        self.assertNotIn("\n", long_title)
 
     def test_nested_components_report_completed_work_time_not_wall_lifespan(self):
         self.adapter.compatibility = meter._claude_compatibility()

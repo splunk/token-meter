@@ -471,6 +471,7 @@ const esc=value=>String(value),f=value=>String(value),countWord=(value,word)=>va
 const agentIdentityPresentation=(row)=>({{primary:row.role||row.label,secondary:''}}),subagentParentPresentation=()=>({{title:'Parent run',project:'token-meter'}});
 eval(extract('groupSubagentSessions'));
 eval(extract('subagentCostHeat'));
+const subagentTaskText=()=>null;eval(extract('subagentRunMetrics'));eval(extract('subagentRollup'));eval(extract('subagentGroupOpen'));
 eval(extract('subagentCategoryLabels'));eval(extract('subagentCategoryLabel'));eval(extract('subagentGroupHtml'));
 const rows=[
  {{id:'a',role:'reviewer',kind:'spawned',activity_state:'complete',model:'gpt',cost:1,cost_available:true,tokens:10,tokens_available:true,work_time_s:600,attention:[]}},
@@ -478,7 +479,9 @@ const rows=[
 ];
 rows.forEach(row=>{{row.root_session_id='root';row.project='/token-meter';}});
 const html=subagentGroupHtml(groupSubagentSessions(rows,false,'work')[0],0,new Map(),false);
-process.stdout.write(JSON.stringify({{html}}));
+const hidden={{id:'c',role:'old',kind:'spawned',activity_state:'complete',model:'gpt',cost:4,cost_available:true,tokens:30,tokens_available:true,work_time_s:5,attention:[],root_session_id:'root',project:'/token-meter'}};
+const filteredHtml=subagentGroupHtml(groupSubagentSessions(rows,false,'work')[0],0,new Map(),false,[...rows,hidden]);
+process.stdout.write(JSON.stringify({{html,filteredHtml}}));
 """
         payload = json.loads(subprocess.run(
             ["node", "-e", script], capture_output=True, text=True, check=True,
@@ -492,6 +495,12 @@ process.stdout.write(JSON.stringify({{html}}));
         self.assertIn("--cost-fill:100%", payload["html"])
         self.assertNotIn("Need review", payload["html"])
         self.assertNotIn("Needs attention", payload["html"])
+        # The parent header rolls up every child of the session, as the
+        # session page does, even when filters hide some rows.
+        self.assertIn("<b>3</b>", payload["filteredHtml"])
+        self.assertIn("2 match filters", payload["filteredHtml"])
+        self.assertIn("$7.00", payload["filteredHtml"])
+        self.assertIn("<b>60</b>", payload["filteredHtml"])
 
     @unittest.skipUnless(shutil.which("node"), "Node.js is required for dashboard JavaScript")
     def test_subagent_rows_show_category_effort_launch_and_filter_by_category(self):
@@ -504,6 +513,7 @@ const esc=value=>String(value),f=value=>String(value),countWord=(value,word)=>va
 const agentIdentityPresentation=(row)=>({{primary:row.role||row.label||'Agent',secondary:''}}),subagentParentPresentation=()=>({{title:'Parent run',project:'token-meter'}});
 eval(extract('timeFilterBounds'));eval(extract('groupSubagentSessions'));let themeFigures='bars';eval(extract('subagentCostHeat'));
 eval(extract('subagentCategoryLabels'));eval(extract('subagentCategoryLabel'));eval(extract('subagentCategoryCounts'));
+const subagentTaskText=()=>null;eval(extract('subagentRunMetrics'));eval(extract('subagentRollup'));eval(extract('subagentGroupOpen'));
 eval(extract('subagentGroupHtml'));eval(extract('filterSubagentInventory'));
 const rows=[
  {{id:'a',role:'Explore',category:'explore',effort:'high',launch:'background',kind:'spawned',activity_state:'complete',model:'m',cost:1,cost_available:true,tokens:10,tokens_available:true,work_time_s:5,attention:[]}},
@@ -873,7 +883,8 @@ eval(['timeFilterBounds','subagentExplorerInputs','subagentExplorerUnchanged'].m
 eval(page.match(/^const heldRef=.*$/m)[0].replace(/^const /,'var '));
 const now=Date.now()/1000,day=86400;
 let subagentFilters={{query:'',role:'',kind:'',runtime:'',project:'',model:'',status:'all',signal:'all',window:'7d',sort:'recent'}};
-let subagentView='roles',subagentAdvancedOpen=false,selectedSubagentId='',expandedSubagentRoot=null,subagentRoleChartMode='average',themeEpoch=1,today='2026-11-25';
+let subagentView='roles',subagentAdvancedOpen=false,selectedSubagentId='',expandedSubagentRoot=null,subagentRoleChartMode='average',themeEpoch=1,subagentTaskTextVersion=0,today='2026-11-25';
+let clock=Math.floor(Date.now()/60000)*60000;Date.now=()=>clock;
 const localDayKey=()=>today;
 let usage={{inventory:[{{id:'a',last_activity_at:now-day}},{{id:'b',last_activity_at:now-6.9*day}}]}},LATEST={{xsession:{{agent_usage:usage}}}},allSessionInventory=[];
 let subagentExplorerRendered=null;
@@ -890,6 +901,8 @@ selectedSubagentId='a';out.selected=render();
 expandedSubagentRoot='root';out.expanded=render();
 subagentRoleChartMode='runs';out.chart=render();
 allSessionInventory=[];out.parents=render();
+subagentTaskTextVersion++;out.titles=render();out.titlesPoll=render();
+clock+=59999;out.sameMinute=render();clock+=1;out.nextMinute=render();
 // The guard keeps its snapshots through WeakRefs, so leaving the page does not keep them alive.
 out.weak=[subagentExplorerRendered.usage,subagentExplorerRendered.xsession,subagentExplorerRendered.parents].every(held=>held instanceof WeakRef);
 process.stdout.write(JSON.stringify(out));
@@ -899,6 +912,7 @@ process.stdout.write(JSON.stringify(out));
             "first": False, "poll": True, "filter": False, "filterPoll": True, "sameSnapshot": True,
             "newSnapshot": False, "newUsage": False, "theme": False, "day": False, "agedOut": False,
             "selected": False, "expanded": False, "chart": False, "parents": False, "weak": True,
+            "titles": False, "titlesPoll": True, "sameMinute": True, "nextMinute": False,
         })
         explorer = self.page[self.page.index("function renderSubagentExplorer("):]
         explorer = explorer[:explorer.index("\n}")]
@@ -913,3 +927,182 @@ process.stdout.write(JSON.stringify(out));
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SubagentLiveRenderTests(unittest.TestCase):
+    def run_node(self, body):
+        script = f"""
+const fs=require('fs');
+const page=fs.readFileSync({json.dumps(str(Path(DASHBOARD_PAGE)))},'utf8');
+function extract(name){{let start=page.indexOf(`function ${{name}}(`);if(start<0)throw Error(`missing ${{name}}`);let i=page.indexOf('{{',start),depth=0;for(;i<page.length;i++){{if(page[i]==='{{')depth++;else if(page[i]==='}}'&&--depth===0)return page.slice(start,i+1);}}throw Error(`unclosed ${{name}}`);}}
+function line(prefix){{const start=page.indexOf(prefix);if(start<0)throw Error(`missing ${{prefix}}`);return page.slice(start,page.indexOf('\\n',start));}}
+{body}
+"""
+        return json.loads(subprocess.run(
+            ["node", "-e", script], capture_output=True, text=True, check=True,
+        ).stdout)
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js is required for dashboard JavaScript")
+    def test_a_rebuild_never_replaces_rows_under_a_held_press(self):
+        """Regression: a poll between pointerdown and pointerup ate the first click."""
+        payload = self.run_node("""
+const liveHtmlPending=new Map();let liveHtmlPressTarget=null;
+['setLiveHtml','writeLiveHtml','flushLiveHtml','releaseLiveHtmlPress'].forEach(name=>eval.call(globalThis,extract(name)));
+globalThis.liveHtmlPending=liveHtmlPending;
+const element={writes:0,_html:'',firstChild:null,contains(node){return node?.parent===this;},
+ get innerHTML(){return this._html;},set innerHTML(value){this.writes++;this._html=value;this.firstChild={parent:this};}};
+const row={parent:element};
+const log=[];
+setLiveHtml(element,'A');log.push([element.innerHTML,element.writes]);
+setLiveHtml(element,'A');log.push([element.innerHTML,element.writes]);
+globalThis.liveHtmlPressTarget=row;
+const held=setLiveHtml(element,'B',row);log.push([element.innerHTML,element.writes,held]);
+globalThis.liveHtmlPressTarget=null;
+setLiveHtml(element,'C',null);log.push([element.innerHTML,element.writes]);
+flushLiveHtml();log.push([element.innerHTML,element.writes]);
+setLiveHtml(element,'D',row);flushLiveHtml();log.push([element.innerHTML,element.writes]);
+element.innerHTML='outside';setLiveHtml(element,'D',null);log.push([element.innerHTML,element.writes]);
+process.stdout.write(JSON.stringify(log));
+""")
+        self.assertEqual(payload, [
+            ["A", 1],          # first render writes
+            ["A", 1],          # identical markup is not rewritten
+            ["A", 1, False],   # a rebuild under a held press waits
+            ["C", 2],          # the click handler's fresh render wins
+            ["C", 2],          # and the held markup is dropped, not replayed
+            ["D", 3],          # a held rebuild with no click lands on release
+            ["D", 5],          # an outside write is never mistaken for ours
+        ])
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js is required for dashboard JavaScript")
+    def test_session_tree_and_subagents_header_roll_up_the_same_rows(self):
+        payload = self.run_node("""
+['const f=','const money='].forEach(prefix=>eval.call(globalThis,line(prefix).replace(/^const /,'var ')));
+['durationShort','subagentRunMetrics','subagentRollup','agentIdentityPresentation'].forEach(name=>eval.call(globalThis,extract(name)));
+const child=(id,extra)=>({id,kind:'spawned',root_session_id:'root',tokens_available:true,cost_available:true,started_at:100,ended_at:160,executions:3,tool_calls:2,...extra});
+const inventory=[child('a',{tokens:1200,cost:0.5,work_time_s:40}),child('b',{tokens:800,cost:0.25,work_time_s:20,role:'Explore'}),child('c',{tokens:5,cost:null,cost_available:false,work_time_s:null})];
+const sessionAgents=[{id:'root',kind:'root',tokens:99999,tokens_available:true,cost:9,cost_available:true,work_time_s:900},...inventory.map(row=>{const copy={...row};delete copy.root_session_id;return copy;})];
+const sessionRollup=subagentRollup(sessionAgents),explorerRollup=subagentRollup(inventory);
+process.stdout.write(JSON.stringify({
+ same:JSON.stringify(sessionRollup)===JSON.stringify(explorerRollup),rollup:explorerRollup,
+ run:subagentRunMetrics(inventory[0]),
+ titled:agentIdentityPresentation(inventory[1],1,{title:'Map the dashboard render path'}),
+ untitled:agentIdentityPresentation(inventory[1],1,null),
+}));
+""")
+        self.assertTrue(payload["same"])
+        rollup = payload["rollup"]
+        self.assertEqual(rollup["agents"], 3)
+        self.assertEqual(rollup["tokens"], 2005)
+        self.assertIsNone(rollup["cost"])          # one child is unpriced
+        self.assertAlmostEqual(rollup["knownCost"], 0.75)
+        self.assertEqual(rollup["costCovered"], 2)
+        self.assertIsNone(rollup["workTime"])      # one child has no work time
+        self.assertEqual(rollup["knownWorkTime"], 60)
+        self.assertEqual(rollup["executions"], 9)
+        self.assertEqual(payload["run"]["tokensLabel"], "1,200")
+        self.assertEqual(payload["run"]["costLabel"], "$0.50")
+        self.assertEqual(payload["run"]["elapsed"], 60)
+        self.assertEqual(payload["titled"], {
+            "primary": "Map the dashboard render path", "secondary": "Explore",
+            "titled": True,
+        })
+        self.assertEqual(payload["untitled"], {"primary": "Explore", "secondary": ""})
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js is required for dashboard JavaScript")
+    def test_task_titles_are_fetched_once_per_child_set_and_back_off_on_failure(self):
+        payload = self.run_node("""
+var subagentTaskTextVersion=0;
+['ensureSubagentTaskTexts','scheduleSubagentTaskRender'].forEach(name=>eval.call(globalThis,extract(name)));
+globalThis.subagentTaskTexts=new Map();globalThis.subagentTaskRenderQueued=null;globalThis.agentActionToken=()=>'token';
+let now=1000;Date.now=()=>now;
+const calls=[];let fail=false;
+globalThis.fetch=url=>{calls.push(url);return fail?Promise.resolve({ok:false,status:500}):Promise.resolve({ok:true,json:()=>Promise.resolve({agents:{a:{title:'Audit'}}})});};
+const settle=()=>new Promise(resolve=>setTimeout(resolve,80));
+let renders=0;const render=()=>renders++;
+(async()=>{
+ const ids=new Map([['root',new Set(['a','b'])]]);
+ ensureSubagentTaskTexts(ids,render);await settle();
+ for(let poll=0;poll<5;poll++){now+=20000;ensureSubagentTaskTexts(ids,render);await settle();}
+ const afterPolls=calls.length;
+ ensureSubagentTaskTexts(new Map([['root',new Set(['a','b','c'])]]),render);await settle();
+ const afterNewChild=calls.length;
+ fail=true;ensureSubagentTaskTexts(new Map([['other',new Set(['x'])]]),render);await settle();
+ now+=30000;ensureSubagentTaskTexts(new Map([['other',new Set(['x'])]]),render);await settle();
+ const duringBackoff=calls.length;
+ now+=61000;ensureSubagentTaskTexts(new Map([['other',new Set(['x'])]]),render);await settle();
+ process.stdout.write(JSON.stringify({afterPolls,afterNewChild,duringBackoff,afterBackoff:calls.length,renders,title:subagentTaskTexts.get('root').agents.a.title}));
+})();
+""")
+        self.assertEqual(payload["afterPolls"], 1)      # "b" has no text: no refetch loop
+        self.assertEqual(payload["afterNewChild"], 2)   # a new child asks again
+        self.assertEqual(payload["duringBackoff"], 3)   # a failure waits a minute
+        self.assertEqual(payload["afterBackoff"], 4)
+        self.assertEqual(payload["renders"], 2)
+        self.assertEqual(payload["title"], "Audit")
+
+
+from unittest import mock as _mock
+from tests.meter_support import LocalApiHttpBase
+
+
+class SubagentTitlesHttpTests(LocalApiHttpBase):
+    """Child-run task text is for the local page only."""
+
+    TEXT = {"claude-agent:abc": {
+        "title": "Audit pricing", "name": "", "description": "Audit pricing",
+        "prompt": "Audit pricing tables", "prompt_truncated": False,
+    }}
+
+    def setUp(self):
+        super().setUp()
+        source = {"provider": "claude", "id": "root", "path": "/x/root.jsonl"}
+        for patcher in (
+            _mock.patch.object(meter, "find_session", return_value=source),
+            _mock.patch.object(
+                meter, "_claude_subagent_task_texts", return_value=self.TEXT,
+            ),
+        ):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def test_only_the_page_action_token_unlocks_task_text(self):
+        status, payload, _ = self.request(
+            "GET", "/subagent-titles?session=root", bearer=False, cookie=True, action=True,
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(payload["agents"], self.TEXT)
+        # Refused: the API token alone (MCP and automation), an anonymous caller, a
+        # signed-in browser without the action token, and the action token alone.
+        for caller in (
+            {"bearer": True}, {"bearer": False},
+            {"bearer": False, "cookie": True}, {"bearer": False, "action": True},
+        ):
+            status, payload, _ = self.request(
+                "GET", "/subagent-titles?session=root", **caller,
+            )
+            self.assertEqual(
+                (status, payload), (401, {"ok": False, "error": "Unauthorized."}),
+            )
+
+    def test_host_and_origin_must_be_loopback(self):
+        status, _, _ = self.request(
+            "GET", "/subagent-titles?session=root", bearer=False, cookie=True, action=True,
+            host="evil.example:{}".format(self.port),
+        )
+        self.assertEqual(status, 403)
+        status, _, _ = self.request(
+            "GET", "/subagent-titles?session=root", bearer=False, cookie=True, action=True,
+            origin="https://evil.example",
+        )
+        self.assertEqual(status, 403)
+
+    def test_task_text_fields_are_not_in_any_agent_projection(self):
+        from token_meter import projections
+        from token_meter.domain import agents
+        private = {"title", "description", "prompt", "prompt_truncated", "name"}
+        self.assertFalse(private & set(agents.PUBLIC_AGENT_FIELDS))
+        self.assertFalse(private & set(projections.AGENT_FIELDS))
+        self.assertFalse(
+            private & set(projections.AGENT_USAGE_INVENTORY_FIELDS),
+        )

@@ -698,6 +698,7 @@ from token_meter.runtimes.claude import (
     ClaudeRuntimeAdapter,
     ClaudeRuntimeAdapterProxy,
     _normalized_usage as _normalized_claude_usage,
+    subagent_task_texts as _claude_subagent_task_texts,
 )
 from token_meter.runtimes.opencode import (
     OpenCodeRuntimeAdapter,
@@ -11149,6 +11150,30 @@ class H(_api_http.ApiHttpMixin, BaseHTTPRequestHandler):
         self._json({"ok": False, "error": "Unauthorized."}, 401)
         return False
 
+    def _subagent_titles(self, query):
+        """Serve child-run task text to the local dashboard only.
+
+        The text is free-form prompt content, so it is read on demand, never
+        cached or aggregated, and refused to API-token (MCP/automation)
+        callers: only the page's per-process action token unlocks it.
+        """
+        origin = self.headers.get("Origin") or ""
+        if origin and (urlparse(origin).hostname or "") not in ("localhost", "127.0.0.1", "::1"):
+            self._json({"ok": False, "error": "Forbidden."}, 403)
+            return
+        action_token = self.headers.get("X-Token-Meter-Action") or ""
+        if not action_token or not secrets.compare_digest(
+                action_token.encode("utf-8", "replace"), _ACTION_TOKEN.encode("ascii")):
+            self._json({"ok": False, "error": "Unauthorized."}, 401)
+            return
+        session_id = str((parse_qs(query).get("session") or [""])[0])[:240]
+        source = find_session(session_id) if session_id else None
+        try:
+            titles = _claude_subagent_task_texts(source) if source else {}
+        except Exception:
+            titles = {}
+        self._json({"ok": True, "session": session_id, "agents": titles})
+
     def _send_locked_page(self, head=False):
         body = _local_auth.locked_page_html().encode()
         if head:
@@ -11569,6 +11594,8 @@ class H(_api_http.ApiHttpMixin, BaseHTTPRequestHandler):
             }), "application/json")
         elif req_path == "/logs":
             self._send(json.dumps(log_sessions_state()), "application/json")
+        elif req_path == "/subagent-titles":
+            self._subagent_titles(parsed.query)
         elif req_path == "/session/compare":
             payload, status = compare_sessions_state(
                 (parse_qs(parsed.query).get("ids") or [""])[0],

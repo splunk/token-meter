@@ -77,6 +77,36 @@ function initFieldTipPopup(){
  window.addEventListener('scroll',scheduleFieldTipPosition,true);
 }
 initFieldTipPopup();
+// Live views rebuild on every poll. Replacing a button between pointerdown and
+// pointerup makes the browser drop the click, so a rebuild waits while a press
+// is held inside the container and identical markup is never rewritten.
+const liveHtmlPending=new Map();
+let liveHtmlPressTarget=null;
+function setLiveHtml(element,html,pressTarget=liveHtmlPressTarget){
+ if(!element)return false;
+ html=String(html);
+ if(pressTarget&&element.contains(pressTarget)){liveHtmlPending.set(element,html);return false;}
+ liveHtmlPending.delete(element);
+ // Skip only when this helper wrote the current content and nothing replaced it since.
+ if(element.__liveHtml===html&&element.__liveFirst===element.firstChild)return false;
+ writeLiveHtml(element,html);
+ return true;
+}
+function writeLiveHtml(element,html){element.innerHTML=html;element.__liveHtml=html;element.__liveFirst=element.firstChild;}
+function flushLiveHtml(){
+ for(const [element,html] of [...liveHtmlPending]){liveHtmlPending.delete(element);if(element.__liveHtml!==html||element.__liveFirst!==element.firstChild)writeLiveHtml(element,html);}
+}
+function releaseLiveHtmlPress(){
+ if(!liveHtmlPressTarget)return;
+ liveHtmlPressTarget=null;
+ // The click event follows pointerup in the same task; flush after it so a
+ // click handler's own fresh render wins over the held one.
+ setTimeout(flushLiveHtml,0);
+}
+document.addEventListener('pointerdown',event=>{if(event.button===0)liveHtmlPressTarget=event.target;},true);
+document.addEventListener('pointerup',releaseLiveHtmlPress,true);
+document.addEventListener('pointercancel',releaseLiveHtmlPress,true);
+window.addEventListener('blur',releaseLiveHtmlPress);
 const f=n=>Math.round(n||0).toLocaleString();
 const compactNumber=n=>{n=Number(n)||0;const a=Math.abs(n);if(a>=1e9)return (n/1e9).toFixed(a>=1e10?0:1).replace(/\.0$/,'')+'B';if(a>=1e6)return (n/1e6).toFixed(a>=1e7?0:1).replace(/\.0$/,'')+'M';if(a>=1e3)return (n/1e3).toFixed(a>=1e4?0:1).replace(/\.0$/,'')+'K';return f(n);};
 const money=n=>{n=Number(n)||0;const a=Math.abs(n),d=a>=1000?1:2;if(a>0&&a<.005)return n<0?'-<$0.01':'<$0.01';return (n<0?'-':'')+'$'+a.toLocaleString('en-US',{minimumFractionDigits:d,maximumFractionDigits:d});};

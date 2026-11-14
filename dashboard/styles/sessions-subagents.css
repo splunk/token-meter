@@ -248,6 +248,15 @@ body.sessionRoute #view-session.sessionSubagents .currentDaySummary{display:none
 .subagentInspectorSignals ul{margin:4px 0 0;padding-left:16px}
 .subagentInspectorSignals p{margin:4px 0 0}
 .subagentInspectorAction{width:100%;margin-top:10px}
+.subagentTaskText{margin-top:10px;padding:8px 10px;border:1px solid var(--line);border-radius:var(--radius-sm);background:rgb(var(--bg-rgb)/.28);color:var(--dim);font-size:var(--fs-11);line-height:1.45}
+.subagentTaskText>strong{color:var(--fg)}
+.subagentTaskText>small{display:block;margin-top:6px;color:var(--faint);font-size:var(--fs-11)}
+.subagentTaskField{margin-top:6px}
+.subagentTaskField span{display:block;color:var(--faint);font-size:var(--fs-11);font-weight:var(--fw-heavy);text-transform:uppercase}
+.subagentTaskField p{margin:2px 0 0;color:var(--fg);overflow-wrap:anywhere}
+.subagentTaskPrompt{margin-top:6px}
+.subagentTaskPrompt summary{cursor:pointer;color:var(--fg)}
+.subagentTaskPrompt pre{max-height:240px;margin:6px 0 0;overflow:auto;color:var(--dim);font-size:var(--fs-11);white-space:pre-wrap;overflow-wrap:anywhere}
 .subagentRoleTable{overflow-x:auto}
 .subagentRoleHeader,.subagentRoleRow{display:grid;grid-template-columns:minmax(170px,1.15fr) repeat(5,minmax(72px,.55fr));align-items:center;gap:10px;min-width:690px}
 .subagentRoleHeader{padding:8px 14px;color:var(--faint);font-size:var(--fs-11);font-weight:var(--fw-heavy);text-transform:uppercase}

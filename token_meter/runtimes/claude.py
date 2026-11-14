@@ -40,6 +40,12 @@ from token_meter.domain.usage import latest_model
 from token_meter.models.catalog import CLAUDE_CONTEXT_WINDOWS
 from token_meter.domain.tools import session_capabilities
 from token_meter.domain.usage import normalize_reported_token_count
+from token_meter.runtimes.claude_subagent_text import (  # noqa: F401
+    claude_child_agent_id,
+    subagent_display_title,
+    subagent_task_text,
+    subagent_task_texts,
+)
 
 
 DEFAULT_MODEL = "claude-sonnet-4-6"
@@ -1605,12 +1611,7 @@ class ClaudeRuntimeAdapter:
         def agent_id(path):
             if path == main_path:
                 return str(source.get("id") or "")
-            digest = hashlib.sha256(
-                ("claude-agent-v1\0{}\0{}".format(
-                    source.get("id") or "", path,
-                )).encode("utf-8", "surrogatepass")
-            ).hexdigest()[:24]
-            return "claude-agent:" + digest
+            return claude_child_agent_id(source.get("id"), path)
 
         layout = []
         for path in sorted(required, key=lambda item: (resolved[item][1], item)):

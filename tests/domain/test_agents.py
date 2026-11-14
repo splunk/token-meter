@@ -886,3 +886,90 @@ class AgentGroupDomainTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class AgentViewParityTests(unittest.TestCase):
+    """The session agent tree and Sessions → Subagents read the same child rows."""
+
+    SHARED_FIELDS = (
+        "tokens", "tokens_available", "cost", "cost_available", "work_time_s",
+        "executions", "tool_calls", "started_at", "ended_at",
+        "last_activity_at", "activity_state", "model", "role", "effort",
+        "launch", "category", "depth", "kind",
+    )
+
+    def test_parent_rollup_and_child_rows_add_up_the_same_way(self):
+        from token_meter.projections import (
+            agent_group_projection, agent_usage_projection,
+        )
+        rows = [
+            session(
+                "root-a",
+                agent("a", session_id="root-a", kind="root", depth=0,
+                      cost=2.0, tokens=1000, work_time_s=60),
+                agent("a1", parent_id="a", cost=0.5, tokens=300,
+                      work_time_s=20, executions=4, tool_calls=3,
+                      role="Explore", launch="background", effort="high",
+                      last_activity_at=10),
+                agent("a2", parent_id="a", cost=0.25, tokens=200,
+                      work_time_s=15, executions=2, role="general-purpose",
+                      last_activity_at=5_000_000),
+                agent("a3", parent_id="a1", depth=2, cost=0.125, tokens=50,
+                      work_time_s=5, executions=1, last_activity_at=40),
+                project="/repo-a",
+            ),
+            session(
+                "root-b",
+                agent("b", session_id="root-b", kind="root", depth=0),
+                agent("b1", parent_id="b", cost=None, cost_available=False,
+                      tokens=10),
+                project="/repo-b",
+            ),
+        ]
+        groups, unresolved = build_agent_graph(rows, now=5_000_100)
+        usage = agent_usage_projection(aggregate_agent_usage(
+            groups, unresolved=unresolved, now=5_000_100,
+        ))
+        inventory = usage["inventory"]
+        for group in groups:
+            projected = agent_group_projection(group)
+            root = projected["root_session_id"]
+            children = [
+                item for item in projected["agents"] if item["kind"] != "root"
+            ]
+            rows_for_root = [
+                row for row in inventory if row["root_session_id"] == root
+            ]
+            # The same children, with the same per-run evidence.
+            self.assertEqual(
+                sorted(item["id"] for item in children),
+                sorted(row["id"] for row in rows_for_root),
+            )
+            by_id = {row["id"]: row for row in rows_for_root}
+            for item in children:
+                for field in self.SHARED_FIELDS:
+                    self.assertEqual(
+                        item.get(field), by_id[item["id"]].get(field),
+                        "{} differs for {}".format(field, item["id"]),
+                    )
+            # The parent rollup equals the sum of the child rows.
+            totals = projected["child_totals"]
+            self.assertEqual(totals["agents"], len(rows_for_root))
+            self.assertEqual(
+                totals["known_tokens"],
+                sum(row["tokens"] or 0 for row in rows_for_root),
+            )
+            self.assertAlmostEqual(
+                totals["known_cost"],
+                sum(row["cost"] or 0 for row in rows_for_root),
+            )
+            self.assertEqual(
+                totals["cost_available"],
+                all(row["cost_available"] for row in rows_for_root),
+            )
+            if totals["cost_available"]:
+                self.assertAlmostEqual(
+                    totals["cost"], sum(row["cost"] for row in rows_for_root),
+                )
+            else:
+                self.assertIsNone(totals["cost"])
