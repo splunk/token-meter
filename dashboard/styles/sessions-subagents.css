@@ -24,16 +24,17 @@
 .agentRow.selected{background:rgb(var(--signal-rgb)/.07);box-shadow:inset 2px 0 var(--accent)}
 .agentRow.attention{box-shadow:inset 2px 0 var(--warn)}
 .agentRow.selected.attention{box-shadow:inset 2px 0 var(--warn),inset 5px 0 rgb(var(--signal-rgb)/.38)}
-/* Child runs: their own tint, shifted right with the identity text; no second line, and the metric columns stay on the parent grid. */
-.agentChildRow{background:linear-gradient(90deg,transparent calc(var(--agent-depth)*20px - 10px),rgb(var(--panel2-rgb)/.9) 0)}
-.agentChildRow:hover,.agentChildRow:focus-visible{background:linear-gradient(90deg,transparent calc(var(--agent-depth)*20px - 10px),rgb(var(--signal-rgb)/.06) 0),linear-gradient(90deg,transparent calc(var(--agent-depth)*20px - 10px),rgb(var(--panel2-rgb)/.9) 0)}
-.agentChildRow.selected{background:linear-gradient(90deg,transparent calc(var(--agent-depth)*20px - 10px),rgb(var(--signal-rgb)/.13) 0),linear-gradient(90deg,transparent calc(var(--agent-depth)*20px - 10px),rgb(var(--panel2-rgb)/.9) 0);box-shadow:none}
-.agentChildRow.attention{background:linear-gradient(90deg,transparent calc(var(--agent-depth)*20px - 10px),rgb(var(--orange-rgb)/.08) 0),linear-gradient(90deg,transparent calc(var(--agent-depth)*20px - 10px),rgb(var(--panel2-rgb)/.9) 0);box-shadow:none}
-.agentChildRow.selected.attention{background:linear-gradient(90deg,transparent calc(var(--agent-depth)*20px - 10px),rgb(var(--orange-rgb)/.14) 0),linear-gradient(90deg,transparent calc(var(--agent-depth)*20px - 10px),rgb(var(--panel2-rgb)/.9) 0);box-shadow:none}
+/* Child runs: a lighter shade (panel3 lifted 6% toward fg) than the parent rows, shifted right with the identity text; no second line, and the metric columns stay on the parent grid. */
+.agentChildRow{background:linear-gradient(90deg,transparent calc(var(--agent-depth)*20px - 10px),color-mix(in srgb,var(--panel3) 94%,var(--fg)) 0)}
+.agentChildRow:hover,.agentChildRow:focus-visible{background:linear-gradient(90deg,transparent calc(var(--agent-depth)*20px - 10px),rgb(var(--signal-rgb)/.08) 0),linear-gradient(90deg,transparent calc(var(--agent-depth)*20px - 10px),color-mix(in srgb,var(--panel3) 94%,var(--fg)) 0)}
+.agentChildRow.selected{background:linear-gradient(90deg,transparent calc(var(--agent-depth)*20px - 10px),rgb(var(--signal-rgb)/.16) 0),linear-gradient(90deg,transparent calc(var(--agent-depth)*20px - 10px),color-mix(in srgb,var(--panel3) 94%,var(--fg)) 0);box-shadow:none}
+.agentChildRow.attention{background:linear-gradient(90deg,transparent calc(var(--agent-depth)*20px - 10px),rgb(var(--orange-rgb)/.08) 0),linear-gradient(90deg,transparent calc(var(--agent-depth)*20px - 10px),color-mix(in srgb,var(--panel3) 94%,var(--fg)) 0);box-shadow:none}
+.agentChildRow.selected.attention{background:linear-gradient(90deg,transparent calc(var(--agent-depth)*20px - 10px),rgb(var(--orange-rgb)/.14) 0),linear-gradient(90deg,transparent calc(var(--agent-depth)*20px - 10px),color-mix(in srgb,var(--panel3) 94%,var(--fg)) 0);box-shadow:none}
 .agentIdentity{min-width:0;padding-left:calc(var(--agent-depth)*20px)}
 .agentIdentity strong{display:flex;align-items:center;gap:6px;min-width:0;color:var(--fg);font-size:var(--fs-12)}
 .agentIdentity strong span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .agentIdentity small{display:block;margin-top:2px;color:var(--faint);font-size:var(--fs-11);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.agentChildRow .agentIdentity small{color:var(--dim)}
 .subagentSummaryLine{margin:10px 0 0;color:var(--dim);font-size:var(--fs-12);line-height:1.45}
 .subagentSummaryLine[hidden]{display:none}
 .subagentSessionIdentity .subagentSummaryLine{color:var(--dim)}
@@ -218,16 +219,16 @@ body.sessionRoute #view-session.sessionSubagents .currentDaySummary{display:none
 .subagentChildHeader{margin-left:20px;padding:6px 14px 6px 20px;border-top:1px solid var(--line);background:rgb(var(--shade-rgb)/.12);color:var(--faint);font-size:var(--fs-11);font-weight:var(--fw-heavy);text-transform:uppercase}
 .subagentChildHeader{font-family:var(--font-label);font-weight:var(--fw-label)}
 .subagentChildHeader span:not(:first-child){text-align:right}
-.subagentChildRow{width:calc(100% - 20px);margin-left:20px;min-height:58px;padding:8px 14px 8px 20px;border:0;border-top:1px solid var(--line);background:rgb(var(--panel2-rgb)/.9);color:var(--dim);font:inherit;text-align:left;cursor:pointer}
-.subagentChildRow:hover,.subagentChildRow:focus-visible{background:linear-gradient(rgb(var(--signal-rgb)/.06),rgb(var(--signal-rgb)/.06)),rgb(var(--panel2-rgb)/.9);outline:none}
+.subagentChildRow{width:calc(100% - 20px);margin-left:20px;min-height:58px;padding:8px 14px 8px 20px;border:0;border-top:1px solid var(--line);background:color-mix(in srgb,var(--panel3) 94%,var(--fg));color:var(--dim);font:inherit;text-align:left;cursor:pointer}
+.subagentChildRow:hover,.subagentChildRow:focus-visible{background:linear-gradient(rgb(var(--signal-rgb)/.08),rgb(var(--signal-rgb)/.08)),color-mix(in srgb,var(--panel3) 94%,var(--fg));outline:none}
 :is(body,body.spectrumApp) .subagentChildRow:focus-visible{outline:2px solid var(--signal-hi);outline-offset:-2px}
-.subagentChildRow.selected{background:linear-gradient(rgb(var(--signal-rgb)/.13),rgb(var(--signal-rgb)/.13)),rgb(var(--panel2-rgb)/.9)}
-.subagentChildRow.attention{background:linear-gradient(rgb(var(--orange-rgb)/.08),rgb(var(--orange-rgb)/.08)),rgb(var(--panel2-rgb)/.9)}
-.subagentChildRow.attention.selected{background:linear-gradient(rgb(var(--orange-rgb)/.14),rgb(var(--orange-rgb)/.14)),rgb(var(--panel2-rgb)/.9)}
+.subagentChildRow.selected{background:linear-gradient(rgb(var(--signal-rgb)/.16),rgb(var(--signal-rgb)/.16)),color-mix(in srgb,var(--panel3) 94%,var(--fg))}
+.subagentChildRow.attention{background:linear-gradient(rgb(var(--orange-rgb)/.08),rgb(var(--orange-rgb)/.08)),color-mix(in srgb,var(--panel3) 94%,var(--fg))}
+.subagentChildRow.attention.selected{background:linear-gradient(rgb(var(--orange-rgb)/.14),rgb(var(--orange-rgb)/.14)),color-mix(in srgb,var(--panel3) 94%,var(--fg))}
 .subagentChildIdentity{min-width:0}
 .subagentChildIdentity strong{display:flex;align-items:center;gap:6px;min-width:0;color:var(--fg);font-size:var(--fs-11)}
 .subagentChildIdentity strong>span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.subagentChildIdentity small{display:block;margin-top:2px;overflow:hidden;color:var(--faint);font-size:var(--fs-11);text-overflow:ellipsis;white-space:nowrap}
+.subagentChildIdentity small{display:block;margin-top:2px;overflow:hidden;color:var(--dim);font-size:var(--fs-11);text-overflow:ellipsis;white-space:nowrap}
 .subagentChildMetric{text-align:right;font:var(--fw-semibold) var(--fs-11)/1.25 var(--font-mono)}
 .subagentSiblingLink{width:100%;border:0;border-top:1px solid var(--line);background:rgb(var(--signal-rgb)/.025);padding:10px 14px;color:var(--signal-hi);font:inherit;font-size:var(--fs-11);font-weight:var(--fw-bold);text-align:left;cursor:pointer}
 .subagentSiblingLink:hover,.subagentSiblingLink:focus-visible{background:rgb(var(--signal-rgb)/.07);color:var(--fg);outline:none}

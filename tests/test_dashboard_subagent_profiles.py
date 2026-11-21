@@ -157,12 +157,15 @@ process.stdout.write(JSON.stringify({
             self.assertIn("margin-left:20px", rules[selector])
             self.assertIn(padding, rules[selector])
         self.assertIn("width:calc(100% - 20px)", rules[".subagentChildRow"])
-        self.assertIn("background:rgb(var(--panel2-rgb)/.9)", rules[".subagentChildRow"])
+        self.assertIn("background:color-mix(in srgb,var(--panel3) 94%,var(--fg))", rules[".subagentChildRow"])
+        # Secondary text reads at --dim on the lighter child shade (AA in every theme).
+        self.assertIn("color:var(--dim)", rules[".subagentChildIdentity small"])
+        self.assertIn("color:var(--dim)", rules[".agentChildRow .agentIdentity small"])
         # Selected and attention children change tint rather than adding an edge.
-        self.assertIn("rgb(var(--signal-rgb)/.13)", rules[".subagentChildRow.selected"])
+        self.assertIn("rgb(var(--signal-rgb)/.16)", rules[".subagentChildRow.selected"])
         self.assertIn("rgb(var(--orange-rgb)/.08)", rules[".subagentChildRow.attention"])
         # Session page: rows keep the parent grid; the tint starts where the shifted text begins.
-        self.assertEqual(rules[".agentChildRow"], ".agentChildRow{background:linear-gradient(90deg,transparent calc(var(--agent-depth)*20px - 10px),rgb(var(--panel2-rgb)/.9) 0)}")
+        self.assertEqual(rules[".agentChildRow"], ".agentChildRow{background:linear-gradient(90deg,transparent calc(var(--agent-depth)*20px - 10px),color-mix(in srgb,var(--panel3) 94%,var(--fg)) 0)}")
         self.assertIn("padding-left:calc(var(--agent-depth)*20px)", rules[".agentIdentity"])
 
 if __name__ == "__main__":
