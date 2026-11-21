@@ -141,14 +141,24 @@ process.stdout.write(JSON.stringify({
         for line in css.splitlines():
             if "{" in line:
                 rules.setdefault(line.split("{", 1)[0], line)  # first (base) rule per selector
-        for row in (".agentChildRow", ".subagentChildRow"):
-            self.assertIn("background:rgb(var(--panel2-rgb)/.9)", rules[row])
-            self.assertIn("background:rgb(var(--signal-rgb)/.4)", rules[f"{row}:before"])
-            self.assertIn("background:rgb(var(--signal-rgb)/.4)", rules[f"{row}:after"])
-        # The explorer header indents with its rows so the Model/Status/Cost columns stay aligned.
-        self.assertIn("padding:6px 14px 6px 40px", rules[".subagentChildHeader"])
-        self.assertIn("padding:8px 14px 8px 40px", rules[".subagentChildRow"])
-        self.assertIn("padding-left:calc(var(--agent-depth)*24px)", rules[".agentIdentity"])
+        # No free-floating rail or elbow: the rail is drawn as the tinted block's own left edge.
+        for pseudo in (".agentChildRow:before", ".agentChildRow:after", ".subagentChildRow:before", ".subagentChildRow:after"):
+            self.assertNotIn(pseudo, rules)
+        # Sessions -> Subagents: header and rows shift right together (columns stay aligned),
+        # the rail is an inset edge of each row, and text indents the same amount from it.
+        for selector, padding in ((".subagentChildHeader", "padding:6px 14px 6px 20px"), (".subagentChildRow", "padding:8px 14px 8px 20px")):
+            self.assertIn("margin-left:20px", rules[selector])
+            self.assertIn(padding, rules[selector])
+            self.assertIn("box-shadow:inset 2px 0 rgb(var(--signal-rgb)/.45)", rules[selector])
+        self.assertIn("width:calc(100% - 20px)", rules[".subagentChildRow"])
+        self.assertIn("background:rgb(var(--panel2-rgb)/.9)", rules[".subagentChildRow"])
+        # Session page: the row keeps the parent grid; its tint starts at the rail, which sits
+        # 18px before the indented identity text.
+        child = rules[".agentChildRow"]
+        self.assertIn("transparent calc(var(--agent-depth)*20px - 10px),rgb(var(--signal-rgb)/.45) 0", child)
+        self.assertIn("calc(var(--agent-depth)*20px - 8px),rgb(var(--panel2-rgb)/.9) 0", child)
+        self.assertIn("padding-left:calc(var(--agent-depth)*20px)", rules[".agentIdentity"])
+        self.assertIn("box-shadow:none", rules[".agentChildRow.selected"])
 
 if __name__ == "__main__":
     unittest.main()
