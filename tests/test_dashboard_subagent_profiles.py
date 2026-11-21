@@ -131,5 +131,24 @@ process.stdout.write(JSON.stringify({
         self.assertIn("profile.models.length>1?'Models':'Model'", inspector)
 
 
+    def test_child_rows_are_tinted_and_indented_under_a_rail(self):
+        page = Path(DASHBOARD_PAGE).read_text(encoding="utf-8")
+        tree = page[page.index("function renderAgentActivity("):page.index("$('agent-activity-tree').addEventListener")]
+        # Only child runs get the nested class; the main session row stays a top-level row.
+        self.assertIn("agent.kind==='root'?'':' agentChildRow'", tree)
+        css = (Path(__file__).resolve().parents[1] / "dashboard" / "styles" / "sessions-subagents.css").read_text(encoding="utf-8")
+        rules = {}
+        for line in css.splitlines():
+            if "{" in line:
+                rules.setdefault(line.split("{", 1)[0], line)  # first (base) rule per selector
+        for row in (".agentChildRow", ".subagentChildRow"):
+            self.assertIn("background:rgb(var(--panel2-rgb)/.9)", rules[row])
+            self.assertIn("background:rgb(var(--signal-rgb)/.4)", rules[f"{row}:before"])
+            self.assertIn("background:rgb(var(--signal-rgb)/.4)", rules[f"{row}:after"])
+        # The explorer header indents with its rows so the Model/Status/Cost columns stay aligned.
+        self.assertIn("padding:6px 14px 6px 40px", rules[".subagentChildHeader"])
+        self.assertIn("padding:8px 14px 8px 40px", rules[".subagentChildRow"])
+        self.assertIn("padding-left:calc(var(--agent-depth)*24px)", rules[".agentIdentity"])
+
 if __name__ == "__main__":
     unittest.main()
