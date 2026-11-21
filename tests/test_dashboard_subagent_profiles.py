@@ -131,7 +131,7 @@ process.stdout.write(JSON.stringify({
         self.assertIn("profile.models.length>1?'Models':'Model'", inspector)
 
 
-    def test_child_rows_are_tinted_and_indented_under_a_rail(self):
+    def test_child_rows_are_tinted_and_shifted_without_a_second_line(self):
         page = Path(DASHBOARD_PAGE).read_text(encoding="utf-8")
         tree = page[page.index("function renderAgentActivity("):page.index("$('agent-activity-tree').addEventListener")]
         # Only child runs get the nested class; the main session row stays a top-level row.
@@ -141,24 +141,29 @@ process.stdout.write(JSON.stringify({
         for line in css.splitlines():
             if "{" in line:
                 rules.setdefault(line.split("{", 1)[0], line)  # first (base) rule per selector
-        # No free-floating rail or elbow: the rail is drawn as the tinted block's own left edge.
+        # Child rows draw no vertical line of their own: no pseudo-element rails and no inset edges.
         for pseudo in (".agentChildRow:before", ".agentChildRow:after", ".subagentChildRow:before", ".subagentChildRow:after"):
             self.assertNotIn(pseudo, rules)
-        # Sessions -> Subagents: header and rows shift right together (columns stay aligned),
-        # the rail is an inset edge of each row, and text indents the same amount from it.
+        for selector in (".subagentChildHeader", ".subagentChildRow", ".subagentChildRow.selected",
+                         ".subagentChildRow.attention", ".subagentChildRow.attention.selected"):
+            self.assertNotIn("box-shadow:inset", rules[selector])
+        for selector in (".agentChildRow.selected", ".agentChildRow.attention", ".agentChildRow.selected.attention"):
+            self.assertIn("box-shadow:none", rules[selector])
+        # The only line is the parent's: an open group carries it down its full height.
+        self.assertIn("box-shadow:inset 2px 0 var(--accent)", rules[".subagentSessionGroup[open]"])
+        self.assertNotIn("box-shadow", rules[".subagentSessionGroup[open]>summary"])
+        # Sessions -> Subagents: header and rows shift right together, so the columns stay aligned.
         for selector, padding in ((".subagentChildHeader", "padding:6px 14px 6px 20px"), (".subagentChildRow", "padding:8px 14px 8px 20px")):
             self.assertIn("margin-left:20px", rules[selector])
             self.assertIn(padding, rules[selector])
-            self.assertIn("box-shadow:inset 2px 0 rgb(var(--signal-rgb)/.45)", rules[selector])
         self.assertIn("width:calc(100% - 20px)", rules[".subagentChildRow"])
         self.assertIn("background:rgb(var(--panel2-rgb)/.9)", rules[".subagentChildRow"])
-        # Session page: the row keeps the parent grid; its tint starts at the rail, which sits
-        # 18px before the indented identity text.
-        child = rules[".agentChildRow"]
-        self.assertIn("transparent calc(var(--agent-depth)*20px - 10px),rgb(var(--signal-rgb)/.45) 0", child)
-        self.assertIn("calc(var(--agent-depth)*20px - 8px),rgb(var(--panel2-rgb)/.9) 0", child)
+        # Selected and attention children change tint rather than adding an edge.
+        self.assertIn("rgb(var(--signal-rgb)/.13)", rules[".subagentChildRow.selected"])
+        self.assertIn("rgb(var(--orange-rgb)/.08)", rules[".subagentChildRow.attention"])
+        # Session page: rows keep the parent grid; the tint starts where the shifted text begins.
+        self.assertEqual(rules[".agentChildRow"], ".agentChildRow{background:linear-gradient(90deg,transparent calc(var(--agent-depth)*20px - 10px),rgb(var(--panel2-rgb)/.9) 0)}")
         self.assertIn("padding-left:calc(var(--agent-depth)*20px)", rules[".agentIdentity"])
-        self.assertIn("box-shadow:none", rules[".agentChildRow.selected"])
 
 if __name__ == "__main__":
     unittest.main()
