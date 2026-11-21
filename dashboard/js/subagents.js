@@ -368,5 +368,15 @@ function subagentParentSessionMap(){
 }
 function subagentParentPresentation(rootSessionId,project,parentSessions=subagentParentSessionMap()){
  const row=parentSessions.get(String(rootSessionId||'')),title=String(row?.title||row?.session_name||'').trim();
- return {title:title||'Parent session',project:projectFilterLabel(project||row?.project)||'No project',runtime:appFilterLabel(row||{})};
+ return {title:title||'Parent session',project:projectFilterLabel(project||row?.project)||'No project',runtime:appFilterLabel(row||{}),...subagentParentProfile(row)};
+}
+// The main session's own model(s), effort and last activity, from its session row; never blank.
+function subagentParentProfile(row){
+ const named=value=>{const name=String(value||'').trim();return name&&!/^unknown(-model)?$/i.test(name)?name:'';};
+ // Main-thread models only (main_models); model_stats and primary_model also count subagent turns.
+ const mainModels=Array.isArray(row?.main_models)?row.main_models.map(named).filter(Boolean):[];
+ const models=[...new Set(mainModels.length?mainModels:[named(row?.latest_model)].filter(Boolean))].slice(0,4),modelNames=[...new Set(models.map(subagentModelName))];
+ const effort=String(row?.reasoning_effort||'').trim().toLowerCase();
+ const last=Number(row?.last_activity_ts)||Number(row?.mtime)||0;
+ return {found:!!row,modelNames,modelLabel:modelNames.length?modelNames.join(', '):'model unknown',effort,effortLabel:effort?`${effort} effort`:'effort unknown',lastActivity:last>0?last:null};
 }

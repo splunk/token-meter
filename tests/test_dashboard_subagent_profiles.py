@@ -27,7 +27,7 @@ function line(prefix){{const start=page.indexOf(prefix);if(start<0)throw Error(`
     SUBAGENT_PROFILE_HELPERS = (
         "['durationShort','currentSessionModelName','subagentRunMetrics','subagentRollup',"
         "'subagentModelName','subagentModels','subagentProfile','subagentAgoLabel',"
-        "'subagentRoleTagHtml','subagentRowTip','subagentSummaryLine']"
+        "'subagentRoleTagHtml','agentSecondaryWithoutRole','subagentTimestampLabel','subagentRowTip','subagentSummaryLine']"
         ".forEach(name=>eval.call(globalThis,extract(name)));"
     )
 
@@ -54,18 +54,18 @@ process.stdout.write(JSON.stringify({
 """)
         self.assertEqual(
             payload["line"],
-            "4 sub-agents: Explore ×2 (Haiku 4.5, Sonnet 4.5), reviewer ×1 (Opus 4.8), "
+            "4 subagents: Explore ×2 (Haiku 4.5, Sonnet 4.5), reviewer ×1 (Opus 4.8), "
             "unknown ×1 (unknown model) · effort: high ×2, unknown ×2 · "
             "700,679 tokens · 3m work · last run 2m ago",
         )
         self.assertEqual(
             payload["partial"],
-            "1+ sub-agent: Explore ×1 (Haiku 4.5) · effort: high ×1 · "
+            "1+ subagent: Explore ×1 (Haiku 4.5) · effort: high ×1 · "
             "500,000+ tokens · 2m+ work · last run 16m ago",
         )
         self.assertEqual(
             payload["uncovered"],
-            "1 sub-agent: x ×1 (unknown model) · effort: unknown ×1 · "
+            "1 subagent: x ×1 (unknown model) · effort: unknown ×1 · "
             "tokens -- · work time -- · last run 16m ago",
         )
         self.assertEqual(payload["empty"], "")
@@ -109,12 +109,18 @@ process.stdout.write(JSON.stringify({
         self.assertIn("Model: unknown", payload["bareTip"])
         self.assertIn("Duration: --", payload["bareTip"])
         html = payload["html"]
-        self.assertIn('<span class="subagentRoleTag chip">built-in</span>', html)
+        # The role is a tag beside the title; its source is the tag's tone and tooltip.
+        self.assertIn('<span class="subagentRoleTag chip role-builtin" title="Role: Explore (built-in)">Explore</span>', html)
+        self.assertIn('<span class="subagentRoleTag chip role-unknown" title="No role reported">role unknown</span>', html)
         self.assertIn("mixed: Haiku 4.5, Sonnet 4.5", html)
-        self.assertIn("role unknown · No role reported · unknown effort", html)
+        self.assertIn("<small>No role reported · unknown effort", html)
+        # Last run is its own column for subagents and for the session.
+        self.assertIn("<span>Subagent</span><span>Model</span><span>Last run</span><span>Status</span>", html)
+        self.assertIn('class="subagentChildMetric subagentLastRun"', html)
+        self.assertIn("<span>Last run</span>", html)
         self.assertIn("Explore / search · high effort", html)
         self.assertIn('class=subagentSummaryLine', html)
-        self.assertIn("2 sub-agents: Explore ×1 (Haiku 4.5, Sonnet 4.5), unknown ×1 (unknown model)", html)
+        self.assertIn("2 subagents: Explore ×1 (Haiku 4.5, Sonnet 4.5), unknown ×1 (unknown model)", html)
         self.assertIn('title="Explore\nRole: Explore (built-in)', html)
         self.assertNotIn("model unavailable", html)
 
@@ -130,6 +136,40 @@ process.stdout.write(JSON.stringify({
         self.assertIn("metric('Role source'", inspector)
         self.assertIn("profile.models.length>1?'Models':'Model'", inspector)
 
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js is required for dashboard JavaScript")
+    def test_parent_profile_reads_main_session_models_effort_and_last_run(self):
+        payload = self.run_node("""
+""" + self.SUBAGENT_PROFILE_HELPERS + """
+eval.call(globalThis,extract('subagentParentProfile'));
+process.stdout.write(JSON.stringify({
+ known:subagentParentProfile({main_models:['claude-opus-4-8','claude-sonnet-4-5'],latest_model:'claude-sonnet-4-5',primary_model:'claude-haiku-4-5',model_stats:[{model:'claude-opus-4-8'},{model:'claude-haiku-4-5'}],reasoning_effort:'High',last_activity_ts:500}),
+ missing:subagentParentProfile(undefined),
+ latestOnly:subagentParentProfile({latest_model:'claude-opus-4-8',primary_model:'claude-haiku-4-5'}),
+}));
+""")
+        # A subagent's model (Haiku, only in model_stats) is not a main-session model.
+        self.assertEqual(payload["known"]["modelNames"], ["Opus 4.8", "Sonnet 4.5"])
+        self.assertEqual(payload["known"]["modelLabel"], "Opus 4.8, Sonnet 4.5")
+        self.assertEqual(payload["latestOnly"]["modelNames"], ["Opus 4.8"])
+        self.assertEqual(payload["latestOnly"]["modelNames"], ["Opus 4.8"])
+        self.assertEqual(payload["known"]["effortLabel"], "high effort")
+        self.assertEqual(payload["known"]["lastActivity"], 500)
+        self.assertEqual(
+            (payload["missing"]["modelLabel"], payload["missing"]["effortLabel"], payload["missing"]["lastActivity"]),
+            ("model unknown", "effort unknown", None),
+        )
+
+    def test_explorer_hides_the_inspector_until_a_subagent_is_selected(self):
+        page = Path(DASHBOARD_PAGE).read_text(encoding="utf-8")
+        inspector = page[page.index("function renderSubagentInspector("):page.index("function renderSubagentRoles(")]
+        self.assertIn("classList.toggle('noDetail',!row)", inspector)
+        self.assertIn("inspector.hidden=!row", inspector)
+        self.assertNotIn("Select a child agent", page)
+        self.assertIn(".subagentWorkspace.noDetail{grid-template-columns:1fr}", page.replace(".subagentWorkspace.roleView,", ""))
+        group = page[page.index("function subagentGroupHtml("):page.index("function renderSubagentInspector(")]
+        self.assertIn("subagentMainTag", group)
+        self.assertNotIn("Spawned runs", page)
 
     def test_child_rows_are_tinted_and_shifted_without_a_second_line(self):
         page = Path(DASHBOARD_PAGE).read_text(encoding="utf-8")

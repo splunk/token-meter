@@ -408,6 +408,13 @@ def _main_thread_latest_model(owned_messages, fallback=None):
     return latest_model(pairs, fallback)
 
 
+def _main_thread_turns(owned_messages):
+    """Main-thread priced turns; subagent turns are not the session's own."""
+    return [m for m in owned_messages if m.get("usage") and not m.get("side")
+            and not _is_subagent_owner(m.get("_owner_path"))
+            and not _zero_usage_synthetic_marker(m.get("model"), m.get("usage"))]
+
+
 def _without_zero_usage_synthetic_markers(rows):
     return tuple(
         row for row in rows
@@ -2463,6 +2470,9 @@ class ClaudeRuntimeAdapter:
         row["latest_model"] = _main_thread_latest_model(
             owned_msgs, latest_model(((rec["ts"], rec["model"]) for rec in msgs), primary_model),
         )
+        main_turns = _main_thread_turns(owned_msgs)
+        row["main_models"] = list(dict.fromkeys(m["model"] for m in main_turns if m.get("model")))[:4]
+        row["reasoning_effort"] = row.get("reasoning_effort") or _dominant_effort(main_turns)
         main_trace = str(source.get("path") or "")
         branch = session_branch(
             obj for obj, owner in owned_rows

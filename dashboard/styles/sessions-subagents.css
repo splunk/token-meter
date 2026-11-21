@@ -38,7 +38,15 @@
 .subagentSummaryLine{margin:10px 0 0;color:var(--dim);font-size:var(--fs-12);line-height:1.45}
 .subagentSummaryLine[hidden]{display:none}
 .subagentSessionIdentity .subagentSummaryLine{color:var(--dim)}
-.subagentRoleTag{flex:none;padding:0 6px;font-weight:var(--fw-semibold);text-transform:lowercase}
+.subagentRoleTag{flex:none;max-width:160px;overflow:hidden;padding:0 6px;border-color:rgb(var(--signal-rgb)/.42);background:rgb(var(--signal-rgb)/.1);color:var(--signal-hi);font-weight:var(--fw-semibold);text-overflow:ellipsis;white-space:nowrap}
+.subagentRoleTag.role-custom{border-color:rgb(var(--orange-rgb)/.45);background:rgb(var(--orange-rgb)/.1);color:var(--fg)}
+.subagentRoleTag.role-unknown{border-color:var(--line);background:transparent;color:var(--dim);font-weight:var(--fw-medium)}
+.subagentSessionMeta{display:flex;align-items:center;gap:6px;min-width:0;margin-top:4px}
+.subagentSessionMeta small{margin-top:0;min-width:0}
+.subagentMainTags{display:inline-flex;flex:none;gap:4px}
+.subagentMainTag{padding:0 6px;color:var(--fg);font:var(--fw-semibold) var(--fs-11)/1.5 var(--font-mono);white-space:nowrap}
+.subagentMainTag.unknown{color:var(--dim);font-weight:var(--fw-medium)}
+.subagentLastRun b,.subagentChildMetric.subagentLastRun{color:var(--fg)}
 .agentMetric{text-align:right;font:var(--fw-semibold) var(--fs-11)/1.3 var(--font-mono)}
 .agentState{display:inline-flex;align-items:center;gap:4px;justify-content:flex-end;color:var(--dim);font-size:var(--fs-11);text-transform:capitalize}
 .agentState:before{content:"";width:6px;height:6px;border-radius:var(--radius-round);background:var(--faint)}
@@ -175,7 +183,8 @@ body.sessionRoute #view-session.sessionSubagents .currentDaySummary{display:none
 .subagentResultsHead>span{flex:none;color:var(--faint);font-size:var(--fs-11)}
 .subagentResultsEmpty{min-height:220px;padding:28px}
 .subagentResultsEmpty strong{display:block;margin-bottom:4px;color:var(--fg);font-size:var(--fs-13)}
-.subagentWorkspace.roleView{grid-template-columns:1fr}
+.subagentWorkspace.roleView,.subagentWorkspace.noDetail{grid-template-columns:1fr}
+.subagentInspector[hidden]{display:none}
 .subagentWorkspace.roleView .subagentInspector{display:none}
 .subagentModelDistribution{margin-top:12px;padding:12px 14px}
 .subagentModelHead{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin-bottom:10px}
@@ -215,7 +224,7 @@ body.sessionRoute #view-session.sessionSubagents .currentDaySummary{display:none
 .subagentSessionMetric b{font-family:var(--font-readout)}
 .subagentSessionGroup>summary:after{content:"›";position:absolute;right:9px;color:var(--faint);transform:rotate(90deg)}
 .subagentSessionGroup[open]>summary:after{transform:rotate(-90deg)}
-.subagentChildHeader,.subagentChildRow{display:grid;grid-template-columns:minmax(150px,1.2fr) minmax(92px,.75fr) minmax(72px,.5fr) minmax(68px,.48fr);align-items:center;gap:8px}
+.subagentChildHeader,.subagentChildRow{display:grid;grid-template-columns:minmax(150px,1.2fr) minmax(92px,.6fr) minmax(70px,.42fr) minmax(72px,.45fr) minmax(68px,.45fr);align-items:center;gap:8px}
 .subagentChildHeader{margin-left:20px;padding:6px 14px 6px 20px;border-top:1px solid var(--line);background:rgb(var(--shade-rgb)/.12);color:var(--faint);font-size:var(--fs-11);font-weight:var(--fw-heavy);text-transform:uppercase}
 .subagentChildHeader{font-family:var(--font-label);font-weight:var(--fw-label)}
 .subagentChildHeader span:not(:first-child){text-align:right}
@@ -235,10 +244,6 @@ body.sessionRoute #view-session.sessionSubagents .currentDaySummary{display:none
 .subagentInspector{position:sticky;top:76px;min-height:310px;overflow:hidden;padding:14px;box-shadow:var(--shadow-soft)}
 .subagentInspector:before{content:"";position:absolute;inset:0 0 auto;height:2px;background:linear-gradient(90deg,var(--accent),var(--signal-hi),transparent)}
 .subagentInspector:before{background:linear-gradient(90deg,rgb(var(--signal-rgb)/var(--atmos)),rgb(var(--signal-hi-rgb)/var(--atmos)),transparent)}
-.subagentInspectorEmpty{min-height:278px}
-.subagentInspectorEmpty svg{width:34px;height:34px;margin:auto;fill:none;stroke:var(--faint);stroke-width:1.5}
-.subagentInspectorEmpty strong{display:block;margin-top:10px;color:var(--fg);font-size:var(--fs-12)}
-.subagentInspectorEmpty p{max-width:235px;margin:4px auto 0;color:var(--faint);font-size:var(--fs-11);line-height:1.45}
 .subagentInspectorHead{display:flex;align-items:flex-start;justify-content:space-between;gap:10px}
 .subagentInspectorHead h3{margin:0;color:var(--fg);font-size:var(--fs-14);overflow-wrap:anywhere}
 .subagentInspectorHead p{margin:3px 0 0;color:var(--faint);font-size:var(--fs-11)}
@@ -285,7 +290,7 @@ body.sessionRoute #view-session.sessionSubagents .currentDaySummary{display:none
 .subagentRoleMetric span{display:block;color:var(--faint);font-size:var(--fs-11);text-transform:uppercase}
 .subagentRoleMetric b{display:block;margin-top:2px;color:var(--dim);font:var(--fw-bold) var(--fs-11)/1.2 var(--font-mono)}
 .subagentRoleMetric.warn b{color:var(--warn)}
-.subagentSessionMetrics{grid-template-columns:repeat(4,minmax(58px,auto))}
+.subagentSessionMetrics{grid-template-columns:none;grid-auto-flow:column;grid-auto-columns:minmax(58px,auto);column-gap:16px}
 .subagentRoleHeader,.subagentRoleRow{grid-template-columns:minmax(170px,1.15fr) repeat(6,minmax(72px,.55fr));min-width:780px}
 .subagentRoleEconomics{padding:12px}
 .subagentRoleKpis{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
@@ -331,9 +336,9 @@ body.sessionRoute #view-session.sessionSubagents .currentDaySummary{display:none
 .subagentRoleAnalyticsEmpty p{margin:4px 0 0;font-size:var(--fs-11)}
 .subagentRoleAnalyticsEmpty+.subagentRoleTable{border-top:1px solid var(--line)}
 .subagentSessionGroup>summary{position:relative;padding-right:24px}
-@media(max-width:1180px){.subagentWorkspace{grid-template-columns:minmax(0,1fr) 300px}.subagentSessionMetrics{gap:8px}.subagentChildHeader,.subagentChildRow{grid-template-columns:minmax(130px,1fr) minmax(82px,.7fr) minmax(68px,.48fr) minmax(62px,.44fr)}}
+@media(max-width:1180px){.subagentWorkspace{grid-template-columns:minmax(0,1fr) 300px}.subagentSessionMetrics{gap:8px}.subagentChildHeader,.subagentChildRow{grid-template-columns:minmax(130px,1fr) minmax(82px,.6fr) minmax(62px,.4fr) minmax(68px,.44fr) minmax(62px,.42fr)}}
 @media(max-width:1100px){.subagentCommand .subagentFilterPrimary .filterControl:nth-child(4){grid-column:1/3}.subagentRoleTrendRow{grid-template-columns:minmax(160px,1fr) minmax(82px,.5fr) minmax(150px,.9fr) auto}.subagentRoleMeta{grid-column:1/4}.subagentRoleInspect{grid-column:4;grid-row:1/3}}
-@media(max-width:900px){.subagentWorkspace{grid-template-columns:1fr}.subagentInspector{position:relative;top:auto}.subagentFilterPrimary{grid-template-columns:repeat(2,minmax(0,1fr))}.subagentFilterPrimary .filterControl:first-child{grid-column:1/-1}.subagentFilterPrimary .filterControl:nth-child(4),.subagentFilterMore{grid-column:auto}.subagentSessionGroup>summary{grid-template-columns:1fr}.subagentSessionMetrics{text-align:left}.subagentSessionMetric{display:inline-flex;align-items:baseline;gap:4px}.subagentSessionMetric span,.subagentSessionMetric b{display:inline}.subagentChildHeader,.subagentChildRow{grid-template-columns:minmax(140px,1fr) minmax(80px,.7fr) minmax(66px,.45fr) minmax(62px,.42fr)}}
+@media(max-width:900px){.subagentWorkspace{grid-template-columns:1fr}.subagentInspector{position:relative;top:auto}.subagentFilterPrimary{grid-template-columns:repeat(2,minmax(0,1fr))}.subagentFilterPrimary .filterControl:first-child{grid-column:1/-1}.subagentFilterPrimary .filterControl:nth-child(4),.subagentFilterMore{grid-column:auto}.subagentSessionGroup>summary{grid-template-columns:1fr}.subagentSessionMetrics{text-align:left}.subagentSessionMetric{display:inline-flex;align-items:baseline;gap:4px}.subagentSessionMetric span,.subagentSessionMetric b{display:inline}.subagentChildHeader,.subagentChildRow{grid-template-columns:minmax(140px,1fr) minmax(80px,.6fr) minmax(60px,.4fr) minmax(66px,.42fr) minmax(62px,.4fr)}}
 .subagentCostHeat{position:relative;display:block;min-width:0;padding-bottom:8px;color:var(--cost-heat);font-weight:var(--fw-bold)}
 .subagentCostHeat:after{content:"";position:absolute;right:0;bottom:1px;width:var(--cost-fill);height:3px;max-width:100%;border-radius:var(--radius-xs);background:linear-gradient(90deg,var(--session-signal),var(--cost-heat))}
 .subagentCostHeat:after{background:linear-gradient(90deg,var(--cost-heat-start,var(--session-signal)),var(--cost-heat))}
@@ -372,7 +377,6 @@ body.sessionRoute #view-session.sessionSubagents .currentDaySummary{display:none
 .subagentInspectorHead h3{font-size:var(--fs-16)}
 .subagentInspectorMetric span{font-size:var(--fs-11)}
 .subagentInspectorMetric b{font-size:var(--fs-12)}
-.subagentInspectorEmpty p{font-size:var(--fs-11)}
 #view-subagents .subagentExplorerMeta{font-size:var(--fs-12);font-weight:var(--fw-semibold);color:var(--dim)}
 #view-subagents .subagentWorkspace.roleView .subagentResultsHead{display:none}
 #view-subagents .subagentRoleEconomics{padding:18px}

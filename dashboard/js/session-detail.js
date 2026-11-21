@@ -115,6 +115,11 @@ function deriveAgentAttention(group,budget,previousCosts=new Map()){
   agent_id:agent.id,level:'needs_attention',reasons:reasonsByAgent.get(agent.id),
  }));
 }
+// The secondary identity text without the role, which rows already show as a tag.
+function agentSecondaryWithoutRole(identity,agent){
+ const role=String(agent?.role||'').trim();
+ return String(identity?.secondary||'').split(' · ').filter(part=>part&&part!==role).join(' · ');
+}
 function agentIdentityPresentation(agent,index,task=null){
  if(agent?.kind==='root')return {primary:'Main session',secondary:''};
  const role=String(agent?.role||'').trim(),label=String(agent?.label||'').trim(),title=String(task?.title||'').trim();
@@ -208,8 +213,12 @@ function subagentAgoLabel(seconds,now=Date.now()/1000){
  const value=Number(seconds);
  return Number.isFinite(value)&&value>0?`${durationShort(Math.max(0,Number(now)-value))} ago`:'--';
 }
+// The role reads as a tag next to the title; its source (built-in / custom) is the tag's tone and tooltip.
 function subagentRoleTagHtml(profile){
- return profile.roleSourceLabel?`<span class="subagentRoleTag chip">${esc(profile.roleSourceLabel)}</span>`:'';
+ const known=profile.role&&profile.role!=='unknown',source=!known?'unknown':profile.roleSource==='unknown'?'reported':profile.roleSource;
+ const tip=known?`Role: ${profile.role}${profile.roleSourceLabel?` (${profile.roleSourceLabel})`:''}`:'No role reported';
+ const tone={builtin:'role-builtin',custom:'role-custom',reported:'role-reported',unknown:'role-unknown'}[source]||'role-unknown';
+ return `<span class="subagentRoleTag chip ${tone}" title="${esc(tip)}">${esc(known?profile.role:'role unknown')}</span>`;
 }
 // Hover text for one child row: identity, evidence, and timing.
 function subagentRowTip(row,label='',now=Date.now()/1000){
@@ -233,7 +242,7 @@ function subagentSummaryLine(rows,options){
  const rollup=subagentRollup(children),last=Math.max(0,...children.map(row=>Number(row.last_activity_at)||0));
  const tokens=rollup.tokens!=null?`${f(rollup.tokens)}${plus} tokens`:rollup.tokenCovered?`${f(rollup.knownTokens)}+ tokens`:'tokens --';
  const work=rollup.workTime!=null?`${durationShort(rollup.workTime)}${plus} work`:rollup.workTimeCovered?`${durationShort(rollup.knownWorkTime)}+ work`:'work time --';
- return [`${f(children.length)}${plus} ${countWord(children.length,'sub-agent')}: ${roleText}`,`effort: ${effortText}`,tokens,work,last?`last run ${subagentAgoLabel(last,now)}`:''].filter(Boolean).join(' · ');
+ return [`${f(children.length)}${plus} ${countWord(children.length,'subagent')}: ${roleText}`,`effort: ${effortText}`,tokens,work,last?`last run ${subagentAgoLabel(last,now)}`:''].filter(Boolean).join(' · ');
 }
 function agentDisplayLabel(agent,index){
  return agentIdentityPresentation(agent,index).primary;
@@ -293,7 +302,7 @@ function renderAgentActivity(s){
   const profile=agent.kind==='root'?null:subagentProfile(agent),model=profile?profile.modelLabel:agent.model&&agent.model!=='unknown'?subagentModelName(agent.model):'model unavailable',state=agent.activity_state||'unknown',run=subagentRunMetrics(agent);
   const tokenValue=run.tokensLabel,costValue=run.costLabel;
   const share=agent.group_cost_share==null?'--':pct(agent.group_cost_share),workTime=run.workTimeLabel;
-  const secondary=identity.secondary?`${identity.secondary} · `:'',kind=agent.kind==='root'?'session':[String(agent.role||'').trim()?'':'role unknown',subagentCategoryLabel(agent.category)||agent.kind,profile.effortLabel,agent.launch].filter(Boolean).join(' · ');
+  const secondaryText=agent.kind==='root'?identity.secondary:agentSecondaryWithoutRole(identity,agent),secondary=secondaryText?`${secondaryText} · `:'',kind=agent.kind==='root'?'session':[subagentCategoryLabel(agent.category)||'subagent',profile.effortLabel,agent.launch].filter(Boolean).join(' · ');
   const tip=agent.kind==='root'?label:subagentRowTip(agent,label);
   const destination=agent.navigable&&agent.session_id?` data-agent-session="${esc(agent.session_id)}"`:'';
   const heat=agent.kind==='root'?'':subagentCostHeat(agent.cost,maximumChildCost,agent.cost_available);

@@ -631,6 +631,30 @@ class ClaudeGroupedDiscoveryTests(unittest.TestCase):
         self.assertEqual(child["launch"], "background")
         self.assertNotIn("private task description", repr(records))
 
+    def test_main_session_effort_comes_from_main_thread_turns_only(self):
+        self.adapter.compatibility = meter._claude_compatibility()
+        main_rows = [
+            assistant("m1", claude_usage(input_tokens=10, output_tokens=1)),
+            assistant("m2", claude_usage(input_tokens=10, output_tokens=1), "2026-09-07T00:00:01.000Z"),
+        ]
+        main_rows[0]["perTurnEffort"] = "Low"
+        main_rows[1]["perTurnEffort"] = "low"
+        self.main.write_text("".join(json.dumps(row) + "\n" for row in main_rows))
+        child_rows = [
+            assistant(f"c{i}", claude_usage(input_tokens=5, output_tokens=1), f"2026-09-07T00:00:0{i + 2}.000Z")
+            for i in range(3)
+        ]
+        for row in child_rows:
+            row["perTurnEffort"] = "high"
+            row["message"]["model"] = "claude-haiku-4-5"
+        self.nested.write_text("".join(json.dumps(row) + "\n" for row in child_rows))
+        source = self.adapter.discover_legacy(DiscoveryContext(home=str(self.root)))[0]
+
+        summary = self.adapter.summarize_legacy(source)
+
+        self.assertEqual(summary["reasoning_effort"], "low")
+        self.assertEqual(summary["main_models"], ["claude-opus-4-8"])
+
     def test_nested_subagent_model_comes_from_its_own_turns(self):
         self.adapter.compatibility = meter._claude_compatibility()
         parent = assistant("parent", claude_usage(input_tokens=10, output_tokens=1))
