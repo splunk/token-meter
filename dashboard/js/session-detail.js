@@ -186,6 +186,55 @@ function subagentCategoryCounts(rows){
  const order=Object.keys(subagentCategoryLabels());
  return [...counts.entries()].map(([category,runs])=>({category,runs})).sort((a,b)=>b.runs-a.runs||order.indexOf(a.category)-order.indexOf(b.category));
 }
+// Role, model and effort of one child run, never blank: missing evidence reads "unknown".
+function subagentModelName(model){
+ const raw=String(model||'').trim();
+ if(!raw||/^unknown(-model)?$/i.test(raw))return 'unknown';
+ return (typeof currentSessionModelName==='function'?currentSessionModelName(raw):raw).replace(/^Claude /,'');
+}
+function subagentModels(row){
+ const known=value=>{const name=String(value||'').trim();return name&&!/^unknown(-model)?$/i.test(name)?name:'';};
+ const listed=(Array.isArray(row?.models)?row.models:[]).map(known).filter(Boolean);
+ return [...new Set(listed.length?listed:[known(row?.model)].filter(Boolean))].slice(0,4);
+}
+function subagentProfile(row){
+ const role=String(row?.role||'').trim(),effort=String(row?.effort||'').trim(),models=subagentModels(row),modelNames=[...new Set(models.map(subagentModelName))];
+ const roleSource=['builtin','custom'].includes(row?.role_source)?row.role_source:role?'':'unknown';
+ return {role:role||'unknown',roleSource:roleSource||'unknown',roleSourceLabel:{builtin:'built-in',custom:'custom'}[roleSource]||'',
+  models,modelNames,modelLabel:!modelNames.length?'unknown':modelNames.length>1?`mixed: ${modelNames.join(', ')}`:modelNames[0],
+  effort:effort||'unknown',effortLabel:effort?`${effort} effort`:'unknown effort'};
+}
+function subagentAgoLabel(seconds,now=Date.now()/1000){
+ const value=Number(seconds);
+ return Number.isFinite(value)&&value>0?`${durationShort(Math.max(0,Number(now)-value))} ago`:'--';
+}
+function subagentRoleTagHtml(profile){
+ return profile.roleSourceLabel?`<span class="subagentRoleTag chip">${esc(profile.roleSourceLabel)}</span>`:'';
+}
+// Hover text for one child row: identity, evidence, and timing.
+function subagentRowTip(row,label='',now=Date.now()/1000){
+ const profile=subagentProfile(row),run=subagentRunMetrics(row);
+ const source={builtin:'built-in',custom:'custom',unknown:'not reported'}[profile.roleSource]||'not reported';
+ return [label?String(label):'',`Role: ${profile.role} (${source})`,`Model${profile.models.length>1?'s':''}: ${profile.models.length?profile.models.join(', '):'unknown'}`,`Effort: ${profile.effort}`,
+  `Tokens: ${run.tokensLabel}`,`Duration: ${run.elapsedLabel}`,`Work time: ${run.workTimeLabel}`,`Last activity: ${subagentAgoLabel(row?.last_activity_at,now)}`].filter(Boolean).join('\n');
+}
+// One summary line for a set of child runs, shared by the session agent tree
+// and the Sessions → Subagents parent header. Totals come from subagentRollup.
+function subagentSummaryLine(rows,options){
+ const now=Number(options?.now)||Date.now()/1000,partial=options?.partial===true;
+ const children=(Array.isArray(rows)?rows:[]).filter(row=>row&&row.kind!=='root');
+ if(!children.length)return '';
+ const plus=partial?'+':'',tally=(map,key)=>{const entry=map.get(key)||{key,count:0,models:[]};entry.count++;map.set(key,entry);return entry;};
+ const order=(a,b)=>b.count-a.count||(a.key==='unknown')-(b.key==='unknown')||a.key.localeCompare(b.key);
+ const roles=new Map(),efforts=new Map();
+ children.forEach(row=>{const profile=subagentProfile(row),entry=tally(roles,profile.role);profile.modelNames.forEach(name=>{if(!entry.models.includes(name))entry.models.push(name);});tally(efforts,profile.effort);});
+ const roleText=[...roles.values()].sort(order).map(entry=>`${entry.key} ×${f(entry.count)} (${entry.models.length?entry.models.join(', '):'unknown model'})`).join(', ');
+ const effortText=[...efforts.values()].sort(order).map(entry=>`${entry.key} ×${f(entry.count)}`).join(', ');
+ const rollup=subagentRollup(children),last=Math.max(0,...children.map(row=>Number(row.last_activity_at)||0));
+ const tokens=rollup.tokens!=null?`${f(rollup.tokens)}${plus} tokens`:rollup.tokenCovered?`${f(rollup.knownTokens)}+ tokens`:'tokens --';
+ const work=rollup.workTime!=null?`${durationShort(rollup.workTime)}${plus} work`:rollup.workTimeCovered?`${durationShort(rollup.knownWorkTime)}+ work`:'work time --';
+ return [`${f(children.length)}${plus} ${countWord(children.length,'sub-agent')}: ${roleText}`,`effort: ${effortText}`,tokens,work,last?`last run ${subagentAgoLabel(last,now)}`:''].filter(Boolean).join(' · ');
+}
 function agentDisplayLabel(agent,index){
  return agentIdentityPresentation(agent,index).primary;
 }
@@ -241,14 +290,17 @@ function renderAgentActivity(s){
  ].join('');
  const rows=agents.map((agent,index)=>{
   const task=taskFor(agent),identity=agentIdentityPresentation(agent,index,task),label=identity.primary,selectedRow=String(agent.id)===String(selectedAgentActivityId);
-  const model=agent.model&&agent.model!=='unknown'?agent.model:'model unavailable',state=agent.activity_state||'unknown',run=subagentRunMetrics(agent);
+  const profile=agent.kind==='root'?null:subagentProfile(agent),model=profile?profile.modelLabel:agent.model&&agent.model!=='unknown'?subagentModelName(agent.model):'model unavailable',state=agent.activity_state||'unknown',run=subagentRunMetrics(agent);
   const tokenValue=run.tokensLabel,costValue=run.costLabel;
   const share=agent.group_cost_share==null?'--':pct(agent.group_cost_share),workTime=run.workTimeLabel;
-  const secondary=identity.secondary?`${identity.secondary} · `:'',kind=agent.kind==='root'?'session':[subagentCategoryLabel(agent.category)||agent.kind,agent.effort?`${agent.effort} effort`:'',agent.launch].filter(Boolean).join(' · ');
+  const secondary=identity.secondary?`${identity.secondary} · `:'',kind=agent.kind==='root'?'session':[String(agent.role||'').trim()?'':'role unknown',subagentCategoryLabel(agent.category)||agent.kind,profile.effortLabel,agent.launch].filter(Boolean).join(' · ');
+  const tip=agent.kind==='root'?label:subagentRowTip(agent,label);
   const destination=agent.navigable&&agent.session_id?` data-agent-session="${esc(agent.session_id)}"`:'';
   const heat=agent.kind==='root'?'':subagentCostHeat(agent.cost,maximumChildCost,agent.cost_available);
-  return `<button class="agentRow${selectedRow?' selected':''}" type=button role=treeitem aria-level="${Math.max(1,Number(agent.depth||0)+1)}" aria-selected="${selectedRow?'true':'false'}" style="--agent-depth:${Math.max(0,Number(agent.depth)||0)}" data-agent-id="${esc(agent.id)}"${destination}><span class=agentIdentity><strong><span title="${esc(label)}">${esc(label)}</span></strong><small>${esc(secondary+kind)}</small></span><span class=agentMetric>${esc(model)}</span><span class="agentState ${esc(state)}">${esc(state)}</span><span class=agentMetric>${esc(tokenValue)}</span><span class="agentMetric${heat?' subagentCostHeat':''}"${heat?` style="${heat}" title="Relative child cost in this session"`:''}>${esc(costValue)}</span><span class=agentMetric>${esc(share)}</span><span class=agentMetric>${esc(workTime)}</span></button>`;
+  return `<button class="agentRow${selectedRow?' selected':''}" type=button role=treeitem aria-level="${Math.max(1,Number(agent.depth||0)+1)}" aria-selected="${selectedRow?'true':'false'}" style="--agent-depth:${Math.max(0,Number(agent.depth)||0)}" data-agent-id="${esc(agent.id)}"${destination} title="${esc(tip)}"><span class=agentIdentity><strong><span>${esc(label)}</span>${profile?subagentRoleTagHtml(profile):''}</strong><small>${esc(secondary+kind)}</small></span><span class=agentMetric>${esc(model)}</span><span class="agentState ${esc(state)}">${esc(state)}</span><span class=agentMetric>${esc(tokenValue)}</span><span class="agentMetric${heat?' subagentCostHeat':''}"${heat?` style="${heat}" title="Relative child cost in this session"`:''}>${esc(costValue)}</span><span class=agentMetric>${esc(share)}</span><span class=agentMetric>${esc(workTime)}</span></button>`;
  }).join('');
+ const summary=subagentSummaryLine(childAgents,{partial:hidden>0});
+ $('agent-activity-summary').hidden=!summary;$('agent-activity-summary').textContent=summary;
  setLiveHtml($('agent-activity-tree'),'<div class=agentTreeHeader><span>Agent</span><span>Model</span><span>Status</span><span>Tokens</span><span class=fieldtip tabindex=0 aria-description="Cost color compares children in this session; it does not judge their work." data-tip="Cost color compares children in this session; it does not judge their work.">Cost</span><span>Share</span><span class=fieldtip tabindex=0 data-tip="Cumulative completed prompt-to-response time. Includes reasoning and tool use; excludes gaps between prompts.">Work time</span></div>'+rows);
  const selectedAttention=attentionByAgent.get(String(selected.id));
  const attentionHtml=selectedAttention?`<b>${esc(selectedLabel)} · Cost and retry evidence</b><ul>${selectedAttention.reasons.map(reason=>`<li>${esc(reason.explanation)}</li>`).join('')}</ul>`:'';

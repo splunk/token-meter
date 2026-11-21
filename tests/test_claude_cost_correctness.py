@@ -631,6 +631,38 @@ class ClaudeGroupedDiscoveryTests(unittest.TestCase):
         self.assertEqual(child["launch"], "background")
         self.assertNotIn("private task description", repr(records))
 
+    def test_nested_subagent_model_comes_from_its_own_turns(self):
+        self.adapter.compatibility = meter._claude_compatibility()
+        parent = assistant("parent", claude_usage(input_tokens=10, output_tokens=1))
+        parent["message"]["model"] = "claude-opus-4-8"
+        self.main.write_text(json.dumps(parent) + "\n")
+        rows = [
+            assistant("a", claude_usage(input_tokens=20, output_tokens=2)),
+            assistant(
+                "b", claude_usage(input_tokens=5, output_tokens=1),
+                "2026-09-07T00:00:01.000Z",
+            ),
+            assistant(
+                "c", claude_usage(input_tokens=7, output_tokens=3),
+                "2026-09-07T00:00:02.000Z",
+            ),
+        ]
+        rows[0]["message"]["model"] = "claude-haiku-4-5"
+        rows[1]["message"]["model"] = "claude-sonnet-4-5"
+        rows[2]["message"]["model"] = "claude-haiku-4-5"
+        self.nested.write_text("".join(json.dumps(row) + "\n" for row in rows))
+        source = self.adapter.discover_legacy(
+            DiscoveryContext(home=str(self.root)),
+        )[0]
+
+        root, child = self.adapter.summarize_legacy(source)["_agent_records"]
+
+        self.assertEqual(root["models"], ["claude-opus-4-8"])
+        self.assertEqual(child["model"], "claude-haiku-4-5")
+        self.assertEqual(
+            child["models"], ["claude-haiku-4-5", "claude-sonnet-4-5"],
+        )
+
     def test_nested_subagent_meta_rejects_prose_roles_and_unknown_launch(self):
         self.adapter.compatibility = meter._claude_compatibility()
         self.nested.with_suffix(".meta.json").write_text(json.dumps({

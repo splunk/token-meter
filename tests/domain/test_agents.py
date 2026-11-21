@@ -3,6 +3,8 @@ import unittest
 
 from token_meter.domain.agents import (
     agent_category,
+    agent_models,
+    agent_role_source,
     aggregate_agent_usage,
     build_agent_graph,
     build_agent_groups,
@@ -477,9 +479,11 @@ class AgentGroupDomainTests(unittest.TestCase):
             "label": "Heisenberg",
             "role": "token_meter_reviewer",
             "category": "review",
+            "role_source": "custom",
             "effort": None,
             "launch": None,
             "model": "model-a",
+            "models": ["model-a"],
             "activity_state": "incomplete",
             "started_at": 10.0,
             "ended_at": 20.0,
@@ -540,6 +544,76 @@ class AgentGroupDomainTests(unittest.TestCase):
             with self.subTest(role=role):
                 self.assertEqual(agent_category(role), expected)
         self.assertIsNone(agent_category("reviewer", "root"))
+
+    def test_role_source_is_builtin_custom_or_unknown_per_runtime(self):
+        cases = (
+            ("claude", "Explore", "builtin"),
+            ("claude", "general_purpose", "builtin"),
+            ("claude", " Statusline Setup ", "builtin"),
+            ("claude", "claude-code-guide", "builtin"),
+            ("claude", "fork", "builtin"),
+            ("claude", "reviewer", "custom"),
+            ("claude", "worker", "custom"),
+            ("codex", "Explorer", "builtin"),
+            ("codex", "default", "builtin"),
+            ("codex", "worker", "builtin"),
+            ("codex", "general-purpose", "custom"),
+            ("opencode", "explore", "custom"),
+            ("claude", "", "unknown"),
+            ("claude", None, "unknown"),
+            ("codex", "   ", "unknown"),
+        )
+        for runtime, role, expected in cases:
+            with self.subTest(runtime=runtime, role=role):
+                self.assertEqual(agent_role_source(role, runtime), expected)
+        self.assertIsNone(agent_role_source("Explore", "claude", "root"))
+
+    def test_models_are_distinct_bounded_and_fall_back_to_the_own_model(self):
+        self.assertEqual(
+            agent_models(["a", "b", "a", "", None, "unknown", "c", "d", "e"]),
+            ("a", "b", "c", "d"),
+        )
+        self.assertEqual(agent_models(None, "model-x"), ("model-x",))
+        self.assertEqual(agent_models([], "unknown"), ())
+        self.assertEqual(agent_models("not-a-list", None), ())
+
+    def test_group_and_inventory_rows_carry_role_source_models_and_effort(self):
+        groups = build_agent_groups([session(
+            "root-session",
+            agent("root", session_id="root-session", kind="root", depth=0,
+                  runtime="claude"),
+            agent("a", parent_id="root", role="Explore", effort="high",
+                  models=["haiku-a", "sonnet-b", "haiku-a"], cost=1,
+                  runtime="claude"),
+            agent("b", parent_id="root", role="reviewer", cost=2,
+                  runtime="claude"),
+            agent("c", parent_id="root", cost=3, model=None, runtime="claude"),
+        )], now=30)
+        group = groups[0]
+        agents = {row["id"]: row for row in group["agents"]}
+        self.assertIsNone(agents["root"]["role_source"])
+        self.assertEqual(
+            (agents["a"]["role_source"], agents["a"]["models"], agents["a"]["effort"]),
+            ("builtin", ["haiku-a", "sonnet-b"], "high"),
+        )
+        self.assertEqual(agents["b"]["role_source"], "custom")
+        self.assertEqual(
+            (agents["c"]["role_source"], agents["c"]["model"], agents["c"]["models"]),
+            ("unknown", "unknown", []),
+        )
+        from token_meter.projections import agent_group_projection
+        projected = {
+            row["id"]: row for row in agent_group_projection(group)["agents"]
+        }
+        self.assertEqual(projected["a"]["models"], ["haiku-a", "sonnet-b"])
+        self.assertEqual(projected["a"]["role_source"], "builtin")
+
+        usage = meter_projection(aggregate_agent_usage(groups, now=30))
+        rows = {row["id"]: row for row in usage["inventory"]}
+        for agent_id in ("a", "b", "c"):
+            with self.subTest(agent_id=agent_id):
+                for key in ("role", "role_source", "model", "models", "effort"):
+                    self.assertEqual(rows[agent_id][key], projected[agent_id][key])
 
     def test_inventory_and_categories_carry_effort_launch_and_category(self):
         groups = build_agent_groups([session(

@@ -1660,6 +1660,10 @@ class ClaudeRuntimeAdapter:
             price_complete = True
             first_ts = last_ts = None
             model = source.get("model") or "unknown-model"
+            # Models this agent's own turns reported, first-seen order; a child
+            # never inherits the parent's model for display.
+            own_models = []
+            own_latest = None
             for message in messages:
                 usage = _with_thinking_observation(
                     _normalized_usage(message.get("usage")),
@@ -1670,6 +1674,11 @@ class ClaudeRuntimeAdapter:
                 input_complete = input_complete and usage["input_available"]
                 output_complete = output_complete and usage["output_available"]
                 model = message.get("model") or model
+                own_model = str(message.get("model") or "")
+                if own_model and own_model != "<synthetic>":
+                    own_latest = own_model
+                    if own_model not in own_models:
+                        own_models.append(own_model)
                 _, missing = price_for(model, "claude", at=message.get("ts"))
                 priced = (
                     not missing
@@ -1757,7 +1766,11 @@ class ClaudeRuntimeAdapter:
                 "role": meta.get("role") or None,
                 "effort": _dominant_effort(messages) or meta.get("effort") or None,
                 "launch": meta.get("launch"),
-                "model": model,
+                "model": (
+                    model if component["depth"] == 0
+                    else own_latest
+                ),
+                "models": own_models[:4],
                 "started_at": first_ts,
                 "ended_at": last_ts if terminal else None,
                 "last_activity_at": last_activity,

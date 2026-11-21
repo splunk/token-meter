@@ -473,6 +473,7 @@ eval(extract('groupSubagentSessions'));
 eval(extract('subagentCostHeat'));
 const subagentTaskText=()=>null;eval(extract('subagentRunMetrics'));eval(extract('subagentRollup'));eval(extract('subagentGroupOpen'));
 eval(extract('subagentCategoryLabels'));eval(extract('subagentCategoryLabel'));eval(extract('subagentGroupHtml'));
+['subagentModelName','subagentModels','subagentProfile','subagentAgoLabel','subagentRoleTagHtml','subagentRowTip','subagentSummaryLine'].forEach(name=>eval.call(globalThis,extract(name)));
 const rows=[
  {{id:'a',role:'reviewer',kind:'spawned',activity_state:'complete',model:'gpt',cost:1,cost_available:true,tokens:10,tokens_available:true,work_time_s:600,attention:[]}},
  {{id:'b',role:'tester',kind:'spawned',activity_state:'incomplete',model:'gpt',cost:2,cost_available:true,tokens:20,tokens_available:true,work_time_s:null,attention:[]}},
@@ -515,6 +516,7 @@ eval(extract('timeFilterBounds'));eval(extract('groupSubagentSessions'));let the
 eval(extract('subagentCategoryLabels'));eval(extract('subagentCategoryLabel'));eval(extract('subagentCategoryCounts'));
 const subagentTaskText=()=>null;eval(extract('subagentRunMetrics'));eval(extract('subagentRollup'));eval(extract('subagentGroupOpen'));
 eval(extract('subagentGroupHtml'));eval(extract('filterSubagentInventory'));
+['subagentModelName','subagentModels','subagentProfile','subagentAgoLabel','subagentRoleTagHtml','subagentRowTip','subagentSummaryLine'].forEach(name=>eval.call(globalThis,extract(name)));
 const rows=[
  {{id:'a',role:'Explore',category:'explore',effort:'high',launch:'background',kind:'spawned',activity_state:'complete',model:'m',cost:1,cost_available:true,tokens:10,tokens_available:true,work_time_s:5,attention:[]}},
  {{id:'b',role:null,category:'unassigned',kind:'spawned',activity_state:'complete',model:'m',cost:2,cost_available:true,tokens:20,tokens_available:true,work_time_s:5,attention:[]}},

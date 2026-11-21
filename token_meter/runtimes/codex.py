@@ -2000,7 +2000,11 @@ class CodexRuntimeAdapter:
             "depth": source.get("agent_depth"),
             "label": source.get("agent_label") or "",
             "role": source.get("agent_role") or None,
+            "effort": reasoning_effort or None,
             "model": model,
+            "models": list(dict.fromkeys(
+                name for _ts, name in model_events if name
+            ))[:4],
             "started_at": first_ts,
             "ended_at": last_ts if terminal else None,
             "last_activity_at": last_ts or source.get("mtime"),

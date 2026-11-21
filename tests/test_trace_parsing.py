@@ -1001,3 +1001,50 @@ class WaitTimeTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CodexChildAgentRecordTests(unittest.TestCase):
+    def test_child_record_reports_its_own_models_effort_and_role(self):
+        def turn(model, effort, ts):
+            return {"type": "turn_context", "timestamp": ts,
+                    "payload": {"model": model, "effort": effort}}
+
+        def usage(ts, tokens):
+            return {"timestamp": ts, "payload": {
+                "type": "token_count", "info": {"last_token_usage": {
+                    "input_tokens": tokens, "cached_input_tokens": 0,
+                    "output_tokens": 10, "total_tokens": tokens + 10,
+                }},
+            }}
+
+        objs = [
+            turn("gpt-5.6", "high", "2026-07-01T00:00:00.000Z"),
+            usage("2026-07-01T00:00:01.000Z", 100),
+            turn("gpt-5.6-mini", "high", "2026-07-01T00:00:02.000Z"),
+            usage("2026-07-01T00:00:03.000Z", 50),
+            turn("gpt-5.6", "high", "2026-07-01T00:00:04.000Z"),
+            usage("2026-07-01T00:00:05.000Z", 20),
+        ]
+        source = {
+            "id": "child", "path": "/tmp/child.jsonl", "provider": "codex",
+            "client": "codex", "label": "Codex", "project": "/repo", "mtime": 1,
+            "title": "Child", "model": "gpt-parent", "agent_id": "codex-agent:child",
+            "agent_parent_id": "codex-agent:root", "agent_kind": "spawned",
+            "agent_depth": 1, "agent_role": "explorer",
+        }
+        record = meter.codex_summary(source, objs)["_agent_records"][0]
+
+        self.assertEqual(record["model"], "gpt-5.6")
+        self.assertEqual(record["models"], ["gpt-5.6", "gpt-5.6-mini"])
+        self.assertEqual(record["effort"], "high")
+        self.assertEqual(record["role"], "explorer")
+        groups = meter._domain_build_agent_groups([
+            {"id": "root", "_agent_records": [{
+                "id": "codex-agent:root", "kind": "root", "runtime": "codex",
+                "session_id": "root", "depth": 0,
+            }]},
+            {"id": "child", "_agent_records": [record]},
+        ])
+        child = next(row for row in groups[0]["agents"] if row["kind"] != "root")
+        self.assertEqual(child["role_source"], "builtin")
+        self.assertEqual(child["models"], ["gpt-5.6", "gpt-5.6-mini"])
