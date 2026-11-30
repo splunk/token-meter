@@ -763,6 +763,8 @@ from token_meter.services.runtime_catalog import (
     runtime_catalog as _runtime_catalog,
 )
 from token_meter.services.updates import UpdateService
+from token_meter.web import read_api as _read_api, read_projections as _read_projections
+from token_meter.web.session_feed import ApiError as _ReadApiError, FeedWorker, SessionFeed
 from token_meter.web.server import serve_local
 
 _PLATFORM_SERVICES = platform_services()
@@ -832,6 +834,12 @@ TOKEN_METER_SETTINGS = os.path.expanduser(
 TOKEN_METER_API_TOKEN = os.path.expanduser(
     os.environ.get("TOKEN_METER_API_TOKEN", "~/.token-meter/api-token")
 )
+_local_read_feed = SessionFeed(os.path.expanduser(os.environ.get(
+    "TOKEN_METER_SESSION_API_STATE",
+    os.path.join(os.path.dirname(TOKEN_METER_SETTINGS), "session-api-state.sqlite3"),
+)), confirm_absence=lambda runtime, ids: _read_api_confirm_absence(runtime, ids))
+_local_read_worker = None
+_local_read_discovery = threading.local()
 TOKEN_METER_NOTIFICATIONS = os.path.expanduser(
     os.environ.get("TOKEN_METER_NOTIFICATIONS", "~/.token-meter/notifications.json")
 )
@@ -2393,17 +2401,17 @@ def build_goals(raw, *, cross=None, detail=True, today=None):
                          budget_settings(), today, detail=detail, cache=cache)
 
 
-def goals_state(params=None):
+def goals_state(params=None, *, cross=None):
     params = params or {}
     try:
         if params.get("models"):
-            rows, _active, models, _git_query = goal_evidence(cross_session())
+            rows, _active, models, _git_query = goal_evidence(cross if cross is not None else cross_session())
             store = normalize_goal_store(goal_settings(), goal_agents())
             return {"ok": True, **goal_model_choices(rows, models, goal_agents(), store["items"],
                                                     datetime.date.today(), params.get("runtime", ""),
                                                     params.get("query", ""))}
         if params.get("goal"):
-            cross = cross_session()
+            cross = cross if cross is not None else cross_session()
             rows, active, _models, git_query = goal_evidence(cross)
             detail = goal_detail_measurement(goal_settings(), params["goal"], rows, goal_agents(),
                                              metric_available, git_query, active, budget_settings(),
@@ -2411,11 +2419,11 @@ def goals_state(params=None):
             detail["coaching"] = coach_goal(detail)
             return detail
         if params.get("preview"):
-            cross = cross_session()
+            cross = cross if cross is not None else cross_session()
             rows, _active, models, git_query = goal_evidence(cross)
             return preview_goal(params, goal_agents(), models, rows, metric_available,
                                 git_query, datetime.date.today())
-        return build_goals(goal_settings())
+        return build_goals(goal_settings(), cross=cross)
     except ValueError as error:
         return {"ok": False, "error": str(error)}
     except (OSError, sqlite3.Error):
@@ -4018,6 +4026,7 @@ def all_session_sources():
         )
     sources = enrich_session_model_identities(result.sources)
     _RUNTIME_DISCOVERY_FAILURES = result.failures
+    _local_read_discovery.failures = tuple(failure.runtime_id for failure in result.failures)
     return sources
 
 
@@ -8853,6 +8862,7 @@ def cross_session(sources=None, force=False):
     agent_rows = []
 
     all_sources = list(sources) if sources is not None else all_session_sources()
+    inventory_failures = getattr(_local_read_discovery, "failures", None)
     source_rows = canonical_aggregation_sources(all_sources)
     agent_source_rows = canonical_agent_sources(all_sources)
     summarized_rows = {}
@@ -8976,6 +8986,8 @@ def cross_session(sources=None, force=False):
     _xsess["agent_groups"] = tuple(agent_groups)
     _xsess["project_model_stats"] = {}
     _xsess["data"], _xsess["at"] = data, now
+    if _local_read_worker is not None and inventory_failures is not None:
+        _local_read_worker.offer(tuple(internal_rows), all_sources, inventory_failures, now)
     return data
 
 
@@ -9112,7 +9124,7 @@ def log_sessions_state():
     }
 
 
-def spend_logs_state(start_day, end_day):
+def spend_logs_state(start_day, end_day, *, cross=None):
     """Return every spend-contributing session in one inclusive date range."""
     try:
         start = datetime.date.fromisoformat(str(start_day or ""))
@@ -9127,7 +9139,7 @@ def spend_logs_state(start_day, end_day):
             "ok": False,
             "error": "From cannot be later than to.",
         }, 400
-    cross = cross_session()
+    cross = cross if cross is not None else cross_session()
     start_key, end_key = start.isoformat(), end.isoformat()
     sessions = spend_log_summaries(
         _xsess.get("internal_rows") or (), start_key, end_key,
@@ -10773,6 +10785,7 @@ def watcher():
     last_membership_probe = 0.0
     last_membership_fallback = 0.0
     last_sources_sig = None
+    last_discovery_failures = None
     last_source_identities = None
     cross_dirty = False
     last_cross_refresh = 0.0
@@ -10841,6 +10854,10 @@ def watcher():
             inventory_change_detected
             or source_identities != last_source_identities
         )
+        discovery_failures = getattr(_local_read_discovery, "failures", ())
+        if discovery_failures != last_discovery_failures:
+            cross_dirty = True
+            last_discovery_failures = discovery_failures
         if sources_sig != last_sources_sig:
             cross_dirty = True
             last_sources_sig = sources_sig
@@ -11154,12 +11171,12 @@ class H(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def _local_api_allowed(self):
-        """Gate the local API: exact loopback Host, loopback Origin, then a token.
+    def _local_api_allowed(self, *, bearer_only=False):
+        """Gate the local API: exact loopback Host, loopback Origin, then owner auth.
 
         The Host check blocks DNS rebinding; tokens are the API token (Bearer) or
         the dashboard's per-process action token with the owner's session cookie.
-        Sends the refusal itself.
+        Read resources accept only the bearer token. Sends the refusal itself.
         """
         if not self._host_allowed():
             return False
@@ -11172,7 +11189,7 @@ class H(BaseHTTPRequestHandler):
         action_token = self.headers.get("X-Token-Meter-Action") or ""
         if scheme.lower() == "bearer" and api_token_matches(credential.strip()):
             return True
-        if (action_token and secrets.compare_digest(
+        if (not bearer_only and action_token and secrets.compare_digest(
                 action_token.encode("utf-8", "replace"), _ACTION_TOKEN.encode("ascii"))
                 and self._authenticated()):
             return True
@@ -11233,7 +11250,23 @@ class H(BaseHTTPRequestHandler):
         self._json(body, status)
 
     def _api_get(self, parsed):
-        if not self._local_api_allowed():
+        read_resource = _read_api.resource(parsed.path)
+        if not self._local_api_allowed(bearer_only=bool(read_resource)):
+            return
+        if read_resource:
+            status, body, headers = _local_read_api.response(
+                parsed.path, parsed.query, self.headers.get("If-None-Match", ""),
+            )
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            if status != 304:
+                self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "private, no-cache")
+            for key, value in headers.items():
+                self.send_header(key, value)
+            self.end_headers()
+            if body:
+                self.wfile.write(body)
             return
         if parsed.path == "/api/v1/budgets":
             body, status = budget_api_state()
@@ -11697,7 +11730,8 @@ class H(BaseHTTPRequestHandler):
             self._send(json.dumps(menubar_state(sid)), "application/json")
         elif req_path == "/notifications":
             self._send(json.dumps(notifications_payload(refresh_notifications())), "application/json")
-        elif req_path in ("/api/v1/cost-discounts", "/api/v1/cost-discounts/resolve", "/api/v1/budgets"):
+        elif (_read_api.resource(req_path)
+              or req_path in ("/api/v1/cost-discounts", "/api/v1/cost-discounts/resolve", "/api/v1/budgets")):
             self._api_get(parsed)
         elif req_path == "/updates/status":
             self._send(json.dumps(software_update_status()), "application/json")
@@ -11793,10 +11827,133 @@ def application():
         )
     return _APPLICATION
 
+def _read_api_failed_runtimes():
+    return sorted({failure.runtime_id for failure in _RUNTIME_DISCOVERY_FAILURES})
+
+
+def _read_api_filesystem_available(runtime):
+    # Legacy glob discovery can return an empty result for unreadable folders.
+    # Check only the discovery directories and only on an inferred removal.
+    scopes = {
+        "claude": ((CLAUDE_PROJECTS, 2), *(
+            (os.path.join(root, store), None) for root in CLAUDE_DESKTOP_DATA_ROOTS
+            for store in ("claude-code-sessions", "local-agent-mode-sessions")
+        )),
+        "codex": ((CODEX_SESSIONS, 3),),
+        "cursor": ((CURSOR_PROJECTS, 4),),
+        "kiro": ((KIRO_SESSIONS, 3), (KIRO_AGENT_STORAGE, 3)),
+        "pi": ((PI_AGENT_DIR, 0), (os.path.join(PI_AGENT_DIR, "sessions"), 3)),
+        "agy": ((AGY_BRAIN_DIR, 3),),
+        "grok": ((GROK_SESSIONS_DIR, 2),),
+    }
+    if runtime not in scopes:
+        return False
+    deadline = time.monotonic() + 0.25
+    visited = 0
+
+    def unreadable(error):
+        raise error
+
+    for root, depth in scopes[runtime]:
+        if not root:
+            continue
+        try:
+            os.stat(root)
+        except FileNotFoundError:
+            continue
+        except OSError:
+            return False
+        try:
+            for directory, children, _files in os.walk(root, onerror=unreadable):
+                visited += 1
+                if visited > 4096 or time.monotonic() > deadline:
+                    return False
+                if depth is not None and os.path.relpath(directory, root).count(os.sep) + (directory != root) >= depth:
+                    children.clear()
+        except OSError:
+            return False
+    return True
+
+
+def _read_api_confirm_absence(runtime, missing_ids):
+    # These adapters can return an empty inventory on SQLite read errors.
+    # Verify absence only when the watcher observed a candidate removal.
+    if runtime not in ("opencode", "hermes"):
+        if not _read_api_filesystem_available(runtime):
+            return False
+        try:
+            adapter = runtime_registry().require(runtime)
+            _recursive_path_cache.clear()
+            sources = adapter.discover_legacy(DiscoveryContext(home=os.path.expanduser("~")))
+            return not any(_local_read_feed.session_id(source) in missing_ids for source in sources)
+        except (KeyError, OSError, sqlite3.Error):
+            return False
+    adapter = _opencode_native_adapter() if runtime == "opencode" else _hermes_native_adapter()
+    try:
+        adapter.database_path.stat()
+        if runtime == "opencode":
+            records = adapter._query_source_records()
+            if records is None:
+                return False
+            ids = (row["id"] for row in records)
+        else:
+            with contextlib.closing(adapter._connection(timeout=0.1)) as db:
+                order = " ORDER BY last_activity_at DESC" if "last_activity_at" in {
+                    row[1] for row in db.execute("PRAGMA table_info(sessions)")
+                } else " ORDER BY id"
+                ids = [row[0] for row in db.execute("SELECT id FROM sessions" + order + " LIMIT 2000")]
+        return not any(_local_read_feed.opaque_id("tm_s", runtime, str(raw_id or "").strip()) in missing_ids
+                       for raw_id in ids)
+    except FileNotFoundError:
+        return True
+    except (OSError, sqlite3.Error):
+        return False
+
+
+def _read_api_session_state(source):
+    state = cached_session_state(source)
+    if not state:
+        return state
+    group = _domain_find_agent_group(_xsess.get("agent_groups") or (), str(source.get("id") or ""))
+    return dict(state, agent_group=_agent_group_projection(group))
+
+
+def _read_api_health():
+    payload, _status = health_state()
+    return dict(payload, runtime_ids=list(runtime_registry().runtime_ids))
+
+
+def _read_api_compare(ids, sources):
+    entries = []
+    for sid, source in zip(ids, sources):
+        state = cached_session_state(source)
+        if not state:
+            raise _ReadApiError(503, "source_unavailable")
+        entries.append(_compare_entry(session_summary(source), state, key=sid))
+    return _read_projections.comparison(_compare_sessions(entries))
+
+
+_local_read_api = _read_api.ReadAPI(
+    _local_read_feed,
+    cross=lambda: _xsess.get("data"),
+    discovery_failures=_read_api_failed_runtimes,
+    session_state=_read_api_session_state,
+    git=lambda range_key, branches: git_delivery_state("", range_key, include_branches=branches),
+    work=lambda period, runtime, project: work_insights_state(period, runtime, project),
+    work_sessions=lambda query: work_sessions_state(query),
+    goals=lambda params, cross: goals_state(params, cross=cross),
+    quotas=lambda: provider_quota_snapshots(start_refresh=False),
+    health=_read_api_health,
+    pricing=lambda: model_pricing_settings(),
+    compare=_read_api_compare,
+    spend_sessions=lambda start, end, cross: spend_logs_state(start, end, cross=cross),
+)
 
 def main():
     """Run the local HTTP application and its background services."""
     global _matched_pace_persist, _parallel_index_enabled, _notification_persist
+    global _local_read_worker
+    _local_read_worker = FeedWorker(_local_read_feed)
     _matched_pace_persist = True
     _notification_persist = True
     _parallel_index_enabled = True
@@ -11812,7 +11969,8 @@ def main():
         handler_class=H,
         server_class=TokenMeterHTTPServer,
         port=PORT,
-        background=(watcher, software_update_watcher, git_delivery_watcher, work_insights_watcher),
+        background=(watcher, software_update_watcher, git_delivery_watcher, work_insights_watcher,
+                    _local_read_worker.run),
     )
 
 

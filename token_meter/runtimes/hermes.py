@@ -378,9 +378,9 @@ class HermesRuntimeAdapter:
         assigned = self._compatible_assigned_model_ref(row, source, at=at)
         return assigned or recorded
 
-    def _connection(self):
+    def _connection(self, *, timeout=5.0):
         con = sqlite3.connect(
-            "{}?mode=ro".format(self.database_path.resolve().as_uri()), uri=True
+            "{}?mode=ro".format(self.database_path.resolve().as_uri()), uri=True, timeout=timeout,
         )
         con.set_authorizer(self.authorizer or _restricted_authorizer)
         return con
