@@ -916,6 +916,67 @@ class ClaudeForkedSessionTests(unittest.TestCase):
         self.assertEqual(legacy["parent"]["_trace_paths"], (str(self.parent),))
         self.assertEqual(legacy["fork"]["_trace_paths"], (str(self.fork),))
 
+    def write_desktop_rewind(self, prior=("parent",)):
+        desktop = self.root / "desktop"
+        metadata = desktop / "claude-code-sessions" / "account" / "local_rewound.json"
+        metadata.parent.mkdir(parents=True)
+        metadata.write_text(json.dumps({
+            "sessionId": "local_rewound",
+            "cliSessionId": "fork",
+            "priorCliSessionIds": list(prior),
+            "title": "Rewound chat",
+            "lastActivityAt": 2,
+        }))
+        self.adapter = ClaudeRuntimeAdapter(self.projects, [desktop])
+        self.adapter.compatibility = meter._claude_compatibility()
+
+    def test_desktop_rewind_branches_are_one_desktop_session(self):
+        self.write_fork()
+        self.write_desktop_rewind()
+
+        native, legacy = self.sources()
+
+        self.assertEqual(set(native), {"fork"})
+        self.assertEqual(set(legacy), {"fork"})
+        record = legacy["fork"]
+        self.assertEqual(record["client"], "claude_desktop")
+        self.assertEqual(record["label"], "Claude Desktop")
+        self.assertEqual(record["title"], "Rewound chat")
+        self.assertEqual(
+            set(record["_trace_paths"]), {str(self.parent), str(self.fork)},
+        )
+        # Shared prefix once, plus each branch's own request: 10 + 20 + 40.
+        self.assertEqual(self.adapter.load(
+            native["fork"], DetailLevel.SUMMARY,
+        ).usage.input_tokens.value, 70)
+        self.assertEqual(self.adapter.summarize_legacy(record)["tokens"], 77)
+
+    def test_desktop_rewind_keeps_the_current_id_when_the_old_branch_is_newer(self):
+        self.write_fork()
+        self.write_desktop_rewind()
+        os.utime(self.fork, (1_000_000, 1_000_000))
+
+        native, legacy = self.sources()
+
+        self.assertEqual(set(native), {"fork"})
+        self.assertEqual(legacy["fork"]["path"], str(self.fork))
+
+    def test_desktop_rewind_ignores_a_prior_id_that_is_another_current_session(self):
+        self.write_fork()
+        self.write_desktop_rewind()
+        other = self.root / "desktop" / "claude-code-sessions" / "account" / "local_parent.json"
+        other.write_text(json.dumps({
+            "sessionId": "local_parent",
+            "cliSessionId": "parent",
+            "title": "Parent chat",
+            "lastActivityAt": 1,
+        }))
+
+        native, legacy = self.sources()
+
+        self.assertEqual(set(native), {"parent", "fork"})
+        self.assertEqual(legacy["parent"]["title"], "Parent chat")
+
     def test_copied_prefix_is_counted_once_under_the_parent(self):
         self.write_fork()
         native, legacy = self.sources()

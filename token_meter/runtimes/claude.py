@@ -54,7 +54,7 @@ MAX_TOOL_EVENTS = 2_000
 ACTIVITY_TAIL_BYTES = 1024 * 1024
 _DESKTOP_METADATA_FIELDS = (
     "cliSessionId", "cwd", "lastActivityAt", "model", "originCwd",
-    "sessionId", "title", "userSelectedFolders",
+    "priorCliSessionIds", "sessionId", "title", "userSelectedFolders",
 )
 
 
@@ -490,6 +490,7 @@ class ClaudeRuntimeAdapter:
 
     def desktop_index(self, root=None):
         result = {}
+        rewound = {}
         paths = self.desktop_metadata_paths(root)
         if root is None:
             live_paths = set(paths)
@@ -539,6 +540,24 @@ class ClaudeRuntimeAdapter:
                 candidate["last_activity_ms"], candidate["metadata_mtime"]
             ) > (previous["last_activity_ms"], previous["metadata_mtime"]):
                 result[cli_id] = candidate
+            # A rewind in the desktop app continues the conversation under a
+            # new CLI session; the earlier branches stay listed as prior IDs.
+            prior_ids = row.get("priorCliSessionIds")
+            for prior_id in prior_ids if isinstance(prior_ids, list) else ():
+                if not isinstance(prior_id, str) or not prior_id or prior_id == cli_id:
+                    continue
+                previous = rewound.get(prior_id)
+                if not previous or (
+                    candidate["last_activity_ms"], candidate["metadata_mtime"]
+                ) > (previous["last_activity_ms"], previous["metadata_mtime"]):
+                    rewound[prior_id] = {
+                        **candidate,
+                        "cli_session_id": prior_id,
+                        "rewound_into": cli_id,
+                    }
+        for prior_id, candidate in rewound.items():
+            # A session that is current in some desktop record keeps that record.
+            result.setdefault(prior_id, candidate)
         return result
 
     def trace_cwd(self, path, max_lines=120):
@@ -726,6 +745,7 @@ class ClaudeRuntimeAdapter:
                     "label": "Claude Desktop",
                     "id": desktop.get("cli_session_id"),
                     "desktop_session_id": desktop.get("desktop_session_id"),
+                    "desktop_rewound_into": desktop.get("rewound_into"),
                     "session": os.path.basename(path),
                     "path": path,
                     "metadata_path": metadata_path,
@@ -931,6 +951,11 @@ class ClaudeRuntimeAdapter:
                 union(index, previous)
             for message_id in lineage[index][0]:
                 message_holders.setdefault(message_id, []).append(index)
+        for index, record in enumerate(records):
+            # Rewound desktop branches belong to the conversation they became.
+            current = str(record.get("desktop_rewound_into") or "")
+            if current in session_owner:
+                union(session_owner[current], index)
         # A parent forked N times repeats one holder set per shared message.
         overlapping = {
             (left, right)
@@ -1061,6 +1086,7 @@ class ClaudeRuntimeAdapter:
                     signature = 0.0
                 return (
                     record.get("desktop_source_kind") != "agent",
+                    bool(record.get("desktop_rewound_into")),
                     -activity,
                     -signature,
                     str(record.get("path") or ""),
@@ -1160,6 +1186,7 @@ class ClaudeRuntimeAdapter:
                 "label": desktop.get("label") or "Claude Code",
                 "id": session_id,
                 "desktop_session_id": desktop.get("desktop_session_id"),
+                "desktop_rewound_into": desktop.get("rewound_into"),
                 "desktop_resume_id": (
                     session_id if DESKTOP_RESUME_ID_RE.fullmatch(session_id) else None
                 ),
