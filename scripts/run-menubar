@@ -33,7 +33,7 @@ case "$(uname -s)" in
         echo "Token Meter menu bar build failed: swiftc is missing." >&2
         return 1
       }
-      if printf 'import AppKit\n' | swiftc -typecheck - >/dev/null 2>&1; then
+      if swiftc -typecheck - <<<'import AppKit' >/dev/null 2>&1; then
         return 0
       fi
 
@@ -45,7 +45,7 @@ case "$(uname -s)" in
         for ((index = ${#sdks[@]} - 1; index >= 0; index--)); do
           sdk="${sdks[index]}"
           [[ -d "$sdk" && ! -L "$sdk" ]] || continue
-          if printf 'import AppKit\n' | swiftc -sdk "$sdk" -typecheck - >/dev/null 2>&1; then
+          if swiftc -sdk "$sdk" -typecheck - <<<'import AppKit' >/dev/null 2>&1; then
             selected_swift_sdk="$sdk"
             return 0
           fi
