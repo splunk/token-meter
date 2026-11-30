@@ -1032,25 +1032,70 @@ class ClaudeForkedSessionTests(unittest.TestCase):
         self.assertEqual(state["executions"][-1]["tokens"]["input"], 10)
         self.assertEqual(summary["tokens"], 33)
 
-    def test_desktop_rewind_keeps_a_paid_reply_its_copy_zeroed(self):
-        self.write_realistic_rewind()
+    def zero_fork_copy(self, keep_lines=None):
         zeroed = []
-        for line in self.fork.read_text().splitlines(keepends=True):
+        for line in self.fork.read_text().splitlines(keepends=True)[:keep_lines]:
             row = json.loads(line)
             if row.get("uuid") == "a1":
                 row["message"]["usage"] = claude_usage()
                 line = json.dumps(row) + "\n"
             zeroed.append(line)
         self.fork.write_text("".join(zeroed))
+
+    def test_desktop_rewind_keeps_a_paid_reply_its_copy_zeroed(self):
+        self.write_realistic_rewind()
+        self.zero_fork_copy()
         self.write_desktop_rewind()
         native, legacy = self.sources()
 
         summary = self.adapter.summarize_legacy(legacy["fork"])
+        state = self.adapter.recompute_legacy(legacy["fork"])
 
         self.assertEqual(summary["tokens"], 77)
         self.assertEqual(self.adapter.load(
             native["fork"], DetailLevel.SUMMARY,
         ).usage.input_tokens.value, 70)
+        self.assertEqual(
+            [execution["tokens"]["input"] for execution in state["executions"]],
+            [20, 10, 40],
+        )
+
+    def test_zeroed_copy_without_a_new_reply_reports_the_current_line(self):
+        self.write_realistic_rewind()
+        self.zero_fork_copy(keep_lines=4)
+        self.write_desktop_rewind()
+        native, legacy = self.sources()
+
+        summary = self.adapter.summarize_legacy(legacy["fork"])
+        state = self.adapter.recompute_legacy(legacy["fork"])
+        session = self.adapter.load(native["fork"], DetailLevel.FULL)
+
+        self.assertEqual(summary["tokens"], 33)
+        self.assertEqual(summary["context"]["latest"], 10)
+        self.assertEqual(state["executions"][-1]["tokens"]["input"], 10)
+        self.assertEqual(session.usage.input_tokens.value, 30)
+
+    def test_desktop_rewind_puts_the_canonical_trace_last(self):
+        self.write_realistic_rewind()
+        moved = self.projects / "-a-new" / "fork.jsonl"
+        moved.parent.mkdir()
+        moved.write_text(self.fork.read_text() + self.line({
+            **assistant(
+                "f2", claude_usage(input_tokens=80, output_tokens=8),
+                "2026-09-07T00:03:01.000Z",
+            ),
+            "uuid": "a4",
+        }, "fork"))
+        lines = self.fork.read_text().splitlines(keepends=True)
+        self.fork.write_text("".join(lines[:4]))
+        self.write_desktop_rewind()
+        _native, legacy = self.sources()
+        record = legacy["fork"]
+
+        summary = self.adapter.summarize_legacy(record)
+
+        self.assertEqual(record["_branch_paths"][-1], record["path"])
+        self.assertEqual(summary["context"]["latest"], 80)
 
     def test_an_earlier_branch_id_finds_the_merged_session(self):
         self.write_realistic_rewind()

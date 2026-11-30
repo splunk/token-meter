@@ -5,7 +5,8 @@ session and lists the earlier ones, oldest first, in ``priorCliSessionIds``.
 These helpers map those earlier branches to their conversation and load the
 branches in order. The current branch loads whole and last, and an earlier
 branch keeps only the rows no later branch copied, so copied history counts
-once and the live line of the conversation stays contiguous and last.
+once and the live line of the conversation stays contiguous and last. A paid
+reply whose later copy reports no usage hands its usage to that copy.
 """
 
 import json
@@ -46,13 +47,16 @@ def add_prior_branches(result, rewound):
         result.setdefault(prior_id, entry)
 
 
-def branch_paths(records):
-    """Main trace paths of a rewound group: earlier branches oldest first, then current."""
+def branch_paths(records, current=""):
+    """Main trace paths of a rewound group: earlier branches oldest first,
+    then any other copies, then ``current``, the canonical trace."""
     if not any(record.get("desktop_rewound_into") for record in records):
         return ()
+    current = str(current or "")
     ordered = sorted(
         records,
         key=lambda record: (
+            str(record.get("path") or "") == current,
             not record.get("desktop_rewound_into"),
             int(record.get("desktop_rewind_rank") or 0),
             str(record.get("path") or ""),
@@ -63,9 +67,9 @@ def branch_paths(records):
     ))
 
 
-def rewind_fields(records):
+def rewind_fields(records, current=""):
     """Private fields for a merged rewound group: branch order and earlier IDs."""
-    branches = branch_paths(records)
+    branches = branch_paths(records, current)
     if not branches:
         return {}
     return {
@@ -101,16 +105,18 @@ def branch_of(path, branches):
 
 
 def later_copies(path, branches, row_ids):
-    """Row UUIDs and message IDs that a branch after ``path``'s branch copied.
+    """What branches after ``path``'s branch copied: (uuids, message IDs, zeroed IDs).
 
-    ``row_ids(paths)`` returns ``(uuids, message_ids, ...)`` for those traces.
+    ``row_ids(paths)`` returns ``(uuids, message_ids, ...)`` for those traces;
+    zeroed IDs are copied replies whose later copy reports no usage.
     """
     index = branch_of(path, branches)
     if index is None or index + 1 >= len(branches):
-        return set(), set()
-    found = row_ids(tuple(str(branch) for branch in branches[index + 1:]))
-    return found[0], found[1]
-
+        return set(), set(), frozenset()
+    later = tuple(str(branch) for branch in branches[index + 1:])
+    found = row_ids(later)
+    zeroed = frozenset().union(*(_zeroed_messages(branch) for branch in later))
+    return found[0], found[1], zeroed
 
 def _usage_total(row):
     message = row.get("message") if isinstance(row, dict) else None
@@ -155,16 +161,50 @@ def _zeroed_messages(path):
     return zeroed
 
 
-def keeps_paid_original(row, path, branches, message_id):
-    """True when a later branch copied this paid reply with its usage zeroed.
+def copied_later(row, message_id, copied, carried):
+    """True when a later branch holds this row; ``copied`` is ``later_copies``.
 
-    The earlier row then stays; merging by message ID keeps its paid usage.
+    A later branch's copy keeps the row, identical or not. Otherwise the row
+    may take usage its zeroed copy lost (see ``carry_paid_usage``).
     """
-    if not message_id or not _usage_total(row):
-        return False
-    index = branch_of(path, branches)
-    if index is None:
-        return False
-    return any(
-        message_id in _zeroed_messages(str(branch)) for branch in branches[index + 1:]
-    )
+    if copied and (
+        str(row.get("uuid") or "") in copied[0] or message_id in copied[1]
+    ):
+        carry_paid_usage(row, message_id, copied[2], carried)
+        return True
+    if carried:
+        carry_paid_usage(row, message_id, None, carried)
+    return False
+
+
+def carry_paid_usage(row, message_id, zeroed, carried):
+    """Move a skipped earlier reply's paid usage onto its zeroed later copy.
+
+    Called for each row: an earlier copied row (``zeroed`` set) records its
+    usage; a later row with no usage of its own takes the recorded usage, so
+    the reply keeps the current branch's position and owner and is paid once.
+    """
+    if not message_id:
+        return
+    message = row.get("message")
+    total = _usage_total(row)
+    if zeroed is not None:
+        previous = carried.get(message_id)
+        if total and message_id in zeroed and (
+            previous is None
+            or _output(message["usage"]) >= _output(previous)
+        ):
+            carried[message_id] = message["usage"]
+    elif not total and message_id in carried:
+        row["message"] = {**message, "usage": carried[message_id]}
+
+
+def _output(usage):
+    value = usage.get("output_tokens") if isinstance(usage, dict) else 0
+    return value if isinstance(value, int) else 0
+
+
+def prune_zeroed(live_paths):
+    """Forget traces that are no longer discovered."""
+    for path in set(_ZEROED_CACHE) - set(live_paths):
+        _ZEROED_CACHE.pop(path, None)

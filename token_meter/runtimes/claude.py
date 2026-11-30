@@ -31,8 +31,8 @@ from token_meter.contracts import (
     UsageEvidence,
 )
 from token_meter.runtimes.claude_rewind import (
-    add_prior_branches, branch_ordered_paths, index_prior_branches,
-    keeps_paid_original, later_copies, rewind_fields,
+    add_prior_branches, branch_ordered_paths, copied_later,
+    index_prior_branches, later_copies, prune_zeroed, rewind_fields,
 )
 from token_meter.runtimes.claude_worktrees import session_branch
 from token_meter.domain.cache_window import CacheRequestTracker
@@ -915,6 +915,7 @@ class ClaudeRuntimeAdapter:
             self._activity_cache.pop(path, None)
         for path in set(self._excluded_rows_cache) - live_paths:
             self._excluded_rows_cache.pop(path, None)
+        prune_zeroed(live_paths)
         parents = list(range(len(records)))
 
         def find(index):
@@ -1116,7 +1117,7 @@ class ClaudeRuntimeAdapter:
                 if path
             }))
             canonical["_trace_paths"] = physical_paths
-            canonical.update(rewind_fields(candidates))
+            canonical.update(rewind_fields(candidates, canonical.get("path")))
             if len(physical_paths) > 1:
                 canonical["_duplicate_paths"] = physical_paths
             group_paths[group_id] = physical_paths
@@ -1364,11 +1365,9 @@ class ClaudeRuntimeAdapter:
         excluded_uuids, excluded_messages, seen_rows = self._excluded_rows(
             str(item) for item in (excluded_paths or ()) if item
         )
+        carried = {}
         for item in paths:
-            copied_uuids, copied_messages = (
-                later_copies(item, branches, self._excluded_rows)
-                if branches else ((), ())
-            )
+            copied = later_copies(item, branches, self._excluded_rows) if branches else ()
             try:
                 with open(item, encoding="utf-8") as handle:
                     available = True
@@ -1384,12 +1383,8 @@ class ClaudeRuntimeAdapter:
                             seen_rows.add(row_digest)
                             corrupt += 1
                             continue
-                        # A later branch's copy keeps this row, identical or not.
-                        if (copied_uuids or copied_messages) and isinstance(row, dict) and (
-                            str(row.get("uuid") or "") in copied_uuids
-                            or _assistant_message_id(row) in copied_messages
-                        ) and not keeps_paid_original(
-                            row, item, branches, _assistant_message_id(row),
+                        if isinstance(row, dict) and (copied or carried) and copied_later(
+                            row, _assistant_message_id(row), copied, carried,
                         ):
                             continue
                         seen_rows.add(row_digest)

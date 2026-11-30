@@ -127,7 +127,9 @@ A rewound Claude Desktop chat is one session. Desktop continues it under a new
 CLI session and lists the earlier ones, oldest first, in `priorCliSessionIds`;
 `runtimes/claude_rewind.py` maps those branches to the current session id.
 Earlier branches load first, oldest first, keeping only rows no later branch
-copied; the current branch loads whole and last. Copied history counts once,
+copied (a paid reply whose later copy reports no usage hands that usage to
+the copy); the current branch, the canonical trace, loads whole and last.
+Copied history counts once,
 the live line of the conversation stays contiguous and last for latest-state
 readings, and earlier branches' subagents stay subagents of the main thread.
 Plain Claude Code forks stay separate sessions whose parent owns the copied
