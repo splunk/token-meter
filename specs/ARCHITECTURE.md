@@ -123,6 +123,18 @@ sum to the Spend total. A logical `id` remains a compatible route to the most
 active file, but deleting one that spans several files requires the trace key. All sessions therefore counts trace files, while model rollups count
 logical sessions.
 
+A rewound Claude Desktop chat is one session. Desktop continues it under a new
+CLI session and lists the earlier ones, oldest first, in `priorCliSessionIds`;
+`runtimes/claude_rewind.py` maps those branches to the current session id.
+Earlier branches load first, oldest first, keeping only rows no later branch
+copied (a paid reply whose later copy reports no usage hands that usage to
+the copy); the current branch, the canonical trace, loads whole and last.
+Copied history counts once,
+the live line of the conversation stays contiguous and last for latest-state
+readings, and earlier branches' subagents stay subagents of the main thread.
+Plain Claude Code forks stay separate sessions whose parent owns the copied
+prefix.
+
 Subagent observability reuses each adapter's corrected accounting. Codex adds
 an agent edge only for an explicit bounded `thread_spawn` relationship, hashes
 private physical identities into separate opaque agent identities, and keeps
