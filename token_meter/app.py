@@ -4174,7 +4174,9 @@ def find_session(sid, sources=None):
         stem = os.path.basename(source["path"]).rsplit(".", 1)[0]
         if sid in (source["session"], stem):
             physical_matches.append(source)
-        elif sid in (source["id"], source.get("desktop_session_id")):
+        elif sid in (source["id"], source.get("desktop_session_id")) or (
+            sid in (source.get("_rewound_ids") or ())
+        ):
             logical_matches.append(source)
     matches = physical_matches or logical_matches
     if len(matches) < 2:

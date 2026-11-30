@@ -31,7 +31,8 @@ from token_meter.contracts import (
     UsageEvidence,
 )
 from token_meter.runtimes.claude_rewind import (
-    add_prior_branches, branch_ordered_paths, branch_paths, index_prior_branches,
+    add_prior_branches, branch_ordered_paths, index_prior_branches,
+    keeps_paid_original, later_copies, rewind_fields,
 )
 from token_meter.runtimes.claude_worktrees import session_branch
 from token_meter.domain.cache_window import CacheRequestTracker
@@ -1115,9 +1116,7 @@ class ClaudeRuntimeAdapter:
                 if path
             }))
             canonical["_trace_paths"] = physical_paths
-            if branch_paths(candidates):
-                # Earlier rewound branches load first so turns stay in time order.
-                canonical["_branch_paths"] = branch_paths(candidates)
+            canonical.update(rewind_fields(candidates))
             if len(physical_paths) > 1:
                 canonical["_duplicate_paths"] = physical_paths
             group_paths[group_id] = physical_paths
@@ -1347,9 +1346,8 @@ class ClaudeRuntimeAdapter:
         Rows copied from ``excluded_paths`` (a fork parent's traces) are
         skipped, so history copied into a fork is not counted twice. Copies
         keep each row's ``uuid`` but may rewrite ``sessionId``. ``branches``
-        lists a rewound desktop conversation's main traces oldest first:
-        they load in that order, and a branch's copies of rows an earlier
-        file already held are skipped.
+        lists a rewound desktop conversation's main traces oldest first; see
+        ``claude_rewind``.
         """
         paths = (
             tuple(path)
@@ -1366,9 +1364,11 @@ class ClaudeRuntimeAdapter:
         excluded_uuids, excluded_messages, seen_rows = self._excluded_rows(
             str(item) for item in (excluded_paths or ()) if item
         )
-        loaded_uuids, loaded_messages = set(), set()
         for item in paths:
-            file_uuids, file_messages = set(), set()
+            copied_uuids, copied_messages = (
+                later_copies(item, branches, self._excluded_rows)
+                if branches else ((), ())
+            )
             try:
                 with open(item, encoding="utf-8") as handle:
                     available = True
@@ -1378,35 +1378,30 @@ class ClaudeRuntimeAdapter:
                         row_digest = self._row_digest(line)
                         if row_digest in seen_rows:
                             continue
-                        seen_rows.add(row_digest)
                         try:
                             row = json.loads(line)
                         except (TypeError, ValueError, json.JSONDecodeError):
+                            seen_rows.add(row_digest)
                             corrupt += 1
                             continue
+                        # A later branch's copy keeps this row, identical or not.
+                        if (copied_uuids or copied_messages) and isinstance(row, dict) and (
+                            str(row.get("uuid") or "") in copied_uuids
+                            or _assistant_message_id(row) in copied_messages
+                        ) and not keeps_paid_original(
+                            row, item, branches, _assistant_message_id(row),
+                        ):
+                            continue
+                        seen_rows.add(row_digest)
                         if (excluded_uuids or excluded_messages) and isinstance(row, dict) and (
                             str(row.get("uuid") or "") in excluded_uuids
                             or _assistant_message_id(row) in excluded_messages
                         ):
                             continue
-                        if branches and isinstance(row, dict):
-                            row_uuid = str(row.get("uuid") or "")
-                            message_id = _assistant_message_id(row)
-                            if (row_uuid and row_uuid in loaded_uuids) or (
-                                message_id and message_id in loaded_messages
-                            ):
-                                continue
-                            if row_uuid:
-                                file_uuids.add(row_uuid)
-                            if message_id:
-                                file_messages.add(message_id)
                         if isinstance(row, dict):
                             rows.append((row, str(item)))
                         else:
                             corrupt += 1
-                # A streamed message spans several rows of one file.
-                loaded_uuids.update(file_uuids)
-                loaded_messages.update(file_messages)
             except OSError:
                 if len(paths) == 1:
                     return (), 0, False
@@ -1529,12 +1524,15 @@ class ClaudeRuntimeAdapter:
             source.get("_trace_paths") or (main_path,), main_path=main_path,
         )
         known_paths = set(paths)
+        # Earlier rewound branches are the same main thread as the current one.
+        main_paths = {main_path, *(source.get("_branch_paths") or ())}
         resolved = {main_path: (None, 0)}
-        pending = [path for path in paths if path != main_path]
+        pending = [path for path in paths if path not in main_paths]
         while pending:
             progressed = False
             for path in tuple(pending):
                 parent = self._component_parent_path(path, known_paths)
+                parent = main_path if parent in main_paths else parent
                 if parent not in resolved:
                     continue
                 resolved[path] = (parent, resolved[parent][1] + 1)
@@ -1588,8 +1586,10 @@ class ClaudeRuntimeAdapter:
         claude_wait_samples = compat["claude_wait_samples"]
         rows_by_path = defaultdict(list)
         main_path = str(source.get("path") or "")
+        main_paths = set(source.get("_branch_paths") or ())
         for row, owner_path in owned_rows:
-            rows_by_path[str(owner_path or main_path)].append(row)
+            owner_path = str(owner_path or main_path)
+            rows_by_path[main_path if owner_path in main_paths else owner_path].append(row)
         records = []
         for component in self._component_layout(source, owned_messages):
             messages = component["messages"]
@@ -1918,8 +1918,9 @@ class ClaudeRuntimeAdapter:
         main_path = str(source.get("path") or "")
         source = dict(source)
         source["discount_channel"] = billing_channel
+        main_paths = {main_path, *(source.get("_branch_paths") or ())}
         source["_loaded_skills"], source["_loaded_mcp_servers"] = _loaded_capabilities(
-            row for row, owner in owned_rows if not main_path or owner == main_path
+            row for row, owner in owned_rows if not main_path or owner in main_paths
         )
     
         msgs = self.logical_messages(objs, timestamp_parser=parse_iso)
@@ -2414,8 +2415,9 @@ class ClaudeRuntimeAdapter:
         )
         row["_tool_evidence"] = summarize_tool_evidence(claude_tool_call_evidence(objs, msgs))
         main_path = str(source.get("path") or "")
+        main_paths = {main_path, *(source.get("_branch_paths") or ())}
         loaded_skills, loaded_servers = _loaded_capabilities(
-            obj for obj, owner in owned_rows if not main_path or owner == main_path
+            obj for obj, owner in owned_rows if not main_path or owner in main_paths
         )
         row["capabilities"] = session_capabilities(
             row["_tool_evidence"], loaded_skills, loaded_servers,

@@ -983,7 +983,7 @@ class ClaudeForkedSessionTests(unittest.TestCase):
             + row(turn_duration(11000, "2026-09-07T00:02:11.000Z"), "d3", "fork")
         )
 
-    def test_desktop_rewind_loads_branches_in_time_order_once(self):
+    def test_desktop_rewind_keeps_the_current_line_last_and_counts_once(self):
         self.write_realistic_rewind()
         self.write_desktop_rewind()
         native, legacy = self.sources()
@@ -994,9 +994,10 @@ class ClaudeForkedSessionTests(unittest.TestCase):
         summary = self.adapter.summarize_legacy(record)
 
         self.assertEqual(set(native), {"fork"})
+        # The abandoned turn first, then the current branch whole.
         self.assertEqual(
             [execution["tokens"]["input"] for execution in state["executions"]],
-            [10, 20, 40],
+            [20, 10, 40],
         )
         self.assertEqual(state["total_tokens"], 77)
         self.assertEqual(summary["tokens"], 77)
@@ -1007,8 +1008,85 @@ class ClaudeForkedSessionTests(unittest.TestCase):
             record["_trace_paths"], main_path=record["path"],
             branches=record["_branch_paths"],
         )
-        uuids = [row.get("uuid") for row, _owner in rows]
-        self.assertEqual(uuids, ["u1", "a1", "d1", "u2", "a2", "d2", "u3", "a3", "d3"])
+        self.assertEqual(
+            [row.get("uuid") for row, _owner in rows],
+            ["u2", "a2", "d2", "u1", "a1", "d1", "u3", "a3", "d3"],
+        )
+        self.assertEqual(
+            {owner for row, owner in rows if row.get("uuid") in ("u1", "a1", "d1")},
+            {str(self.fork)},
+        )
+
+    def test_desktop_rewind_without_a_new_reply_reports_the_current_line(self):
+        self.write_realistic_rewind()
+        # Rewound, edited prompt sent, no reply yet on the current branch.
+        lines = self.fork.read_text().splitlines(keepends=True)
+        self.fork.write_text("".join(lines[:4]))
+        self.write_desktop_rewind()
+        _native, legacy = self.sources()
+
+        summary = self.adapter.summarize_legacy(legacy["fork"])
+        state = self.adapter.recompute_legacy(legacy["fork"])
+
+        self.assertEqual(summary["context"]["latest"], 10)
+        self.assertEqual(state["executions"][-1]["tokens"]["input"], 10)
+        self.assertEqual(summary["tokens"], 33)
+
+    def test_desktop_rewind_keeps_a_paid_reply_its_copy_zeroed(self):
+        self.write_realistic_rewind()
+        zeroed = []
+        for line in self.fork.read_text().splitlines(keepends=True):
+            row = json.loads(line)
+            if row.get("uuid") == "a1":
+                row["message"]["usage"] = claude_usage()
+                line = json.dumps(row) + "\n"
+            zeroed.append(line)
+        self.fork.write_text("".join(zeroed))
+        self.write_desktop_rewind()
+        native, legacy = self.sources()
+
+        summary = self.adapter.summarize_legacy(legacy["fork"])
+
+        self.assertEqual(summary["tokens"], 77)
+        self.assertEqual(self.adapter.load(
+            native["fork"], DetailLevel.SUMMARY,
+        ).usage.input_tokens.value, 70)
+
+    def test_an_earlier_branch_id_finds_the_merged_session(self):
+        self.write_realistic_rewind()
+        self.write_desktop_rewind()
+        _native, legacy = self.sources()
+
+        found = meter.find_session("parent", sources=[legacy["fork"]])
+
+        self.assertIs(found, legacy["fork"])
+
+    def test_desktop_rewind_keeps_earlier_branch_subagents_and_skills(self):
+        self.write_realistic_rewind()
+        listing = self.line({
+            "type": "attachment", "uuid": "k1",
+            "timestamp": "2026-09-07T00:00:00.500Z",
+            "attachment": {"type": "skill_listing", "names": ["pdf", "docx"]},
+        }, "parent")
+        self.parent.write_text(listing + self.parent.read_text())
+        self.fork.write_text(listing.replace('"parent"', '"fork"') + self.fork.read_text())
+        child = self.parent.with_suffix("") / "subagents" / "agent-one.jsonl"
+        child.parent.mkdir(parents=True)
+        child.write_text(self.line(assistant(
+            "s1", claude_usage(input_tokens=300, output_tokens=3),
+            "2026-09-07T00:01:02.000Z",
+        ), "parent"))
+        self.write_desktop_rewind()
+        _native, legacy = self.sources()
+
+        summary = self.adapter.summarize_legacy(legacy["fork"])
+        root, spawned = summary["_agent_records"]
+
+        self.assertEqual((root["depth"], root["tokens"]), (0, 77))
+        self.assertEqual((spawned["depth"], spawned["tokens"]), (1, 303))
+        self.assertEqual(spawned["parent_id"], root["id"])
+        self.assertEqual(summary["tokens"], 380)
+        self.assertEqual(summary["capabilities"]["skills"]["loaded"], 2)
 
     def test_desktop_rewind_branch_order_follows_prior_ids(self):
         self.write_realistic_rewind()
