@@ -65,6 +65,13 @@ def run_contained(args, *, input=None, capture_output=False, timeout=None, check
 
 @unittest.skipUnless(os.name == "posix", "POSIX shell integration")
 class MacMenuBarRunnerTests(unittest.TestCase):
+    def test_runner_never_pipes_into_swiftc(self):
+        # Under pipefail, a writer piping into a swiftc that exits without reading
+        # stdin can die of SIGPIPE and fail a compatible-SDK check at random.
+        source = (ROOT / "scripts" / "run-menubar").read_text(encoding="utf-8")
+        self.assertIn("set -euo pipefail", source)
+        self.assertNotRegex(source, r"\|\s*swiftc\b")
+
     def test_runner_adopts_older_unstamped_binary_when_compiler_is_unavailable(self):
         with tempfile.TemporaryDirectory() as tmp:
             workspace = Path(tmp)
