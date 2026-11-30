@@ -543,19 +543,26 @@ class ClaudeRuntimeAdapter:
             # A rewind in the desktop app continues the conversation under a
             # new CLI session; the earlier branches stay listed as prior IDs.
             prior_ids = row.get("priorCliSessionIds")
-            for prior_id in prior_ids if isinstance(prior_ids, list) else ():
+            # Desktop lists earlier branches oldest first.
+            for rank, prior_id in enumerate(
+                prior_ids if isinstance(prior_ids, list) else (),
+            ):
                 if not isinstance(prior_id, str) or not prior_id or prior_id == cli_id:
                     continue
+                claim = (candidate["last_activity_ms"], candidate["metadata_mtime"])
                 previous = rewound.get(prior_id)
-                if not previous or (
-                    candidate["last_activity_ms"], candidate["metadata_mtime"]
-                ) > (previous["last_activity_ms"], previous["metadata_mtime"]):
-                    rewound[prior_id] = {
+                if not previous or claim > previous[0]:
+                    # The record's activity belongs to its current branch, so an
+                    # earlier branch's activity comes from its own trace only.
+                    rewound[prior_id] = (claim, {
                         **candidate,
                         "cli_session_id": prior_id,
                         "rewound_into": cli_id,
-                    }
-        for prior_id, candidate in rewound.items():
+                        "rewind_rank": rank,
+                        "last_activity_ms": 0,
+                        "metadata_mtime": 0.0,
+                    })
+        for prior_id, (_claim, candidate) in rewound.items():
             # A session that is current in some desktop record keeps that record.
             result.setdefault(prior_id, candidate)
         return result
@@ -746,6 +753,7 @@ class ClaudeRuntimeAdapter:
                     "id": desktop.get("cli_session_id"),
                     "desktop_session_id": desktop.get("desktop_session_id"),
                     "desktop_rewound_into": desktop.get("rewound_into"),
+                    "desktop_rewind_rank": desktop.get("rewind_rank"),
                     "session": os.path.basename(path),
                     "path": path,
                     "metadata_path": metadata_path,
@@ -1127,6 +1135,21 @@ class ClaudeRuntimeAdapter:
                 if path
             }))
             canonical["_trace_paths"] = physical_paths
+            if any(record.get("desktop_rewound_into") for record in candidates):
+                # Earlier rewound branches load first, oldest first, so turns
+                # stay in time order and later copies of their rows are dropped.
+                branches = sorted(
+                    candidates,
+                    key=lambda record: (
+                        not record.get("desktop_rewound_into"),
+                        _safe_int(record.get("desktop_rewind_rank")) or 0,
+                        str(record.get("path") or ""),
+                    ),
+                )
+                canonical["_branch_paths"] = tuple(dict.fromkeys(
+                    str(record.get("path")) for record in branches
+                    if record.get("path")
+                ))
             if len(physical_paths) > 1:
                 canonical["_duplicate_paths"] = physical_paths
             group_paths[group_id] = physical_paths
@@ -1187,6 +1210,7 @@ class ClaudeRuntimeAdapter:
                 "id": session_id,
                 "desktop_session_id": desktop.get("desktop_session_id"),
                 "desktop_rewound_into": desktop.get("rewound_into"),
+                "desktop_rewind_rank": desktop.get("rewind_rank"),
                 "desktop_resume_id": (
                     session_id if DESKTOP_RESUME_ID_RE.fullmatch(session_id) else None
                 ),
@@ -1221,7 +1245,17 @@ class ClaudeRuntimeAdapter:
         for record in self._legacy_records():
             trace_paths = tuple(record.get("_trace_paths") or (record["path"],))
             excluded = tuple(record.get("_excluded_trace_paths") or ())
-            if excluded:
+            branches = tuple(record.get("_branch_paths") or ())
+            if branches:
+                locator = SourceLocator(
+                    "claude-jsonl-fork",
+                    json.dumps(
+                        {"paths": trace_paths, "exclude": excluded,
+                         "branches": branches},
+                        separators=(",", ":"),
+                    ),
+                )
+            elif excluded:
                 locator = SourceLocator(
                     "claude-jsonl-fork",
                     json.dumps(
@@ -1294,6 +1328,22 @@ class ClaudeRuntimeAdapter:
 
         return tuple(sorted({str(path) for path in paths if path}, key=rank))
 
+    @classmethod
+    def _branch_ordered_paths(cls, paths, branches):
+        """Each branch's main trace then its own subagents, branches in order."""
+        remaining = {str(path) for path in paths if path}
+        ordered = []
+        for branch in branches:
+            branch = str(branch)
+            prefix = os.path.splitext(branch)[0] + os.sep
+            owned = [
+                path for path in remaining
+                if path == branch or path.startswith(prefix)
+            ]
+            ordered.extend(cls._ordered_trace_paths(owned, main_path=branch))
+            remaining.difference_update(owned)
+        return (*ordered, *cls._ordered_trace_paths(remaining))
+
     @staticmethod
     def _row_digest(line):
         return hashlib.sha256(
@@ -1339,26 +1389,34 @@ class ClaudeRuntimeAdapter:
             messages.update(cached[3])
         return uuids, messages, digests
 
-    def load_owned_rows(self, path, main_path="", excluded_paths=()):
+    def load_owned_rows(self, path, main_path="", excluded_paths=(), branches=()):
         """Load exact-deduplicated rows while retaining private trace ownership.
 
         Rows copied from ``excluded_paths`` (a fork parent's traces) are
         skipped, so history copied into a fork is not counted twice. Copies
-        keep each row's ``uuid`` but may rewrite ``sessionId``.
+        keep each row's ``uuid`` but may rewrite ``sessionId``. ``branches``
+        lists a rewound desktop conversation's main traces oldest first:
+        they load in that order, and a branch's copies of rows an earlier
+        file already held are skipped.
         """
         paths = (
             tuple(path)
             if isinstance(path, (tuple, list))
             else (path,)
         )
-        paths = self._ordered_trace_paths(paths, main_path=main_path)
+        if branches:
+            paths = self._branch_ordered_paths(paths, branches)
+        else:
+            paths = self._ordered_trace_paths(paths, main_path=main_path)
         rows = []
         corrupt = 0
         available = False
         excluded_uuids, excluded_messages, seen_rows = self._excluded_rows(
             str(item) for item in (excluded_paths or ()) if item
         )
+        loaded_uuids, loaded_messages = set(), set()
         for item in paths:
+            file_uuids, file_messages = set(), set()
             try:
                 with open(item, encoding="utf-8") as handle:
                     available = True
@@ -1379,10 +1437,24 @@ class ClaudeRuntimeAdapter:
                             or _assistant_message_id(row) in excluded_messages
                         ):
                             continue
+                        if branches and isinstance(row, dict):
+                            row_uuid = str(row.get("uuid") or "")
+                            message_id = _assistant_message_id(row)
+                            if (row_uuid and row_uuid in loaded_uuids) or (
+                                message_id and message_id in loaded_messages
+                            ):
+                                continue
+                            if row_uuid:
+                                file_uuids.add(row_uuid)
+                            if message_id:
+                                file_messages.add(message_id)
                         if isinstance(row, dict):
                             rows.append((row, str(item)))
                         else:
                             corrupt += 1
+                # A streamed message spans several rows of one file.
+                loaded_uuids.update(file_uuids)
+                loaded_messages.update(file_messages)
             except OSError:
                 if len(paths) == 1:
                     return (), 0, False
@@ -1390,9 +1462,9 @@ class ClaudeRuntimeAdapter:
                     continue
         return tuple(rows), corrupt, available
 
-    def load_rows(self, path, excluded_paths=()):
+    def load_rows(self, path, excluded_paths=(), branches=()):
         rows, corrupt, available = self.load_owned_rows(
-            path, excluded_paths=excluded_paths,
+            path, excluded_paths=excluded_paths, branches=branches,
         )
         return tuple(row for row, _owner in rows), corrupt, available
 
@@ -1735,6 +1807,7 @@ class ClaudeRuntimeAdapter:
         rows, corrupt, available = self.load_rows(
             self._locator_paths(source.locator),
             excluded_paths=self._locator_paths(source.locator, "exclude"),
+            branches=self._locator_paths(source.locator, "branches"),
         )
         if not available:
             return self._empty(source, detail, ("source_unavailable",))
@@ -1883,6 +1956,7 @@ class ClaudeRuntimeAdapter:
         paths = source.get("_trace_paths") or (source["path"],)
         owned_rows, _corrupt, _available = self.load_owned_rows(
             paths, excluded_paths=source.get("_excluded_trace_paths") or (),
+            branches=source.get("_branch_paths") or (),
         )
         objs = tuple(row for row, _owner in owned_rows)
         if not objs:
@@ -2188,6 +2262,7 @@ class ClaudeRuntimeAdapter:
                 source.get("_trace_paths") or (source.get("path") or "",),
                 main_path=source.get("path") or "",
                 excluded_paths=source.get("_excluded_trace_paths") or (),
+                branches=source.get("_branch_paths") or (),
             )
             objs = tuple(row for row, _owner in owned_rows)
         objs = _without_zero_usage_synthetic_markers(objs)

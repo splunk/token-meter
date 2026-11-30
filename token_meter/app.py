@@ -6462,8 +6462,14 @@ def capability_inventory(waste=None):
     skills_enabled = sum(1 for row in skill_items if row["enabled"])
     skills_used = sum(1 for row in skill_items if row["enabled"] and row["used"])
     desktop_index = claude_desktop_index()
-    local_agents = [row for row in desktop_index.values() if row.get("source_kind") == "agent"]
-    traceable_agents = claude_local_agent_sources(desktop_index)
+    # Rewound branches are part of their conversation, not sessions of their own.
+    local_agents = [
+        row for row in desktop_index.values()
+        if row.get("source_kind") == "agent" and not row.get("rewound_into")
+    ]
+    traceable_agents = claude_local_agent_sources({
+        key: row for key, row in desktop_index.items() if not row.get("rewound_into")
+    })
     latest_desktop = max((row.get("metadata_mtime") or 0 for row in local_agents), default=0)
     summary = {
         "tools": {"available": len(tool_items), "reported": tool_reported, "enabled": None,

@@ -916,7 +916,7 @@ class ClaudeForkedSessionTests(unittest.TestCase):
         self.assertEqual(legacy["parent"]["_trace_paths"], (str(self.parent),))
         self.assertEqual(legacy["fork"]["_trace_paths"], (str(self.fork),))
 
-    def write_desktop_rewind(self, prior=("parent",)):
+    def write_desktop_rewind(self, prior=("parent",), last_activity=2):
         desktop = self.root / "desktop"
         metadata = desktop / "claude-code-sessions" / "account" / "local_rewound.json"
         metadata.parent.mkdir(parents=True)
@@ -925,7 +925,7 @@ class ClaudeForkedSessionTests(unittest.TestCase):
             "cliSessionId": "fork",
             "priorCliSessionIds": list(prior),
             "title": "Rewound chat",
-            "lastActivityAt": 2,
+            "lastActivityAt": last_activity,
         }))
         self.adapter = ClaudeRuntimeAdapter(self.projects, [desktop])
         self.adapter.compatibility = meter._claude_compatibility()
@@ -950,6 +950,114 @@ class ClaudeForkedSessionTests(unittest.TestCase):
             native["fork"], DetailLevel.SUMMARY,
         ).usage.input_tokens.value, 70)
         self.assertEqual(self.adapter.summarize_legacy(record)["tokens"], 77)
+
+    def write_realistic_rewind(self):
+        """Desktop copies the prefix into the new branch, rewriting sessionId."""
+        def row(value, uuid, session_id):
+            return self.line({**value, "uuid": uuid}, session_id)
+
+        prefix = (
+            ("u1", user_prompt("2026-09-07T00:00:00.000Z")),
+            ("a1", assistant(
+                "p1", claude_usage(input_tokens=10, output_tokens=1),
+                "2026-09-07T00:00:01.000Z",
+            )),
+            ("d1", turn_duration(5000, "2026-09-07T00:00:05.000Z")),
+        )
+        self.parent.write_text(
+            "".join(row(value, uuid, "parent") for uuid, value in prefix)
+            + row(user_prompt("2026-09-07T00:01:00.000Z"), "u2", "parent")
+            + row(assistant(
+                "p2", claude_usage(input_tokens=20, output_tokens=2),
+                "2026-09-07T00:01:01.000Z",
+            ), "a2", "parent")
+            + row(turn_duration(7000, "2026-09-07T00:01:07.000Z"), "d2", "parent")
+        )
+        self.fork.write_text(
+            "".join(row(value, uuid, "fork") for uuid, value in prefix)
+            + row(user_prompt("2026-09-07T00:02:00.000Z"), "u3", "fork")
+            + row(assistant(
+                "f1", claude_usage(input_tokens=40, output_tokens=4),
+                "2026-09-07T00:02:01.000Z",
+            ), "a3", "fork")
+            + row(turn_duration(11000, "2026-09-07T00:02:11.000Z"), "d3", "fork")
+        )
+
+    def test_desktop_rewind_loads_branches_in_time_order_once(self):
+        self.write_realistic_rewind()
+        self.write_desktop_rewind()
+        native, legacy = self.sources()
+        record = legacy["fork"]
+
+        state = self.adapter.recompute_legacy(record)
+        session = self.adapter.load(native["fork"], DetailLevel.FULL)
+        summary = self.adapter.summarize_legacy(record)
+
+        self.assertEqual(set(native), {"fork"})
+        self.assertEqual(
+            [execution["tokens"]["input"] for execution in state["executions"]],
+            [10, 20, 40],
+        )
+        self.assertEqual(state["total_tokens"], 77)
+        self.assertEqual(summary["tokens"], 77)
+        self.assertEqual(summary["context"]["latest"], 40)
+        self.assertEqual(len(session.turns), 3)
+        self.assertEqual(session.usage.input_tokens.value, 70)
+        rows, _corrupt, _available = self.adapter.load_owned_rows(
+            record["_trace_paths"], main_path=record["path"],
+            branches=record["_branch_paths"],
+        )
+        uuids = [row.get("uuid") for row, _owner in rows]
+        self.assertEqual(uuids, ["u1", "a1", "d1", "u2", "a2", "d2", "u3", "a3", "d3"])
+
+    def test_desktop_rewind_branch_order_follows_prior_ids(self):
+        self.write_realistic_rewind()
+        older = self.projects / "-work" / "older.jsonl"
+        older.write_text(self.line({
+            **assistant(
+                "o1", claude_usage(input_tokens=100, output_tokens=0),
+                "2026-09-06T00:00:00.000Z",
+            ),
+            "uuid": "o1",
+        }, "older"))
+        self.write_desktop_rewind(prior=("older", "parent"))
+
+        _native, legacy = self.sources()
+
+        self.assertEqual(legacy["fork"]["_branch_paths"], (
+            str(older), str(self.parent), str(self.fork),
+        ))
+
+    def test_rewound_branch_without_its_current_trace_keeps_its_own_activity(self):
+        self.write_realistic_rewind()
+        # The record's activity is the current branch's, far after the old one.
+        self.write_desktop_rewind(last_activity=1_900_000_000_000)
+        self.fork.unlink()
+
+        _native, legacy = self.sources()
+
+        self.assertEqual(set(legacy), {"parent"})
+        self.assertEqual(legacy["parent"]["client"], "claude_desktop")
+        # 2026-09-07T00:01:07Z, the old branch's own last row.
+        self.assertEqual(legacy["parent"]["mtime"], 1_788_739_267)
+
+    def test_rewound_branches_are_not_counted_as_desktop_agent_sessions(self):
+        from token_meter import app
+
+        index = {
+            "current": {"source_kind": "agent", "metadata_mtime": 1},
+            "earlier": {"source_kind": "agent", "rewound_into": "current"},
+        }
+        with mock.patch.object(
+            app, "claude_desktop_index", return_value=index,
+        ), mock.patch.object(
+            app, "claude_local_agent_sources",
+            side_effect=lambda rows: list(rows.values()),
+        ):
+            desktop = app.capability_inventory({})["claude_desktop"]
+
+        self.assertEqual(desktop["local_agent_sessions"], 1)
+        self.assertEqual(desktop["traceable_agent_sessions"], 1)
 
     def test_desktop_rewind_keeps_the_current_id_when_the_old_branch_is_newer(self):
         self.write_fork()
