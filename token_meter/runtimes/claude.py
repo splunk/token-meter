@@ -30,6 +30,9 @@ from token_meter.contracts import (
     TurnSummary,
     UsageEvidence,
 )
+from token_meter.runtimes.claude_rewind import (
+    add_prior_branches, branch_ordered_paths, branch_paths, index_prior_branches,
+)
 from token_meter.runtimes.claude_worktrees import session_branch
 from token_meter.domain.cache_window import CacheRequestTracker
 from token_meter.domain.usage import latest_model
@@ -540,31 +543,8 @@ class ClaudeRuntimeAdapter:
                 candidate["last_activity_ms"], candidate["metadata_mtime"]
             ) > (previous["last_activity_ms"], previous["metadata_mtime"]):
                 result[cli_id] = candidate
-            # A rewind in the desktop app continues the conversation under a
-            # new CLI session; the earlier branches stay listed as prior IDs.
-            prior_ids = row.get("priorCliSessionIds")
-            # Desktop lists earlier branches oldest first.
-            for rank, prior_id in enumerate(
-                prior_ids if isinstance(prior_ids, list) else (),
-            ):
-                if not isinstance(prior_id, str) or not prior_id or prior_id == cli_id:
-                    continue
-                claim = (candidate["last_activity_ms"], candidate["metadata_mtime"])
-                previous = rewound.get(prior_id)
-                if not previous or claim > previous[0]:
-                    # The record's activity belongs to its current branch, so an
-                    # earlier branch's activity comes from its own trace only.
-                    rewound[prior_id] = (claim, {
-                        **candidate,
-                        "cli_session_id": prior_id,
-                        "rewound_into": cli_id,
-                        "rewind_rank": rank,
-                        "last_activity_ms": 0,
-                        "metadata_mtime": 0.0,
-                    })
-        for prior_id, (_claim, candidate) in rewound.items():
-            # A session that is current in some desktop record keeps that record.
-            result.setdefault(prior_id, candidate)
+            index_prior_branches(row, candidate, cli_id, rewound)
+        add_prior_branches(result, rewound)
         return result
 
     def trace_cwd(self, path, max_lines=120):
@@ -1135,21 +1115,9 @@ class ClaudeRuntimeAdapter:
                 if path
             }))
             canonical["_trace_paths"] = physical_paths
-            if any(record.get("desktop_rewound_into") for record in candidates):
-                # Earlier rewound branches load first, oldest first, so turns
-                # stay in time order and later copies of their rows are dropped.
-                branches = sorted(
-                    candidates,
-                    key=lambda record: (
-                        not record.get("desktop_rewound_into"),
-                        _safe_int(record.get("desktop_rewind_rank")) or 0,
-                        str(record.get("path") or ""),
-                    ),
-                )
-                canonical["_branch_paths"] = tuple(dict.fromkeys(
-                    str(record.get("path")) for record in branches
-                    if record.get("path")
-                ))
+            if branch_paths(candidates):
+                # Earlier rewound branches load first so turns stay in time order.
+                canonical["_branch_paths"] = branch_paths(candidates)
             if len(physical_paths) > 1:
                 canonical["_duplicate_paths"] = physical_paths
             group_paths[group_id] = physical_paths
@@ -1328,22 +1296,6 @@ class ClaudeRuntimeAdapter:
 
         return tuple(sorted({str(path) for path in paths if path}, key=rank))
 
-    @classmethod
-    def _branch_ordered_paths(cls, paths, branches):
-        """Each branch's main trace then its own subagents, branches in order."""
-        remaining = {str(path) for path in paths if path}
-        ordered = []
-        for branch in branches:
-            branch = str(branch)
-            prefix = os.path.splitext(branch)[0] + os.sep
-            owned = [
-                path for path in remaining
-                if path == branch or path.startswith(prefix)
-            ]
-            ordered.extend(cls._ordered_trace_paths(owned, main_path=branch))
-            remaining.difference_update(owned)
-        return (*ordered, *cls._ordered_trace_paths(remaining))
-
     @staticmethod
     def _row_digest(line):
         return hashlib.sha256(
@@ -1405,7 +1357,7 @@ class ClaudeRuntimeAdapter:
             else (path,)
         )
         if branches:
-            paths = self._branch_ordered_paths(paths, branches)
+            paths = branch_ordered_paths(paths, branches, self._ordered_trace_paths)
         else:
             paths = self._ordered_trace_paths(paths, main_path=main_path)
         rows = []
