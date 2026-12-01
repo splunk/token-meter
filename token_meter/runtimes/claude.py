@@ -742,7 +742,7 @@ class ClaudeRuntimeAdapter:
                     "desktop_rewind_rank": desktop.get("rewind_rank"),
                     "session": os.path.basename(path),
                     "path": path,
-                    "metadata_path": metadata_path,
+                    "metadata_path": desktop.get("metadata_path") or metadata_path,
                     "project": desktop.get("project") or "No project",
                     "mtime": self.trace_group_activity(trace_paths, desktop),
                     "signature_mtime": max(

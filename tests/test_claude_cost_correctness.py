@@ -1286,6 +1286,18 @@ class ClaudeForkedSessionTests(unittest.TestCase):
             native["fork"], DetailLevel.SUMMARY,
         ).usage.input_tokens.value, 70)
 
+        # Before the current branch writes a trace, the moved branch stands
+        # alone under the newer record, whose file its revision follows.
+        next(current.rglob("fork.jsonl")).unlink()
+        native = {
+            source.session_id: source
+            for source in adapter.discover(DiscoveryContext(home=str(self.root)))
+        }
+        self.assertEqual(set(native), {"parent"})
+        self.assertEqual(
+            adapter.current_revision(native["parent"]), native["parent"].revision,
+        )
+
     def test_desktop_rewind_ignores_a_prior_id_that_is_another_current_session(self):
         self.write_fork()
         self.write_desktop_rewind()
