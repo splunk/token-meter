@@ -1192,6 +1192,30 @@ class ClaudeForkedSessionTests(unittest.TestCase):
         self.assertEqual(set(native), {"fork"})
         self.assertEqual(legacy["fork"]["path"], str(self.fork))
 
+    def test_a_stale_copy_of_the_same_chat_does_not_keep_an_earlier_branch(self):
+        self.write_realistic_rewind()
+        self.write_desktop_rewind(last_activity=1_796_000_000_000)
+        # Another data root still holds the chat's record from before the rewind.
+        stale = (
+            self.root / "desktop" / "claude-code-sessions" / "older-root" /
+            "local_rewound.json"
+        )
+        stale.parent.mkdir(parents=True)
+        stale.write_text(json.dumps({
+            "sessionId": "local_rewound",
+            "cliSessionId": "parent",
+            "title": "Rewound chat",
+            "lastActivityAt": 1_794_000_000_000,
+        }))
+
+        native, legacy = self.sources()
+
+        self.assertEqual(set(native), {"fork"})
+        self.assertEqual(set(legacy), {"fork"})
+        self.assertEqual(
+            legacy["fork"]["_branch_paths"], (str(self.parent), str(self.fork)),
+        )
+
     def test_desktop_rewind_ignores_a_prior_id_that_is_another_current_session(self):
         self.write_fork()
         self.write_desktop_rewind()
