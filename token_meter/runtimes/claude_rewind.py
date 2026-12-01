@@ -55,11 +55,15 @@ def add_prior_branches(result, rewound):
     """
     for prior_id, (claim, entry) in rewound.items():
         current = result.get(prior_id)
-        if current is None or (
+        if current is None:
+            result[prior_id] = entry
+        elif (
             current.get("desktop_session_id") == entry.get("desktop_session_id")
             and _claim(current) < claim
         ):
-            result[prior_id] = entry
+            result[prior_id] = {
+                **entry, "displaced_metadata_path": current.get("metadata_path"),
+            }
 
 
 def branch_paths(records, current=""):
