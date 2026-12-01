@@ -22,7 +22,7 @@ def index_prior_branches(row, candidate, cli_id, rewound):
     active record keeps it.
     """
     prior_ids = row.get("priorCliSessionIds")
-    claim = (candidate["last_activity_ms"], candidate["metadata_mtime"])
+    claim = _claim(candidate)
     for rank, prior_id in enumerate(prior_ids if isinstance(prior_ids, list) else ()):
         if not isinstance(prior_id, str) or not prior_id or prior_id == cli_id:
             continue
@@ -41,10 +41,29 @@ def index_prior_branches(row, candidate, cli_id, rewound):
         })
 
 
+def _claim(entry):
+    return (entry.get("last_activity_ms") or 0, entry.get("metadata_mtime") or 0)
+
+
 def add_prior_branches(result, rewound):
-    """Add earlier branches; a session current in some desktop record keeps it."""
-    for prior_id, (_claim, entry) in rewound.items():
-        result.setdefault(prior_id, entry)
+    """Add earlier branches to the index.
+
+    A session that is current in another chat's record keeps that record. When
+    the record that holds it as current is an older copy of the same chat (the
+    chat's record in another data root, from before the rewind), the newer
+    record that lists it as an earlier branch wins.
+    """
+    for prior_id, (claim, entry) in rewound.items():
+        current = result.get(prior_id)
+        if current is None:
+            result[prior_id] = entry
+        elif (
+            current.get("desktop_session_id") == entry.get("desktop_session_id")
+            and _claim(current) < claim
+        ):
+            result[prior_id] = {
+                **entry, "displaced_metadata_path": current.get("metadata_path"),
+            }
 
 
 def branch_paths(records, current=""):

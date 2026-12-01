@@ -707,24 +707,29 @@ class ClaudeRuntimeAdapter:
         for desktop in desktop_index.values():
             if desktop.get("source_kind") != "agent":
                 continue
-            metadata_path = desktop.get("metadata_path") or ""
-            session_root = metadata_path.rsplit(".json", 1)[0]
             trace_name = "{}.jsonl".format(desktop.get("cli_session_id"))
-            pattern = os.path.join(
-                session_root, ".claude", "projects", "*", trace_name,
-            )
-            paths = self._glob(pattern)
-            if not paths:
-                # Sibling sessions share one parent; expanding it per agent is
-                # quadratic in the number of local agent sessions.
-                paths = self._glob_literal_name(
-                    os.path.join(
-                        os.path.dirname(metadata_path), "*", ".claude",
-                        "projects", "*",
-                    ),
-                    trace_name,
-                    sibling_expansions,
-                )
+            # A branch moved off a stale record may still keep its trace there.
+            for metadata_path in (desktop.get("metadata_path") or "", *(
+                (desktop["displaced_metadata_path"],)
+                if desktop.get("displaced_metadata_path") else ()
+            )):
+                session_root = metadata_path.rsplit(".json", 1)[0]
+                paths = self._glob(os.path.join(
+                    session_root, ".claude", "projects", "*", trace_name,
+                ))
+                if not paths:
+                    # Sibling sessions share one parent; expanding it per agent is
+                    # quadratic in the number of local agent sessions.
+                    paths = self._glob_literal_name(
+                        os.path.join(
+                            os.path.dirname(metadata_path), "*", ".claude",
+                            "projects", "*",
+                        ),
+                        trace_name,
+                        sibling_expansions,
+                    )
+                if paths:
+                    break
             for path in paths:
                 trace_paths = self._local_agent_trace_paths(path)
                 sources.append({
@@ -737,7 +742,7 @@ class ClaudeRuntimeAdapter:
                     "desktop_rewind_rank": desktop.get("rewind_rank"),
                     "session": os.path.basename(path),
                     "path": path,
-                    "metadata_path": metadata_path,
+                    "metadata_path": desktop.get("metadata_path") or metadata_path,
                     "project": desktop.get("project") or "No project",
                     "mtime": self.trace_group_activity(trace_paths, desktop),
                     "signature_mtime": max(

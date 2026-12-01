@@ -1192,6 +1192,112 @@ class ClaudeForkedSessionTests(unittest.TestCase):
         self.assertEqual(set(native), {"fork"})
         self.assertEqual(legacy["fork"]["path"], str(self.fork))
 
+    def test_a_stale_copy_of_the_same_chat_does_not_keep_an_earlier_branch(self):
+        self.write_realistic_rewind()
+        self.write_desktop_rewind(last_activity=1_796_000_000_000)
+        # Another data root still holds the chat's record from before the rewind.
+        stale = (
+            self.root / "desktop" / "claude-code-sessions" / "older-root" /
+            "local_rewound.json"
+        )
+        stale.parent.mkdir(parents=True)
+        stale.write_text(json.dumps({
+            "sessionId": "local_rewound",
+            "cliSessionId": "parent",
+            "title": "Rewound chat",
+            "lastActivityAt": 1_794_000_000_000,
+        }))
+
+        native, legacy = self.sources()
+
+        self.assertEqual(set(native), {"fork"})
+        self.assertEqual(set(legacy), {"fork"})
+        self.assertEqual(
+            legacy["fork"]["_branch_paths"], (str(self.parent), str(self.fork)),
+        )
+
+    def test_a_newer_record_of_the_same_chat_keeps_its_current_branch(self):
+        self.write_realistic_rewind()
+        self.write_desktop_rewind(last_activity=1_794_000_000_000)
+        # The other copy was used more recently and still holds this branch.
+        other = (
+            self.root / "desktop" / "claude-code-sessions" / "older-root" /
+            "local_rewound.json"
+        )
+        other.parent.mkdir(parents=True)
+        other.write_text(json.dumps({
+            "sessionId": "local_rewound",
+            "cliSessionId": "parent",
+            "title": "Rewound chat",
+            "lastActivityAt": 1_796_000_000_000,
+        }))
+
+        native, legacy = self.sources()
+
+        self.assertEqual(set(native), {"parent", "fork"})
+        self.assertFalse(legacy["parent"].get("_branch_paths"))
+
+    def test_a_moved_agent_branch_is_found_under_its_stale_record(self):
+        def write_agent(root, account, current, prior, activity, rows):
+            metadata = (
+                root / "local-agent-mode-sessions" / account / "org" /
+                "local_chat.json"
+            )
+            trace = (
+                metadata.with_suffix("") / ".claude" / "projects" / "work" /
+                "{}.jsonl".format(current)
+            )
+            trace.parent.mkdir(parents=True)
+            trace.write_text("".join(rows))
+            metadata.write_text(json.dumps({
+                "sessionId": "local_chat",
+                "cliSessionId": current,
+                "priorCliSessionIds": prior,
+                "title": "Agent chat",
+                "lastActivityAt": activity,
+            }))
+
+        def row(message_id, tokens, uuid, session_id):
+            return self.line({
+                **assistant(
+                    message_id, claude_usage(input_tokens=tokens, output_tokens=0),
+                    "2026-09-07T00:0{}:00.000Z".format(tokens // 10),
+                ),
+                "uuid": uuid,
+            }, session_id)
+
+        stale, current = self.root / "stale", self.root / "current"
+        write_agent(stale, "a", "parent", [], 1_794_000_000_000, [
+            row("p1", 10, "a1", "parent"), row("p2", 20, "a2", "parent"),
+        ])
+        write_agent(current, "b", "fork", ["parent"], 1_796_000_000_000, [
+            row("p1", 10, "a1", "fork"), row("f1", 40, "a3", "fork"),
+        ])
+        adapter = ClaudeRuntimeAdapter(self.root / "empty", [current, stale])
+        adapter.compatibility = meter._claude_compatibility()
+
+        native = {
+            source.session_id: source
+            for source in adapter.discover(DiscoveryContext(home=str(self.root)))
+        }
+
+        self.assertEqual(set(native), {"fork"})
+        self.assertEqual(adapter.load(
+            native["fork"], DetailLevel.SUMMARY,
+        ).usage.input_tokens.value, 70)
+
+        # Before the current branch writes a trace, the moved branch stands
+        # alone under the newer record, whose file its revision follows.
+        next(current.rglob("fork.jsonl")).unlink()
+        native = {
+            source.session_id: source
+            for source in adapter.discover(DiscoveryContext(home=str(self.root)))
+        }
+        self.assertEqual(set(native), {"parent"})
+        self.assertEqual(
+            adapter.current_revision(native["parent"]), native["parent"].revision,
+        )
+
     def test_desktop_rewind_ignores_a_prior_id_that_is_another_current_session(self):
         self.write_fork()
         self.write_desktop_rewind()
