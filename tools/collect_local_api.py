@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 from datetime import datetime, timezone
 import fcntl
+import time
 import uuid
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
@@ -38,12 +39,25 @@ def client(token):
     return get
 
 
+def retry_get(get, resource, **params):
+    for attempt in range(3):
+        try:
+            return get(resource, **params)
+        except HTTPError as error:
+            if error.code not in {429, 500, 502, 503, 504} or attempt == 2:
+                raise
+        except (URLError, TimeoutError):
+            if attempt == 2:
+                raise
+        time.sleep(0.2 * (attempt + 1))
+
+
 def pages(get, resource, params):
     for attempt in range(3):
         result, query, seen = [], dict(params), set()
         try:
             while True:
-                page = get(resource, **query)
+                page = retry_get(get, resource, **query)
                 result.append(page)
                 cursor = page.get("page", {}).get("next_cursor")
                 if not cursor:
@@ -57,7 +71,7 @@ def pages(get, resource, params):
                 raise
 
 
-def collect(stream, get):
+def collect(stream, get, on_record=None):
     checkpoint = None
     stream.seek(0)
     while True:
@@ -76,18 +90,22 @@ def collect(stream, get):
         batch = uuid.uuid4().hex
         observed_at = datetime.now(timezone.utc).isoformat()
         for record in records:
-            stream.write(json.dumps({"batch": batch, "observed_at": observed_at, **record},
-                                    separators=(",", ":")).encode() + b"\n")
+            row = {"batch": batch, "observed_at": observed_at, **record}
+            if on_record:
+                on_record(row)
+            stream.write(json.dumps(row, separators=(",", ":")).encode() + b"\n")
         if end:
-            stream.write(json.dumps({"batch": batch, "observed_at": observed_at, **end},
-                                    separators=(",", ":")).encode() + b"\n")
+            row = {"batch": batch, "observed_at": observed_at, **end}
+            if on_record:
+                on_record(row)
+            stream.write(json.dumps(row, separators=(",", ":")).encode() + b"\n")
         stream.flush()
         os.fsync(stream.fileno())
 
     if checkpoint:
         try:
             while True:
-                page = get("sessions/changes", after=checkpoint, limit=100)
+                page = retry_get(get, "sessions/changes", after=checkpoint, limit=100)
                 following = page["next_checkpoint"]
                 if page["has_more"] and following == checkpoint:
                     raise ValueError("Change checkpoint did not advance")
@@ -134,6 +152,7 @@ def main():
         if args.output.suffix != ".jsonl":
             raise ValueError("Use a .jsonl output path")
         with args.output.open("a+b") as stream:
+            os.fchmod(stream.fileno(), 0o600)
             fcntl.flock(stream, fcntl.LOCK_EX)
             failures = collect(stream, get)
         print(f"Appended API records to {args.output.resolve()}")

@@ -306,7 +306,8 @@ class SessionFeed:
                 if digest is not None and (not session or not session.get("updated_at")):
                     raise ApiError(503, "session_inventory_loading")
                 item = {
-                    "session_id": sid, "sequence": seq, "updated_at": timestamp(observed),
+                    "feed_generation": self._generation, "session_id": sid,
+                    "sequence": seq, "updated_at": timestamp(observed),
                     "operation": "upsert" if digest is not None else "delete",
                 }
                 if digest is not None:
@@ -319,6 +320,7 @@ class SessionFeed:
             has_more = len(changes) < len(rows)
             return {
                 "changes": changes,
+                "feed_generation": self._generation,
                 "as_of": timestamp(snapshot.as_of),
                 "coverage": {"complete": not snapshot.unavailable_runtimes,
                              "unavailable_runtimes": list(snapshot.unavailable_runtimes)},

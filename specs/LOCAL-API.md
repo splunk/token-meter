@@ -51,11 +51,11 @@ and limits. Add `/api/v1` before each path below.
 | `/sessions/{session_id}` | One session and context estimates. Use `view=executions`, `tools`, or `subagents` for paginated detail. |
 | `/sessions/compare?ids=…` | Compare two to four comma-separated API session IDs. |
 | `/sessions/changes?after=…` | Coalesced session upserts and removals. |
-| `/usage`, `/models` | Aggregate runtime, model, or model-day evidence. Use `group_by=model` for model usage, or `view=pace` for matched workload comparisons. |
+| `/usage`, `/models` | Aggregate runtime, model, or model-day evidence, including model workload medians and coverage counters for Efficiency metrics. Use `view=model_days` for daily trends and `view=pace` for matched workload comparisons. |
 | `/spend` | Day or month aggregates, or sessions contributing cost between the requested dates. |
 | `/capabilities` | Skills, plugin packs with observed member evidence, MCP servers, and tools. Configured, advertised, and observed use are distinct. |
-| `/git` | Totals, days, repositories, branches, or model attribution from locally observed pushes. |
-| `/subagents` | Child-run inventory and role, model, or runtime aggregates where adapters report them. |
+| `/git` | Totals, days, repositories, branches, or model attribution from locally observed pushes. Repository and branch labels are included by default; repository labels are basenames, not filesystem paths. |
+| `/subagents` | Child-run inventory and role, model, or runtime aggregates where adapters report them. Inventory rows include token/cost availability, work time, attempts, retries, tool calls, activity time, and bounded attention codes; `inventory_count` and `inventory_truncated` describe source coverage. |
 | `/work` | Summary, model, right-sizing, suggestion, trend, or bounded session evidence from Work insights. |
 | `/goals` | Goal measurements and progress. Use `goal` and optional `period_start` to read a trend and check-in. |
 | `/pricing` | Effective model price catalog. |
@@ -67,21 +67,41 @@ Successful analytics responses include `api_version`, `dataset`, `data_scope`, `
 A `409 stale_cursor` means evidence moved and the caller should restart that
 collection. Most resources return an ETag. Send it with `If-None-Match` to get
 HTTP 304 when the selected data is unchanged. The session change feed uses a
-checkpoint instead. Requests are capped at 100 rows and 60 KiB per response.
-The schema describes the primary collection grains and their keys. Model views
-keep an opaque `model_id` when the display name contains resource or account
-information. Time filters on session lists use UTC. Spend and model-day buckets
-follow the local calendar used by the dashboard.
-`profile=local_labels` opts into labels on supported resources. Label strings
-can contain project or branch names and belong on the local client.
+checkpoint instead. Collection pages default to 20 rows and are capped at 100
+rows and 60 KiB per response.
+
+`GET /api/v1/schema` is the running server's contract. Its `operations` entries
+describe each supported API method and path, authentication, typed query and path
+parameters, response dataset references, conditional-read behavior, and request
+body contracts for budget and discount writes plus optional bodyless token rotation.
+`response_by_view`
+lists the datasets selected by a detail view. Each dataset declares its grain,
+stable key fields, dimensions, typed non-measure fields, measure names, parent
+relationships, and update policy. A dataset can reference a shared `measure_set`;
+resolve its names through `measure_sets`, then use `measure_catalog` for each
+measure's type, unit, nullability, meaning, and aggregation rule. Do not sum
+non-additive medians or rates. `derived_measures.efficiency` describes how to
+recreate Output / $, Reasoning ratio, Context load, and Cache hit ratio from
+model and model-day numerators, denominators, availability, and coverage. The
+`/git` repository and branch views always return readable `project` and `branch`
+dimensions. `repository_id` and `branch_id` remain opaque join keys; source
+filesystem paths and commit identifiers are not returned. Model views keep an
+opaque `model_id` when the display name contains resource or account
+information. The schema also lists the
+allowlisted subagent attention codes. Time filters on session lists use UTC. Spend
+and model-day buckets follow the local calendar used by the dashboard.
+`profile=local_labels` opts into labels on supported non-Git resources. Git
+repository and branch labels are available by default because they are core
+dimensions of the local Git dashboard. Labels belong on the local client.
 
 Start synchronization by consuming every page of the unfiltered
 `GET /api/v1/sessions` snapshot. The last page supplies `checkpoint` once
 initial discovery is complete. Take a new full snapshot when a paginated
 snapshot becomes stale. Poll `GET /api/v1/sessions/changes?after=<checkpoint>`.
 Apply each `upsert` as a replacement of its session summary and each `delete`
-as removal from the local inventory. Save `next_checkpoint` after applying
-the whole page. A deleted entry means the source left the observed inventory.
+as removal from the local inventory. Each change includes its `feed_generation`
+and sequence so a warehouse can use their pair as the stable feed key. Save
+`next_checkpoint` after applying the whole page. A deleted entry means the source left the observed inventory.
 Multiple observed changes can collapse into one upsert. A session is active when
 observed activity is within the threshold in `/schema`, typically 90 seconds.
 `latest_execution_completed` refers to the runtime’s latest turn or task marker.

@@ -240,6 +240,219 @@ class ReadApiHttpTests(LocalApiHttpBase):
         self.assertTrue(data["models"][0]["model_id"].startswith("tm_m_"))
         self.assertEqual(self.request("GET", "/api/v1/models")[1]["rows"][0]["input_tokens"], 42)
 
+    def test_model_workload_metrics_are_visible_and_described(self):
+        model = self.cross["model_stats"]["models"][0]
+        model.update({
+            "median_peak_input_tokens": 12000,
+            "median_workload_output_tokens": 800,
+            "median_tool_calls": 4,
+            "median_model_calls": 6,
+            "median_cache_ratio": 0.25,
+        })
+        status, payload, _ = self.request("GET", "/api/v1/models")
+        self.assertEqual(status, 200)
+        row = payload["rows"][0]
+        self.assertEqual(row["median_peak_input_tokens"], 12000)
+        self.assertEqual(row["median_workload_output_tokens"], 800)
+        self.assertEqual(row["median_tool_calls"], 4)
+        self.assertEqual(row["median_model_calls"], 6)
+        self.assertEqual(row["median_cache_ratio"], 0.25)
+
+        schema = self.request("GET", "/api/v1/schema")[1]
+        self.assertEqual(schema["measure_catalog"]["median_peak_input_tokens"]["aggregation"], "non_additive")
+        self.assertEqual(schema["measure_catalog"]["work_time_s"]["unit"], "agent_seconds")
+        self.assertEqual(schema["subagent_attention_codes"], [
+            "active_cost_concentration", "peer_cost_outlier", "retry_pressure",
+        ])
+
+    def test_overview_metrics_match_the_declared_dataset(self):
+        measures = {
+            "total_cost": 24.0, "discount_usd": 2.0, "reported_cost": 20.0,
+            "estimated_cost": 4.0, "total_sessions": 3, "total_executions": 8,
+            "total_tokens": 900, "opus_share": 0.25, "premium_share": 0.25,
+        }
+        self.cross.update(measures)
+        self.cross["sessions"] = [{"session_id": "private-session-key"}]
+        status, overview, _ = self.request("GET", "/api/v1/overview")
+        schema_status, schema, _ = self.request("GET", "/api/v1/schema")
+        self.assertEqual((status, schema_status), (200, 200))
+        for name, value in measures.items():
+            self.assertEqual(overview[name], value)
+            self.assertIn(name, schema["datasets"]["overview:snapshot"]["measures"])
+        self.assertNotIn("sessions", overview)
+        self.assertNotIn("sessions", schema["datasets"]["overview:snapshot"]["measures"])
+
+    def test_schema_publishes_typed_operations_and_dataset_fields(self):
+        schema_status, schema, encoded_schema = self.request("GET", "/api/v1/schema")
+        self.assertEqual(schema_status, 200)
+        self.assertLessEqual(len(encoded_schema.encode()), schema["limits"]["max_response_bytes"])
+        operations = {(item["method"], item["path"]): item for item in schema["operations"]}
+        expected_operations = {
+            ("GET", path) for path in (
+                "/api/v1/schema", "/api/v1/overview", "/api/v1/sessions", "/api/v1/sessions/{session_id}",
+                "/api/v1/sessions/compare", "/api/v1/sessions/changes", "/api/v1/usage", "/api/v1/models",
+                "/api/v1/spend", "/api/v1/capabilities", "/api/v1/git", "/api/v1/work",
+                "/api/v1/subagents", "/api/v1/goals", "/api/v1/pricing", "/api/v1/runtime-status",
+                "/api/v1/budgets", "/api/v1/cost-discounts", "/api/v1/cost-discounts/resolve",
+            )
+        } | {
+            ("POST", path) for path in (
+                "/api/v1/budgets", "/api/v1/cost-discounts", "/api/v1/api-token/rotate",
+            )
+        }
+        self.assertTrue(expected_operations.issubset(operations))
+        self.assertTrue(all("project" not in item.get("parameters", {}) for item in schema["operations"]))
+
+        sessions = operations[("GET", "/api/v1/sessions")]
+        self.assertEqual(sessions["parameters"]["state"]["enum"], ["active", "inactive_unknown"])
+        self.assertEqual(sessions["parameters"]["limit"]["maximum"], 100)
+        self.assertEqual(sessions["parameters"]["start"]["format"], "date-time")
+        self.assertNotIn("project", sessions["parameters"])
+
+        usage = operations[("GET", "/api/v1/usage")]
+        self.assertIn("pace", usage["parameters"]["view"]["enum"])
+        self.assertEqual(usage["parameters"]["group_by"]["enum"], ["runtime", "model", "day", "day,model"])
+        self.assertIn("usage:models", usage["response_datasets"])
+        self.assertIn("usage:pace_pairs", usage["response_datasets"])
+        ids_parameter = operations[("GET", "/api/v1/sessions/compare")]["parameters"]["ids"]
+        self.assertEqual(ids_parameter["type"], "array")
+        self.assertFalse(ids_parameter["explode"])
+
+        model_dataset = schema["datasets"]["usage:models"]
+        self.assertEqual(model_dataset["dimensions"]["model_id"]["type"], "string")
+        self.assertIn("input_tokens", model_dataset["measures"])
+        self.assertEqual(schema["measure_catalog"]["input_tokens"]["unit"], "tokens")
+        self.assertEqual(schema["measure_catalog"]["median_cache_ratio"]["aggregation"], "non_additive")
+        self.assertEqual(
+            schema["datasets"]["subagents:inventory"]["fields"]["tokens_available"]["type"],
+            "boolean",
+        )
+        aggregate = schema["datasets"]["subagents:roles"]
+        aggregate_measures = schema["measure_sets"][aggregate["measure_set"]]
+        self.assertIn("known_input_tokens", aggregate_measures)
+        self.assertIn("complete_agents", aggregate_measures)
+        self.assertNotIn("attempts", aggregate_measures)
+        self.assertNotIn("work_time_s", aggregate_measures)
+        self.assertEqual(aggregate["fields"]["tokens_available"]["type"], "boolean")
+        self.assertEqual(aggregate["fields"]["group_cost_coverage"]["type"], "string")
+        self.assertEqual(schema["measure_catalog"]["agent_spend_share"]["unit"], "ratio")
+        self.assertEqual(schema["measure_catalog"]["cost_per_agent"]["unit"], "USD/child_run")
+        self.assertEqual(schema["measure_catalog"]["group_cost_covered_sessions"]["unit"], "sessions")
+        self.assertEqual(schema["measure_catalog"]["agents"]["unit"], "child_runs")
+        self.assertNotIn("complete_agents", schema["datasets"]["subagents:models"]["fields"])
+        self.assertEqual(schema["datasets"]["sessions:changes"]["key_fields"], ["sequence", "feed_generation"])
+
+        budget_body = operations[("POST", "/api/v1/budgets")]["request_body"]["schema"]
+        self.assertIn("allocations", budget_body["properties"])
+        self.assertEqual(
+            budget_body["properties"]["allocations"]["additionalProperties"]["type"],
+            "number",
+        )
+        discount_body = operations[("POST", "/api/v1/cost-discounts")]["request_body"]["schema"]
+        self.assertEqual(discount_body["properties"]["ops"]["items"]["oneOf"][0]["properties"]["op"]["const"], "upsert")
+        rotate_body = operations[("POST", "/api/v1/api-token/rotate")]["request_body"]
+        self.assertFalse(rotate_body["required"])
+        self.assertNotIn("schema", rotate_body)
+
+        for operation in schema["operations"]:
+            for dataset in operation.get("response_datasets", ()):
+                self.assertIn(dataset, schema["datasets"])
+            for datasets in operation.get("response_by_view", {}).values():
+                for dataset in datasets:
+                    self.assertIn(dataset, schema["datasets"])
+
+        overview = schema["datasets"]["overview:snapshot"]
+        for measure in ("total_cost", "discount_usd", "reported_cost", "estimated_cost",
+                        "total_sessions", "total_executions", "total_tokens", "opus_share", "premium_share"):
+            self.assertIn(measure, overview["measures"])
+            self.assertIn(measure, schema["measure_catalog"])
+        for field in ("availability", "coverage", "provenance", "usage_basis"):
+            self.assertIn(field, overview["fields"])
+
+    def test_legacy_get_routes_enforce_operation_query_contracts(self):
+        paths = (
+            "/api/v1/budgets?ignored=1",
+            "/api/v1/cost-discounts?ignored=1",
+            "/api/v1/cost-discounts/resolve?price_list=cursor&channel=any&ignored=1",
+            "/api/v1/cost-discounts/resolve?price_list=cursor&price_list=openai&channel=any",
+            "/api/v1/cost-discounts/resolve?channel=any",
+            "/api/v1/budgets?" + "&".join("ignored{}=1".format(index) for index in range(21)),
+        )
+        for path in paths:
+            with self.subTest(path=path):
+                status, payload, _ = self.request("GET", path)
+                self.assertEqual(status, 400)
+                self.assertEqual(payload["error"]["code"], "invalid_argument")
+
+        status, payload, _ = self.request(
+            "GET", "/api/v1/cost-discounts/resolve?price_list=cursor&channel=any&at=1",
+        )
+        self.assertEqual(status, 200)
+        self.assertIsNone(payload["percent"])
+
+    def test_work_trend_uses_rfc_default_page_size(self):
+        with mock.patch.object(read_api, "work_stats_projection", return_value={
+            "view": "trend", "trend": [], "page": {"returned": 0, "next_cursor": None},
+        }) as project:
+            status, _, _ = self.request("GET", "/api/v1/work?view=trend")
+        self.assertEqual(status, 200)
+        self.assertEqual(project.call_args.kwargs["limit"], 20)
+
+    def test_subagent_inventory_exposes_dashboard_metrics_safely(self):
+        self.cross["agent_usage"] = {
+            "inventory_count": 1,
+            "inventory_truncated": False,
+            "inventory": [{
+                "id": "private-agent-id", "root_session_id": "runtime-id",
+                "project": "/private/project-name", "runtime": "codex",
+                "client": "codex", "kind": "worker", "depth": 1,
+                "label": "private agent label", "role": "researcher", "model": "gpt-5",
+                "activity_state": "incomplete", "last_activity_at": 1700000000,
+                "tokens": 120, "tokens_available": True, "input_tokens": 80,
+                "output_tokens": 40, "cache_read_tokens": 10, "cache_write_tokens": 5,
+                "reasoning_tokens": 8, "cost": 0.25, "cost_available": True,
+                "work_time_s": 12.5, "executions": 3, "attempts": 5,
+                "retries": 2, "failed_attempts": 1, "tool_calls": 4,
+                "attention": [{"code": "retry_pressure", "explanation": "private text must not leak"}],
+            }],
+        }
+        status, payload, text = self.request("GET", "/api/v1/subagents?view=inventory&profile=local_labels")
+        self.assertEqual(status, 200)
+        row = payload["items"][0]
+        self.assertFalse({
+            "input_tokens", "output_tokens", "cache_read_tokens",
+            "cache_write_tokens", "reasoning_tokens",
+        }.intersection(row))
+        self.assertEqual(payload["inventory_count"], 1)
+        self.assertFalse(payload["inventory_truncated"])
+        self.assertEqual(row["agent_id"], self.feed.opaque_id("tm_a", "codex", "private-agent-id"))
+        self.assertEqual(row["root_session_id"], self.feed.opaque_id("tm_s", "codex", "runtime-id"))
+        self.assertEqual(row["last_activity_at"], "2023-11-14T22:13:20.000Z")
+        self.assertEqual(row["work_time_s"], 12.5)
+        self.assertEqual(row["retries"], 2)
+        self.assertEqual(row["attention"], [{"code": "retry_pressure"}])
+        self.assertEqual(row["project"], "project-name")
+        self.assertNotIn("private-agent-id", text)
+        self.assertNotIn("private agent label", text)
+        self.assertNotIn("private text must not leak", text)
+        self.assertNotIn("/private/", text)
+
+    def test_subagent_daily_keys_stay_distinct_without_project_labels(self):
+        self.cross["agent_usage"] = {"role_days": [
+            {"day": "2026-11-30", "runtime": "codex", "kind": "spawned", "role": "worker",
+             "project": "/private/project-one", "agents": 1, "tokens": 10, "cost": 0.1},
+            {"day": "2026-11-30", "runtime": "codex", "kind": "spawned", "role": "worker",
+             "project": "/private/project-two", "agents": 2, "tokens": 20, "cost": 0.2},
+        ]}
+        status, payload, text = self.request("GET", "/api/v1/subagents?view=role_days")
+        self.assertEqual(status, 200)
+        self.assertEqual(len(payload["items"]), 2)
+        keys = [row["record_key"] for row in payload["items"]]
+        self.assertEqual(len(set(keys)), 2)
+        self.assertTrue(all("project" not in row for row in payload["items"]))
+        self.assertNotIn("project-one", text)
+        self.assertNotIn("project-two", text)
+
     def test_snapshot_pages_details_and_conditional_request(self):
         path = "/api/v1/sessions?limit=1"
         status, original, text = self.request("GET", path)
@@ -255,6 +468,8 @@ class ReadApiHttpTests(LocalApiHttpBase):
         status, detail, text = self.request("GET", f"/api/v1/sessions/{sid}?view=executions")
         self.assertEqual(status, 200)
         self.assertIsNone(detail["executions"][0]["model"])
+        self.assertEqual(detail["executions"][0]["session_id"], sid)
+        self.assertTrue(detail["executions"][0]["record_key"])
         self.assertNotIn("private", text)
         self.assertEqual(self.request("GET", f"/api/v1/sessions/{sid}?profile=local_labels")[1]["session"]["project"],
                          "project-name")
@@ -269,6 +484,9 @@ class ReadApiHttpTests(LocalApiHttpBase):
         response = conn.getresponse()
         self.assertEqual((response.status, response.read()), (304, b""))
         self.feed.reconcile([observed(tokens=777)], now=1700000002)
+        changes = self.request("GET", "/api/v1/sessions/changes?after=" + page["checkpoint"])[1]
+        self.assertTrue(changes["feed_generation"])
+        self.assertTrue(all(row["feed_generation"] == changes["feed_generation"] for row in changes["changes"]))
         self.assertEqual(self.request("GET", path + "&cursor=" + cursor)[0], 409)
         self.assertEqual(self.request("GET", path + "&limit=3")[0], 400)
 

@@ -52,7 +52,8 @@ METRICS = (
     "timed_samples timed_seconds timed_output_tokens tool_free_samples tool_free_seconds "
     "tool_free_output_tokens ttft_samples ttft_s wait_seconds wait_samples max_wait_s "
     "user_pause_seconds work_time_s duration_s wall_duration_s tool_calls samples "
-    "avg_s p50_s p95_s median_s max_s median_tokens_per_second p95_tokens_per_second "
+    "avg_s p50_s p95_s median_s median_peak_input_tokens median_workload_output_tokens "
+    "median_tool_calls median_model_calls median_cache_ratio max_s median_tokens_per_second p95_tokens_per_second "
     "last_ts premium_share opus_share output_tps avg_ttft_ms timing_coverage "
     "token_covered_executions io_covered_executions io_covered_input_tokens "
     "io_covered_output_tokens cost_covered_executions thinking_covered_executions "
@@ -230,7 +231,9 @@ def git_breakdown(row, *, branch=False, labels=False):
             if key in data:
                 data[key] = None
     if labels:
-        data["project"] = label(row.get("project"))
+        # Git rows originate from local repositories. Publish the concise
+        # basename shown elsewhere in the UI, never the source filesystem path.
+        data["project"] = git_project_label(row.get("project"))
         if branch:
             data["branch"] = label(row.get("branch"))
     return data
@@ -260,6 +263,14 @@ def quota(row):
 
 def project_label(value):
     name = str(value or "").rstrip("/\\").replace("\\", "/").rsplit("/", 1)[-1]
+    return label(name)
+
+
+def git_project_label(value):
+    """Return a readable Git repository basename without its opaque discriminator."""
+    name = project_label(value)
+    if name:
+        name = re.sub(r"\s+·\s+[0-9a-f]{6}$", "", name)
     return label(name)
 
 

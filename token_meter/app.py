@@ -11253,6 +11253,13 @@ class H(BaseHTTPRequestHandler):
         read_resource = _read_api.resource(parsed.path)
         if not self._local_api_allowed(bearer_only=bool(read_resource)):
             return
+        legacy_query = {}
+        if not read_resource:
+            try:
+                legacy_query = _read_api.validate_operation_query("GET", parsed.path, parsed.query)
+            except _read_api.ApiError as error:
+                self._json(_read_api.error_body(error.code), error.status)
+                return
         if read_resource:
             status, body, headers = _local_read_api.response(
                 parsed.path, parsed.query, self.headers.get("If-None-Match", ""),
@@ -11278,11 +11285,10 @@ class H(BaseHTTPRequestHandler):
                            recalculating=pricing_recalculation_running())
             self._json(payload)
             return
-        query = parse_qs(parsed.query)
         result = resolve_cost_discount(
-            (query.get("price_list") or [""])[0][:20],
-            (query.get("channel") or [""])[0][:20],
-            (query.get("at") or [None])[0],
+            legacy_query.get("price_list", "")[:20],
+            legacy_query.get("channel", "")[:20],
+            legacy_query.get("at"),
         )
         if not result.get("ok"):
             self._json(result, 400)
@@ -11301,7 +11307,7 @@ class H(BaseHTTPRequestHandler):
         if req_path == "/auth":
             self._auth_post()
             return
-        if req_path in ("/api/v1/cost-discounts", "/api/v1/api-token/rotate", "/api/v1/budgets"):
+        if _read_api.operation("POST", req_path):
             self._api_post(req_path)
             return
         if req_path not in ("/capability/toggle", "/capability/disable-unused",
@@ -11730,8 +11736,7 @@ class H(BaseHTTPRequestHandler):
             self._send(json.dumps(menubar_state(sid)), "application/json")
         elif req_path == "/notifications":
             self._send(json.dumps(notifications_payload(refresh_notifications())), "application/json")
-        elif (_read_api.resource(req_path)
-              or req_path in ("/api/v1/cost-discounts", "/api/v1/cost-discounts/resolve", "/api/v1/budgets")):
+        elif (_read_api.resource(req_path) or _read_api.operation("GET", req_path)):
             self._api_get(parsed)
         elif req_path == "/updates/status":
             self._send(json.dumps(software_update_status()), "application/json")

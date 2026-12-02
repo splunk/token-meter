@@ -17,25 +17,11 @@ from token_meter.web.session_feed import ACTIVE_SECONDS, ApiError, PAGE_BYTES, e
 
 PREFIX = "/api/v1/"
 CURSOR_PARAMETER = "cursor"
-PARAMETERS = {
-    "schema": "",
-    "overview": "",
-    "sessions": "runtime client model state start end profile limit cursor",
-    "sessions/compare": "ids",
-    "sessions/changes": "after limit",
-    "sessions/{id}": "view profile limit cursor",
-    "usage": "view group_by model runtime start end window limit cursor",
-    "models": "view model runtime start end window limit cursor",
-    "spend": "view start end profile limit cursor",
-    "capabilities": "type runtime limit cursor",
-    "git": "range view profile limit cursor",
-    "work": "period runtime view profile limit cursor month start_month outcome tag work_type complexity tier effort model model_runtime",
-    "subagents": "view runtime profile limit cursor",
-    "goals": "goal period_start limit cursor",
-    "pricing": "limit cursor",
-    "runtime-status": "",
-}
+PARAMETERS = read_schema.read_parameters()
 SESSION_ID = re.compile(r"tm_s_[0-9a-f]{40}")
+AGENT_ATTENTION_CODES = frozenset((
+    "active_cost_concentration", "peer_cost_outlier", "retry_pressure",
+))
 HTTP_ERRORS = {
     "invalid_argument": "The request contains an invalid parameter.",
     "invalid_checkpoint": "The session checkpoint is invalid.",
@@ -62,24 +48,49 @@ def resource(path):
     return None
 
 
+def operation(method, path):
+    return read_schema.operation(method, path)
+
+
 def error_body(code):
     return {"error": {"code": code, "message": HTTP_ERRORS[code], "resync_required": code == "cursor_expired"}}
 
 
-def _query(name, raw):
+def _parse_query(raw, allowed):
     if len(raw) > 4096:
         raise ApiError(400, "invalid_argument")
-    values = parse_qs(raw, keep_blank_values=True, max_num_fields=20)
-    allowed = PARAMETERS[name].split()
+    try:
+        values = parse_qs(raw, keep_blank_values=True, max_num_fields=20)
+    except ValueError:
+        raise ApiError(400, "invalid_argument") from None
     if any(key not in allowed or len(items) != 1 or not items[0] or len(items[0]) > (
         2048 if key == CURSOR_PARAMETER else 256
     ) for key, items in values.items()):
         raise ApiError(400, "invalid_argument")
-    result = {key: items[0] for key, items in values.items()}
+    return {key: items[0] for key, items in values.items()}
+
+
+def _query(name, raw):
+    result = _parse_query(raw, PARAMETERS[name].split())
     if "profile" in result and result["profile"] not in ("default", "local_labels"):
         raise ApiError(400, "invalid_argument")
     if "limit" in result and not re.fullmatch(r"[1-9][0-9]{0,2}", result["limit"]):
         raise ApiError(400, "invalid_argument")
+    return result
+
+
+def validate_operation_query(method, path, raw):
+    """Apply the operation catalog's basic query contract to legacy handlers."""
+    declaration = operation(method, path)
+    if declaration is None:
+        raise ApiError(404, "resource_not_found")
+    parameters = declaration.get("parameters", {})
+    result = _parse_query(raw, parameters)
+    for key, metadata in parameters.items():
+        if metadata.get("required") and key not in result:
+            raise ApiError(400, "invalid_argument")
+        if key in result and "enum" in metadata and result[key] not in metadata["enum"]:
+            raise ApiError(400, "invalid_argument")
     return result
 
 
@@ -126,7 +137,8 @@ def _page(name, rows, query, revision=None):
 
 
 def _collection(name, rows, query, key="items", revision=None, view=None):
-    model = read_schema.row_key_info(name, view or query.get("view") or key)
+    schema_name = "sessions" if name.startswith("sessions/") else name
+    model = read_schema.row_key_info(schema_name, view or query.get("view") or key)
     if model and name != "sessions":
         rows = read_schema.add_keys(rows, model)
     page = _page(name, rows, query, revision)
@@ -189,18 +201,64 @@ class ReadAPI:
 
     def _resource(self, name, path, query):
         if name == "schema":
-            return {"endpoints": {PREFIX + route: params.split() for route, params in PARAMETERS.items()},
+            endpoints = {PREFIX + route: params.split() for route, params in PARAMETERS.items()}
+            return {"endpoints": endpoints,
                     "existing_endpoints": [PREFIX + "budgets", PREFIX + "cost-discounts"],
                     "limits": {"max_page_items": 100, "max_response_bytes": PAGE_BYTES,
                                "session_change_max_entries": self.feed.max_changes,
                                "session_change_retention_seconds": self.feed.retention},
+                    "operations": read_schema.operation_catalog(),
                     "profiles": ["default", "local_labels"],
                     "datasets": read_schema.datasets(),
-                    "measure_catalog": {key: dict(value, nullable=True) for key, value in read_schema.MEASURES.items()},
+                    "measure_catalog": read_schema.measure_catalog(),
+                    "measure_sets": read_schema.measure_sets(),
+                    "response_envelope": {"type": "object", "required": [
+                        "api_version", "data_scope", "dataset", "revision", "coverage",
+                    ], "properties": {
+                        "api_version": {"type": "string", "const": "1.0"},
+                        "data_scope": {"type": "string"}, "dataset": {"type": "string"},
+                        "as_of": {"type": ["string", "null"], "format": "date-time"},
+                        "revision": {"type": "string"}, "coverage": {"type": "object"},
+                        "grain": {"type": "string"}, "page": {"type": "object"},
+                    }},
+                    "errors": {
+                        "400": ["invalid_argument", "invalid_checkpoint"], "401": "unauthorized", "403": "forbidden_origin",
+                        "404": "resource_not_found", "409": "stale_cursor", "410": "cursor_expired",
+                        "413": "response_too_large", "503": ["source_unavailable", "session_inventory_loading", "feed_schema_unsupported"],
+                    },
                     "time": {"timestamps": "RFC 3339 UTC", "day_buckets": "Token Meter local calendar"},
                     "coverage_semantics": {"missing": "not measured", "partial": "some evidence is unavailable",
                                            "estimated": "derived approximation", "truncated": "bounded source history"},
                     "session_states": ["active", "inactive_unknown"],
+                    "derived_measures": {
+                        "efficiency": {
+                            "output_per_dollar": {
+                                "unit": "output_tokens/USD", "aggregation": "ratio_of_sums",
+                                "numerator": "cost_covered_output_tokens",
+                                "denominator": "cost_covered_cost",
+                                "requires": ["availability.output_tokens", "availability.cost",
+                                             "cost_covered_executions > 0", "cost_covered_cost > 0"],
+                            },
+                            "reasoning_ratio": {
+                                "unit": "ratio", "aggregation": "ratio_of_sums",
+                                "numerator": "reasoning_tokens", "denominator": "reasoning_output_tokens",
+                                "requires": ["availability.reasoning_tokens", "reasoning_output_tokens > 0"],
+                            },
+                            "context_load": {
+                                "unit": "input_tokens/output_token", "aggregation": "ratio_of_sums",
+                                "numerator": "io_covered_input_tokens",
+                                "denominator": "io_covered_output_tokens",
+                                "requires": ["io_covered_executions > 0", "io_covered_output_tokens > 0"],
+                            },
+                            "cache_hit_ratio": {
+                                "unit": "ratio", "aggregation": "ratio_of_sums",
+                                "numerator": "cache_read_tokens",
+                                "denominator": "cache_covered_input_tokens",
+                                "requires": ["availability.cache", "cache_covered_input_tokens > 0"],
+                            },
+                        },
+                    },
+                    "subagent_attention_codes": sorted(AGENT_ATTENTION_CODES),
                     "session_active_seconds": ACTIVE_SECONDS,
                     "runtime_ids": self.health().get("runtime_ids", [])}
         if name == "sessions/changes":
@@ -224,6 +282,7 @@ class ReadAPI:
             raise ApiError(503, "source_unavailable")
         if name == "overview":
             result = public.metric_row(cross)
+            result.pop("sessions", None)
             result["providers"] = [public.metric_row(row) for row in (cross.get("providers") or ())[:32]]
             result["current_session_count"] = len(cross.get("current_sessions") or ())
             result["pricing_revision"] = public.identity(cross.get("pricing_revision"))
@@ -309,6 +368,7 @@ class ReadAPI:
             rows = projected.get(view, []) if view != "subagents" else [
                 self._child(row) for row in ((state.get("agent_group") or {}).get("agents") or ())
             ]
+            rows = [dict(row, session_id=sid) for row in rows]
             result.update(_collection(f"sessions/{sid}/{view}", rows, query, view))
         return result
 
@@ -358,6 +418,7 @@ class ReadAPI:
                      for row in stats.get("models") or () if row.get("id") and public.identity(row.get("model"))}
             pairs = [{
                 "left": by_id[row["a_id"]], "right": by_id[row["b_id"]],
+                "pair_id": self.feed.public_id("tm_p", row["a_id"], row["b_id"]),
                 **public.fields(row, "available a_samples b_samples matched_pairs coverage pace_ratio ci_low ci_high"),
             } for row in windows.get(window, ()) if row.get("a_id") in by_id and row.get("b_id") in by_id]
             return {"view": view, "window": window, **public.fields(pace, "min_pairs min_coverage"),
@@ -436,7 +497,6 @@ class ReadAPI:
     def _git(self, query):
         view = _pick(query, "view", "summary", ("summary", "days", "repositories", "branches", "models"))
         range_key, _, _ = normalize_git_arguments(query.get("range"))
-        labels = query.get("profile") == "local_labels"
         original = self.git(range_key, view == "branches")
         result = git_stats_projection(original, range_key, "summary", now=None)
         result["as_of"] = public.timestamp(original.get("generated_at"))
@@ -448,13 +508,13 @@ class ReadAPI:
             result["days"] = read_schema.add_keys(result["days"], model)
             result["grain"] = model[0]
         elif view == "repositories":
-            rows = [dict(public.git_breakdown(row, labels=labels),
+            rows = [dict(public.git_breakdown(row, labels=True),
                          repository_id=self.feed.public_id("tm_r", row.get("project")))
                     for row in original.get("project_rows") or ()]
             result.update(_collection("git", rows, query, "repositories"))
         elif view == "branches":
             branches = original.get("branches") or {}
-            rows = [dict(public.git_breakdown(row, branch=True, labels=labels),
+            rows = [dict(public.git_breakdown(row, branch=True, labels=True),
                          repository_id=self.feed.public_id("tm_r", row.get("project")),
                          branch_id=self.feed.public_id("tm_b", row.get("project"), row.get("branch")))
                     for row in branches.get("rows") or ()]
@@ -494,7 +554,8 @@ class ReadAPI:
         if set(query) & filters:
             raise ApiError(400, "invalid_argument")
         period, runtime, view, limit = normalize_work_arguments(
-            query.get("period"), query.get("runtime"), query.get("view"), query.get("cursor"), query.get("limit"),
+            query.get("period"), query.get("runtime"), query.get("view"), query.get("cursor"),
+            query.get("limit") or "20",
         )
         if runtime and public.identity(runtime) is None:
             raise ApiError(400, "invalid_argument")
@@ -518,20 +579,42 @@ class ReadAPI:
         for row in usage.get(view) or ():
             if "runtime" in query and row.get("runtime") != query["runtime"]:
                 continue
-            item = {
-                **public.fields(row, " ".join(AGENT_TOTAL_FIELDS) +
-                                " complete_agents incomplete_agents working_agents depth cost tokens"),
-                **public.fields(row, "day model runtime client kind role activity_state", public.identity),
-            }
             if view == "inventory":
+                item = {
+                    **public.fields(row, "depth tokens tokens_available cost cost_available executions "
+                                    "attempts retries failed_attempts tool_calls work_time_s"),
+                    **public.fields(row, "runtime client kind role model activity_state", public.identity),
+                }
+                item["last_activity_at"] = public.timestamp(row.get("last_activity_at"))
+                item["attention"] = [
+                    {"code": code} for reason in (row.get("attention") or ())[:8]
+                    if isinstance(reason, dict) and (code := public.identity(reason.get("code"))) in AGENT_ATTENTION_CODES
+                ]
                 item["agent_id"] = self.feed.public_id("tm_a", row.get("runtime"), row["id"]) if row.get("id") else None
                 root = row.get("root_session_id")
                 item["root_session_id"] = roots.get((row.get("runtime"), root))
+            else:
+                item = {
+                    **public.fields(row, " ".join(AGENT_TOTAL_FIELDS) +
+                                    " complete_agents incomplete_agents working_agents depth cost tokens"),
+                    **public.fields(row, "day model runtime client kind role activity_state", public.identity),
+                }
             if labels and view in ("inventory", "role_days", "model_days"):
                 item["project"] = public.project_label(row.get("project"))
+            if view in ("role_days", "model_days"):
+                # Multiple local projects can share the visible grain. Keep the
+                # row key unique without disclosing a project dimension or path.
+                item["_stable_key"] = self.feed.public_id(
+                    "tm_sg", view, row.get("day"), row.get("runtime"), row.get("kind"),
+                    row.get("role"), row.get("model"), row.get("project"),
+                )
             rows.append(item)
-        return {"view": view, "totals": public.fields(usage.get("totals"), " ".join(AGENT_TOTAL_FIELDS)),
-                **_collection("subagents", rows, query, view=view)}
+        result = {"view": view, "totals": public.fields(usage.get("totals"), " ".join(AGENT_TOTAL_FIELDS)),
+                  **_collection("subagents", rows, query, view=view)}
+        if view == "inventory":
+            result["inventory_count"] = public.scalar(usage.get("inventory_count"))
+            result["inventory_truncated"] = bool(usage.get("inventory_truncated"))
+        return result
 
     def _goals(self, cross, query):
         if "period_start" in query:
