@@ -31,6 +31,7 @@ Token Meter reads local agent traces, calculates clearly labeled usage estimates
 | `tests/contracts/test_design_system.py` | Design-system contract: tokens, scales, contrast, components, dead CSS, provider colors |
 | `scripts/style-snapshot.js` | Browser computed-style before/after diff for stylesheet-wide changes |
 | `menubar/TokenMeterMenuBar.swift` | Native AppKit companion, preferences, notifications |
+| `menubar/TokenMeterLocalAuth.swift` | Menu bar owner token, listener-owner check, signed-in dashboard opens |
 | `token_meter/services/work_insights.py` | Opt-in local classifier: queue, pacing, pause, loopback Ollama client, label ledger |
 | `token_meter/domain/work.py` | Work page aggregation over cached summaries and content-free labels |
 | `token_meter/domain/work_evidence.py` | Per-request cost slices and action evidence for Work insights |
@@ -63,7 +64,7 @@ Token Meter reads local agent traces, calculates clearly labeled usage estimates
 | `scripts/check-page` | Assemble the dashboard and parse its JavaScript |
 | `scripts/show [FILE] NAME` | Print one Python or dashboard JS definition with line numbers; use it instead of a wide grep or `sed -n` range |
 | `bash -n scripts/install scripts/install-linux scripts/install-launch-agent scripts/install-systemd-user scripts/run-menubar scripts/run-token-meter-mcp scripts/start-token-meter scripts/uninstall-launch-agent scripts/uninstall-systemd-user scripts/update scripts/update-linux scripts/setup-work-classifier scripts/check-page` | Check shell syntax |
-| `swiftc menubar/TokenMeterMenuBar.swift -o /private/tmp/token-meter-menubar` | Compile the native companion |
+| `swiftc -parse-as-library menubar/*.swift -o /private/tmp/token-meter-menubar` | Compile the native companion (one `@main` app across `menubar/*.swift`) |
 | `TOKEN_METER_MENUBAR_SMOKE=1 /private/tmp/token-meter-menubar` | Run deterministic native smoke output |
 | `powershell -NoProfile -Command "[void] [scriptblock]::Create((Get-Content -Raw scripts/install-windows.ps1))"` | Parse a Windows script on a Windows host |
 | `./scripts/install` | Stage and start the exact repository runtime |

@@ -43,10 +43,23 @@ rotating the token signs every browser out. Only data-free routes are public: a
 readiness-only `/health`, static dashboard assets, `/auth`, and a locked page
 shown instead of the dashboard. The per-process action token appears only in
 authenticated responses and is required, together with the owner's session, for
-dashboard writes. One residual risk remains: browsers do not separate cookies by
-port, so opening a page that another account serves on a different
-`127.0.0.1` port, in the same browser, could expose the session cookie. That
-needs the owner's action. Notification click links never carry the token.
+dashboard writes. Clients send the token only to a listener on port 8722 that
+runs under the same account: `lsof` filtered by UID on macOS, `/proc/net` on
+Linux, and the listener process's owner SID on Windows. That way another account
+that takes the port while Token Meter is stopped receives nothing. The menu bar
+and the Windows tray remember the verified server PID and check it again after it
+exits or once a minute. Notification click links never carry the token.
+
+Residual risks:
+- Browsers do not separate cookies by port. Following any link to a page that
+  another account serves on a different `127.0.0.1` port, in the same browser,
+  can expose the session cookie, which lasts until the token is rotated.
+- There is a short window between a client's owner check and its connection. If
+  the server exits and another account binds the port in that moment, one request
+  can reach the wrong listener.
+- On Linux, the sign-in redirect page sits in a private folder directly in the
+  home folder for up to two minutes, because snap and Flatpak browsers cannot read
+  `/tmp` or hidden folders.
 
 Work insights are opt-in. When enabled, typed user-turn text and the last 600
 characters of the preceding assistant reply are held only in a bounded
@@ -54,9 +67,16 @@ in-memory queue and sent only to a loopback Ollama endpoint (`127.0.0.1` or
 `::1`; `localhost` is stored as `127.0.0.1`; plain HTTP; redirects refused).
 Before every model request, Token Meter also confirms that the process
 listening on the configured Ollama port runs under the user's own account
-(`lsof` filtered by UID on macOS, `/proc/net` on Linux) and refuses the endpoint
-otherwise, so another account cannot receive request text by listening on a
-loopback port. Ollama models that report a remote host or a cloud tag are refused; the local model entry is re-checked before every model request. A user who re-points the model name while a request is already in flight, or forwards the loopback port elsewhere, is outside this guarantee. The label
+(`lsof` filtered by UID and matched by address family on macOS, `/proc/net` on
+Linux) and refuses the endpoint otherwise, so another account cannot receive
+request text by listening on a loopback port. A probe that cannot decide also
+refuses. Residual risks:
+- The check runs just before each request but on a separate connection, so an
+  Ollama exit followed by another account binding the port within milliseconds
+  is not covered.
+- On macOS, lsof cannot see other accounts' sockets. If the user's Ollama
+  listens on a wildcard address, another account's more specific bind on the
+  same port would not be detected. Ollama models that report a remote host or a cloud tag are refused; the local model entry is re-checked before every model request. A user who re-points the model name while a request is already in flight, or forwards the loopback port elsewhere, is outside this guarantee. The label
 ledger stores salted keys, enum labels, confidences, and reason codes; it never
 stores text. "Delete all labels" removes the ledger and rotates its salt.
 

@@ -11179,12 +11179,24 @@ class H(BaseHTTPRequestHandler):
         if req_path == "/api/v1/api-token/rotate":
             if length > 0:
                 self.rfile.read(length)
+            # A dashboard tab that rotates the token stays signed in; every other browser is signed out.
+            renew_session = _local_auth.session_cookie_matches(
+                self.headers.get("Cookie") or "", self._server_port(), _read_api_token())
             try:
                 rotate_api_token()
             except OSError:
                 self._json({"ok": False, "error": "Token Meter could not rotate the API token."}, 500)
                 return
-            self._json({"ok": True})
+            token = _read_api_token() if renew_session else None
+            body = b'{"ok": true}'
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store, max-age=0")
+            if token:
+                self.send_header("Set-Cookie", _local_auth.set_cookie_header(self._server_port(), token))
+            self.end_headers()
+            self.wfile.write(body)
             return
         if not (self.headers.get("Content-Type") or "").startswith("application/json"):
             self._json({"ok": False, "error": "JSON request required."}, 415)

@@ -17,6 +17,7 @@ STATE_URL = BASE_URL + "/menubar"
 TOKENOMICS_URL = "https://www.splunk.com/en_us/products/tokenomics.html"
 API_TOKEN_PATH = os.path.expanduser(os.environ.get("TOKEN_METER_API_TOKEN", "~/.token-meter/api-token"))
 _API_TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{32,128}$")
+_OWNER_MODULE = None
 
 
 def read_api_token(path=None):
@@ -29,27 +30,68 @@ def read_api_token(path=None):
     return token if _API_TOKEN_RE.fullmatch(token) else None
 
 
-def auth_headers(headers=None, path=None):
-    merged = dict(headers or {})
+def server_listener_owned():
+    """True only when the listener on Token Meter's port runs under this account.
+
+    Loopback ports are shared by every local account; the token is never sent to
+    a listener another account started.
+    """
+    global _OWNER_MODULE
+    parts = urlsplit(BASE_URL)
+    if parts.hostname not in ("127.0.0.1", "localhost") or not parts.port:
+        return False
+    if _OWNER_MODULE is None:
+        import importlib.util
+        path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                            "token_meter", "platforms", "listener_owner.py")
+        try:
+            spec = importlib.util.spec_from_file_location("token_meter_listener_owner", path)
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+        except (OSError, ImportError, AttributeError):
+            return False
+        _OWNER_MODULE = module
+    return _OWNER_MODULE.listener_owned_by_current_user("127.0.0.1", parts.port) is True
+
+
+def verified_token(path=None, owner_check=None):
     token = read_api_token(path)
+    if token and (owner_check or server_listener_owned)():
+        return token
+    return None
+
+
+def auth_headers(headers=None, path=None, owner_check=None):
+    merged = dict(headers or {})
+    token = verified_token(path, owner_check)
     if token:
         merged["Authorization"] = "Bearer " + token
     return merged
 
 
-def signed_in_url(url, path=None):
+def signed_in_url(url, path=None, owner_check=None):
     """The /auth link that trades the token for the browser's session cookie."""
-    token = read_api_token(path)
     parts = urlsplit(url)
-    if not token or parts.hostname not in ("127.0.0.1", "localhost"):
+    if parts.hostname not in ("127.0.0.1", "localhost"):
+        return url
+    token = verified_token(path, owner_check)
+    if not token:
         return url
     target = (parts.path or "/") + (("#" + parts.fragment) if parts.fragment else "")
     return f"{parts.scheme}://{parts.netloc}/auth#t={token}&next={quote(target, safe='')}"
 
 
-def private_launcher(url):
-    """A 0600 redirect page in a private directory, so the token never appears in argv."""
-    directory = tempfile.mkdtemp(prefix="token-meter-open-")
+def private_launcher(url, home=None):
+    """A 0600 redirect page in a private directory, so the token never appears in argv.
+
+    The directory sits directly in the home folder, not /tmp or a dot-folder, because
+    snap and Flatpak browsers cannot read the host /tmp or hidden home folders.
+    """
+    base = home or os.path.expanduser("~")
+    try:
+        directory = tempfile.mkdtemp(prefix="token-meter-open-", dir=base)
+    except OSError:
+        directory = tempfile.mkdtemp(prefix="token-meter-open-")
     page = os.path.join(directory, "open.html")
     descriptor = os.open(page, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
@@ -1167,7 +1209,7 @@ class TokenMeterTray:
             self.open_external_url(url)
             return
         self.open_external_url("file://" + quote(page))
-        cleanup = threading.Timer(60.0, remove_launcher, (directory,))
+        cleanup = threading.Timer(120.0, remove_launcher, (directory,))
         cleanup.daemon = True
         cleanup.start()
 

@@ -8,6 +8,24 @@ param(
 $ErrorActionPreference = "Stop"
 Set-StrictMode -Version Latest
 
+function Test-TokenMeterServerOwned {
+    # Loopback ports are shared by every local account: the token goes only to a
+    # listener on 8722 that runs under this account's SID.
+    try {
+        $Me = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+        $Rows = @(Get-NetTCPConnection -LocalAddress 127.0.0.1 -LocalPort 8722 -State Listen -ErrorAction Stop)
+        if ($Rows.Count -eq 0) { return $false }
+        foreach ($Row in $Rows) {
+            $Process = Get-CimInstance Win32_Process -Filter "ProcessId=$($Row.OwningProcess)"
+            $Owner = if ($Process) { Invoke-CimMethod -InputObject $Process -MethodName GetOwnerSid } else { $null }
+            if (-not $Owner -or $Owner.Sid -ne $Me) { return $false }
+        }
+        return $true
+    } catch {
+        return $false
+    }
+}
+
 function Fail([string]$Message) {
     throw "Token Meter installation failed: $Message"
 }
@@ -589,6 +607,9 @@ try {
         Fail "a different Token Meter installation owns port 8722."
     }
     if (-not $BackendOnly) {
+        if (-not (Test-TokenMeterServerOwned)) {
+            Fail "port 8722 is held by a process that does not run under this account; the API token was not sent."
+        }
         $ApiTokenPath = $env:TOKEN_METER_API_TOKEN
         if (-not $ApiTokenPath) { $ApiTokenPath = Join-Path $HOME ".token-meter\api-token" }
         $ApiToken = if (Test-Path -LiteralPath $ApiTokenPath -PathType Leaf) { (Get-Content -LiteralPath $ApiTokenPath -Raw).Trim() } else { "" }

@@ -100,7 +100,7 @@ To run only the web server:
 python3 meter.py
 ```
 
-Run `scripts/open-dashboard` (or choose **Open dashboard** in the menu bar or tray)
+Run `scripts/open-dashboard` (or choose **Dashboard** in the macOS menu bar, **Open dashboard** in the Windows or Linux tray)
 to open [http://127.0.0.1:8722](http://127.0.0.1:8722) signed in. Then start a normal
 agent run and select it from **Sessions**. Only the account that runs Token Meter can
 see its data; a browser without that sign-in gets a locked page.

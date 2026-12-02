@@ -22,6 +22,8 @@ function adoptXsession(holder,state){
 async function fetchLiveJson(url,holder,label){
  for(let attempt=0;attempt<2;attempt++){
   const response=await fetch(url+(url.includes('?')?'&':'?')+'xsession='+encodeURIComponent(holder.revision),{cache:'no-store'});
+  // Signed out (token rotated elsewhere, or the session cookie expired): reload to show the locked page.
+  if(response.status===401){location.reload();return new Promise(()=>{});}
   if(!response.ok)throw new Error(`${label} request failed (${response.status}).`);
   const state=adoptXsession(holder,await response.json());
   if(state)return state;

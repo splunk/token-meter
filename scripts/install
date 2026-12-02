@@ -390,8 +390,20 @@ else
   # A ready index does not guarantee that the first menu-bar projection is
   # cheap. Allow the same bounded startup window for this separate request.
   progress_start "Checking the menu bar endpoint" "Still checking the menu bar endpoint…"
-  # /menubar needs the owner's API token. curl reads the header from stdin so the
-  # token never appears in a process argument list other accounts can read.
+  # /menubar needs the owner's API token. Send it only to a listener on 8722 that
+  # runs under this account (loopback ports are shared by every local account), and
+  # pass it to curl on stdin so it never appears in another account's process list.
+  if ! python3 -I - "$INSTALL_ROOT/token_meter/platforms/listener_owner.py" <<'PY'
+import importlib.util
+import sys
+spec = importlib.util.spec_from_file_location("listener_owner", sys.argv[1])
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+sys.exit(0 if module.listener_owned_by_current_user("127.0.0.1", 8722) is True else 1)
+PY
+  then
+    fail "port 8722 is held by a process that does not run under this account; the API token was not sent."
+  fi
   api_token_path="${TOKEN_METER_API_TOKEN:-$HOME/.token-meter/api-token}"
   api_token=""
   [[ -r "$api_token_path" ]] && api_token="$(<"$api_token_path")"

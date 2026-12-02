@@ -15,28 +15,6 @@ private let tokenMeterNotificationSettingsURL = URL(string: "http://127.0.0.1:87
 private let tokenMeterWorkSettingsURL = URL(string: "http://127.0.0.1:8722/#settings-work-insights")!
 private let tokenMeterEnterpriseTokenomicsURL = URL(string: "https://www.splunk.com/en_us/products/tokenomics.html")!
 
-// Loopback is shared by all accounts: send the owner's 0600 API token; /auth swaps it for a cookie.
-func tokenMeterAPIToken() -> String? {
-    let path = ProcessInfo.processInfo.environment["TOKEN_METER_API_TOKEN"] ?? "~/.token-meter/api-token"
-    let token = ((try? String(contentsOfFile: (path as NSString).expandingTildeInPath, encoding: .ascii)) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-    return token.range(of: "^[A-Za-z0-9_-]{32,128}$", options: .regularExpression) == nil ? nil : token
-}
-
-func tokenMeterRequest(_ url: URL, action: String? = nil, body: Data? = nil) -> URLRequest {
-    var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 5.0)
-    let headers = ["Authorization": tokenMeterAPIToken().map { "Bearer \($0)" }, "Cache-Control": "no-cache",
-                   "Content-Type": action.map { _ in "application/json" }, "X-Token-Meter-Action": action]
-    headers.forEach { request.setValue($1, forHTTPHeaderField: $0) }
-    if action != nil { request.httpMethod = "POST"; request.httpBody = body }
-    return request
-}
-
-func openTokenMeterDashboard(_ url: URL) {
-    let next = (url.path.isEmpty ? "/" : url.path) + (url.fragment.map { "#" + $0 } ?? "")
-    let encoded = next.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? "%2F"
-    NSWorkspace.shared.open(tokenMeterAPIToken().flatMap { URL(string: "http://127.0.0.1:8722/auth#t=\($0)&next=\(encoded)") } ?? url)
-}
-
 private let pinnedSessionDefaultsKey = "TokenMeterPinnedSessionID"
 private let titleModeDefaultsKey = "TokenMeterTitleMode"
 private let titleMetricsDefaultsKey = "TokenMeterTitleMetrics"
@@ -2041,7 +2019,7 @@ final class TokenMeterMenuBar: NSObject, NSApplicationDelegate, NSMenuDelegate {
             statusItem = nil
         }
         titleMetrics = Set(TitleMetric.allCases)
-        let smokeData = try Data(contentsOf: stateURL)
+        let smokeData = try tokenMeterFetch(stateURL)
         let smokeObject = try JSONSerialization.jsonObject(with: smokeData)
         guard let smokePayload = smokeObject as? [String: Any] else {
             throw NSError(
@@ -3098,6 +3076,9 @@ private func compactScaled(_ value: Double, suffix: String) -> String {
     return number + suffix
 }
 
+@main
+enum TokenMeterMenuBarMain {
+    static func main() {
 if ProcessInfo.processInfo.environment["TOKEN_METER_MENUBAR_MENU_SMOKE"] == "1" {
     let app = NSApplication.shared
     let delegate = TokenMeterMenuBar()
@@ -3206,7 +3187,7 @@ if ProcessInfo.processInfo.environment["TOKEN_METER_MENUBAR_SMOKE"] == "1" {
             throw NSError(domain: "TokenMeterMenuBar", code: 22, userInfo: [NSLocalizedDescriptionKey: "Native idle work is repeated."])
         }
         print("native-idle=marks:cached title:stable closed-menu:unbuilt open:rebuilt-once")
-        let data = try Data(contentsOf: tokenMeterMenubarURL)
+        let data = try tokenMeterFetch(tokenMeterMenubarURL)
         let obj = try JSONSerialization.jsonObject(with: data)
         guard let dict = obj as? [String: Any] else {
             throw NSError(domain: "TokenMeterMenuBar", code: 1, userInfo: [NSLocalizedDescriptionKey: "Response was not a JSON object."])
@@ -3304,3 +3285,5 @@ let app = NSApplication.shared
 let delegate = TokenMeterMenuBar()
 app.delegate = delegate
 app.run()
+    }
+}

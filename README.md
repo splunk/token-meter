@@ -58,8 +58,8 @@ Uninstall:
 
 ### Open the dashboard
 
-Click the Token Meter menu bar or tray icon and choose **Open dashboard**, or run
-`scripts/open-dashboard` from the installed runtime. Either one signs your browser in
+Choose **Dashboard** in the Token Meter menu bar on macOS (**Open dashboard** in the
+Windows or Linux tray), or run `scripts/open-dashboard` from the installed runtime. Either one signs your browser in
 to [http://127.0.0.1:8722](http://127.0.0.1:8722). The dashboard shows data only to
 the account that runs Token Meter, so other accounts on the same machine see a locked
 page. Start an agent run and pick it under **Sessions**. Requirements, updates, uninstall, and

@@ -21,6 +21,7 @@ from unittest import mock
 import meter
 from tests.meter_support import LocalApiHttpBase
 from token_meter.app_helpers import local_auth
+from token_meter.platforms import listener_owner
 from token_meter.services import work_insights as W
 
 ROOT = Path(meter.__file__).resolve().parent
@@ -128,6 +129,34 @@ class LoopbackAuthTests(LocalApiHttpBase):
         self.assertEqual(self.request("POST", "/api/v1/api-token/rotate", raw=b"")[0], 200)
         self.assertEqual(self.request("GET", "/state", bearer=False, cookie=old_cookie)[0], 401)
 
+    def test_rotating_from_a_signed_in_tab_keeps_that_tab_signed_in(self):
+        old_cookie = self.session_cookie()
+        status, _payload, _ = self.request("POST", "/api/v1/api-token/rotate", raw=b"", bearer=False,
+                                           action=True, cookie=old_cookie)
+        self.assertEqual(status, 200)
+        new_token = self.token_path.read_text().strip()
+        renewed = self.last_headers.get("Set-Cookie")
+        self.assertTrue(renewed.startswith(self.session_cookie(new_token) + ";"))
+        self.assertEqual(self.request("GET", "/state", bearer=False, cookie=renewed.split(";", 1)[0])[0], 200)
+        self.assertEqual(self.request("GET", "/state", bearer=False, cookie=old_cookie)[0], 401)
+        # A tool rotating with the bearer token gets no browser cookie.
+        self.assertEqual(self.request("POST", "/api/v1/api-token/rotate", raw=b"", bearer=new_token)[0], 200)
+        self.assertIsNone(self.last_headers.get("Set-Cookie"))
+
+    def test_auth_page_keeps_the_redirect_on_this_origin(self):
+        text = local_auth.auth_page_html()
+        self.assertIn("[^\\s\\\\]{0,600}$/.test(next)", text)
+        self.assertIn("new URL(next, location.origin).origin !== location.origin", text)
+
+    def test_locked_page_names_each_platforms_sign_in(self):
+        text = local_auth.locked_page_html()
+        for marker in ("<b>Dashboard</b>", "<b>Open dashboard</b>", "macOS:", "Linux:", "Windows: <code>py "):
+            self.assertIn(marker, text)
+
+    def test_dashboard_reloads_to_the_locked_page_when_signed_out(self):
+        live = (ROOT / "dashboard" / "js" / "live.js").read_text()
+        self.assertIn("if(response.status===401){location.reload();", live)
+
     def test_cookie_for_another_port_or_malformed_cookie_is_refused(self):
         other = "{}={}".format(local_auth.session_cookie_name(self.port + 1), local_auth.session_value(self.token))
         name = local_auth.session_cookie_name(self.port)
@@ -188,11 +217,12 @@ class OllamaOwnershipTests(unittest.TestCase):
         self.assertEqual((caught.exception.kind, caught.exception.reason), ("setup", "endpoint_not_owned"))
         self.assertEqual(_FakeOllama.requests, [])
 
-    def test_unknown_owner_is_refused_too(self):
+    def test_unknown_owner_is_refused_without_blaming_another_account(self):
         client = W.OllamaClient(self.url, "token-meter-gemma", owner_check=lambda host, port: None)
         with self.assertRaises(W.ClassifierError) as caught:
             client.model_digest()
-        self.assertEqual(caught.exception.reason, "endpoint_not_owned")
+        self.assertEqual((caught.exception.kind, caught.exception.reason), ("setup", "endpoint_unverified"))
+        self.assertEqual(_FakeOllama.requests, [])
 
     def test_nothing_listening_is_a_transport_failure(self):
         with socket.socket() as probe:
@@ -216,23 +246,29 @@ class OllamaOwnershipTests(unittest.TestCase):
             free = probe.getsockname()[1]
         self.assertIs(W.listener_owned_by_current_user("127.0.0.1", free), False)
 
-    def test_lsof_output_parsing(self):
-        result = mock.Mock(returncode=0, stdout=b"p123\nf5\nn127.0.0.1:11434\n")
-        with mock.patch.object(W.subprocess, "run", return_value=result):
-            self.assertIs(W._lsof_listener_owned("127.0.0.1", 11434), True)
-            self.assertIs(W._lsof_listener_owned("::1", 11434), False)
-        with mock.patch.object(W.subprocess, "run", return_value=mock.Mock(returncode=1, stdout=b"")):
-            self.assertIs(W._lsof_listener_owned("127.0.0.1", 11434), False)
-        with mock.patch.object(W.subprocess, "run", side_effect=OSError):
-            self.assertIsNone(W._lsof_listener_owned("127.0.0.1", 11434))
-        wildcard = mock.Mock(returncode=0, stdout=b"p1\nn*:11434\n")
-        with mock.patch.object(W.subprocess, "run", return_value=wildcard):
-            self.assertIs(W._lsof_listener_owned("::1", 11434), True)
+    def test_lsof_output_parsing_matches_the_address_family(self):
+        def run(stdout, returncode=0):
+            return mock.patch.object(listener_owner.subprocess, "run",
+                                     return_value=mock.Mock(returncode=returncode, stdout=stdout))
+        with run(b"p123\nf5\ntIPv4\nn127.0.0.1:11434\n"):
+            self.assertIs(listener_owner.lsof_listener_owned("127.0.0.1", 11434), True)
+            self.assertIs(listener_owner.lsof_listener_owned("::1", 11434), False)
+        with run(b"p1\nf5\ntIPv4\nn*:11434\n"):
+            # An IPv4-only wildcard does not cover [::1], where another account could still bind.
+            self.assertIs(listener_owner.lsof_listener_owned("::1", 11434), False)
+            self.assertIs(listener_owner.lsof_listener_owned("127.0.0.1", 11434), True)
+        with run(b"p1\nf6\ntIPv6\nn[::1]:11434\n"):
+            self.assertIs(listener_owner.lsof_listener_owned("::1", 11434), True)
+        with run(b"", returncode=1):
+            self.assertIs(listener_owner.lsof_listener_owned("127.0.0.1", 11434), False)
+        with run(b"", returncode=2):
+            self.assertIsNone(listener_owner.lsof_listener_owned("127.0.0.1", 11434))
+        with mock.patch.object(listener_owner.subprocess, "run", side_effect=OSError):
+            self.assertIsNone(listener_owner.lsof_listener_owned("127.0.0.1", 11434))
 
     def test_proc_net_address_and_owner_parsing(self):
-        self.assertEqual(str(W._proc_address("0100007F")), "127.0.0.1")
-        self.assertEqual(str(W._proc_address("00000000000000000000000001000000")), "::1")
-        uid = os.getuid() if hasattr(os, "getuid") else 0
+        self.assertEqual(str(listener_owner.proc_address("0100007F")), "127.0.0.1")
+        self.assertEqual(str(listener_owner.proc_address("00000000000000000000000001000000")), "::1")
         table = ("  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid\n"
                  "   0: 0100007F:2CAA 00000000:0000 0A 00000000:00000000 00:00000000 00000000  {}\n")
 
@@ -243,13 +279,20 @@ class OllamaOwnershipTests(unittest.TestCase):
                 raise OSError
             return opener
 
-        with mock.patch.object(W, "open", fake_open(uid), create=True), \
-                mock.patch.object(W.os, "getuid", return_value=uid, create=True):
-            self.assertIs(W._proc_listener_owned("127.0.0.1", 0x2CAA), True)
-            self.assertIs(W._proc_listener_owned("127.0.0.1", 11435), False)
-        with mock.patch.object(W, "open", fake_open(uid + 1), create=True), \
-                mock.patch.object(W.os, "getuid", return_value=uid, create=True):
-            self.assertIs(W._proc_listener_owned("127.0.0.1", 0x2CAA), False)
+        with mock.patch.object(listener_owner, "open", fake_open(501), create=True):
+            self.assertIs(listener_owner.proc_listener_owned("127.0.0.1", 0x2CAA, uid=501), True)
+            self.assertIs(listener_owner.proc_listener_owned("127.0.0.1", 11435, uid=501), False)
+        with mock.patch.object(listener_owner, "open", fake_open(502), create=True):
+            self.assertIs(listener_owner.proc_listener_owned("127.0.0.1", 0x2CAA, uid=501), False)
+
+    def test_windows_probe_reads_only_the_final_verdict(self):
+        for stdout, expected in ((b"mine\r\n", True), (b"other\r\n", False), (b"none\r\n", False),
+                                 (b"", None), (b"warning\r\nmine\r\n", True)):
+            with mock.patch.object(listener_owner.subprocess, "run",
+                                   return_value=mock.Mock(returncode=0, stdout=stdout)):
+                self.assertIs(listener_owner.windows_listener_owned("127.0.0.1", 8722), expected)
+        with mock.patch.object(listener_owner.subprocess, "run", side_effect=OSError):
+            self.assertIsNone(listener_owner.windows_listener_owned("127.0.0.1", 8722))
 
 
 def _load_tray():
@@ -271,50 +314,85 @@ class NativeClientAuthTests(unittest.TestCase):
 
     def test_linux_tray_sends_bearer_and_signs_the_browser_in(self):
         tray = _load_tray()
-        self.assertEqual(tray.auth_headers({"A": "b"}, self.token_path),
+        mine = lambda: True  # noqa: E731
+        self.assertEqual(tray.auth_headers({"A": "b"}, self.token_path, owner_check=mine),
                          {"A": "b", "Authorization": "Bearer " + self.token})
-        self.assertEqual(tray.auth_headers({}, os.path.join(self.tmp.name, "missing")), {})
-        url = tray.signed_in_url("http://127.0.0.1:8722/sessions/a%20b#summary", self.token_path)
+        self.assertEqual(tray.auth_headers({}, os.path.join(self.tmp.name, "missing"), owner_check=mine), {})
+        url = tray.signed_in_url("http://127.0.0.1:8722/sessions/a%20b#summary", self.token_path, owner_check=mine)
         self.assertEqual(url, "http://127.0.0.1:8722/auth#t={}&next=%2Fsessions%2Fa%2520b%23summary".format(self.token))
-        self.assertEqual(tray.signed_in_url("https://example.com/", self.token_path), "https://example.com/")
+        self.assertEqual(tray.signed_in_url("https://example.com/", self.token_path, owner_check=mine),
+                         "https://example.com/")
+
+    def test_linux_tray_never_sends_the_token_to_another_accounts_listener(self):
+        tray = _load_tray()
+        theirs = lambda: False  # noqa: E731
+        self.assertEqual(tray.auth_headers({"A": "b"}, self.token_path, owner_check=theirs), {"A": "b"})
+        plain = "http://127.0.0.1:8722/#sessions"
+        self.assertEqual(tray.signed_in_url(plain, self.token_path, owner_check=theirs), plain)
+        with mock.patch.object(tray, "BASE_URL", "http://example.com:8722"):
+            self.assertFalse(tray.server_listener_owned())
 
     @unittest.skipIf(os.name == "nt", "POSIX permissions")
-    def test_linux_tray_launcher_page_is_private_and_removed(self):
+    def test_linux_tray_launcher_page_is_private_in_home_and_removed(self):
         tray = _load_tray()
-        directory, page = tray.private_launcher("http://127.0.0.1:8722/auth#t=x")
+        directory, page = tray.private_launcher("http://127.0.0.1:8722/auth#t=x", home=self.tmp.name)
+        self.assertEqual(os.path.dirname(directory), self.tmp.name)
+        self.assertFalse(os.path.basename(directory).startswith("."))
         self.assertEqual(stat.S_IMODE(os.stat(page).st_mode), 0o600)
         self.assertEqual(stat.S_IMODE(os.stat(directory).st_mode), 0o700)
         tray.remove_launcher(directory)
         self.assertFalse(os.path.exists(directory))
 
-    def test_menubar_sends_bearer_on_every_request_and_opens_through_auth(self):
-        source = (ROOT / "menubar" / "TokenMeterMenuBar.swift").read_text()
-        self.assertIn('"Authorization": tokenMeterAPIToken().map { "Bearer \\($0)" }', source)
+    def menubar_source(self):
+        return "\n".join(path.read_text() for path in sorted((ROOT / "menubar").glob("*.swift")))
+
+    def test_menubar_sends_the_token_only_to_its_own_server_and_opens_through_auth(self):
+        source = self.menubar_source()
+        self.assertIn("if let token = tokenMeterVerifiedToken() {", source)
+        self.assertIn('request.setValue("Bearer \\(token)", forHTTPHeaderField: "Authorization")', source)
+        self.assertIn('"-u", String(getuid()), "-iTCP@127.0.0.1:\\(port)", "-sTCP:LISTEN", "-t"', source)
+        self.assertIn("kill(pid, 0) == 0", source)
         self.assertEqual(source.count("URLRequest(url:"), 1)
         self.assertNotIn("URLRequest(\n", source)
-        self.assertIn("/auth#t=", source)
+        self.assertNotIn("Data(contentsOf:", source)
+        self.assertEqual(source.count("tokenMeterFetch("), 3)  # definition and both smoke reads
+        self.assertIn("components.percentEncodedPath", source)
         for name in ("tokenMeterBudgetSettingsURL", "tokenMeterGoalsURL", "tokenMeterUpdateSettingsURL",
                      "tokenMeterWorkSettingsURL"):
             self.assertIn("openTokenMeterDashboard({})".format(name), source)
         self.assertEqual(source.count("NSWorkspace.shared.open("), 2)  # signed-in dashboard, external tokenomics
+        self.assertIn("@main", source)
+        self.assertIn('-parse-as-library "${swift_sources[@]}"', (ROOT / "scripts" / "run-menubar").read_text())
 
-    def test_windows_tray_and_installers_send_the_token(self):
+    def test_windows_clients_and_installers_check_the_owner_before_sending_the_token(self):
         tray = (ROOT / "scripts" / "run-tray.ps1").read_text()
         self.assertEqual(tray.count("-Headers (Get-TokenMeterAuthHeaders)"), 2)
         self.assertIn("Start-Process -FilePath (Get-SignedInUrl $Url)", tray)
+        self.assertIn("$Token = Get-TokenMeterVerifiedToken", tray)
+        self.assertIn("if ($Token -and (Test-TokenMeterServerOwned))", tray)
+        self.assertIn("-MethodName GetOwnerSid", tray)
         for script in ("install", "install-linux"):
             text = (ROOT / "scripts" / script).read_text()
             self.assertIn("curl -fsS -K - --max-time", text)
             self.assertNotIn('-H "Authorization', text)
-        self.assertIn('Authorization = "Bearer $ApiToken"', (ROOT / "scripts" / "install-windows.ps1").read_text())
+            self.assertLess(text.index("listener_owned_by_current_user"), text.index("curl -fsS -K - --max-time"))
+        windows = (ROOT / "scripts" / "install-windows.ps1").read_text()
+        self.assertLess(windows.index("if (-not (Test-TokenMeterServerOwned))"),
+                        windows.index('Authorization = "Bearer $ApiToken"'))
+        self.assertIn("-and (Test-TokenMeterServerOwned)", (ROOT / "scripts" / "bootstrap-windows.ps1").read_text())
 
-    def test_open_dashboard_rejects_unsafe_targets_and_missing_tokens(self):
+    def load_open_dashboard(self):
         spec = importlib.util.spec_from_loader("open_dashboard", loader=None)
         module = importlib.util.module_from_spec(spec)
+        module.__file__ = str(ROOT / "scripts" / "open-dashboard")
         exec(compile((ROOT / "scripts" / "open-dashboard").read_text(), "open-dashboard", "exec"), module.__dict__)
         quiet = mock.patch.object(module.sys, "stderr", io.StringIO())
         quiet.start()
         self.addCleanup(quiet.stop)
+        return module
+
+    def test_open_dashboard_rejects_unsafe_targets_missing_tokens_and_foreign_listeners(self):
+        module = self.load_open_dashboard()
         self.assertEqual(module.main(["open-dashboard", "//evil.example"]), 2)
         self.assertEqual(module.main(["open-dashboard", "https://evil.example"]), 2)
         module.TOKEN_PATH = os.path.join(self.tmp.name, "missing")
@@ -323,8 +401,21 @@ class NativeClientAuthTests(unittest.TestCase):
         opened = []
         with mock.patch.object(module.sys, "platform", "darwin"), \
                 mock.patch.object(module, "open_macos", side_effect=opened.append):
-            self.assertEqual(module.main(["open-dashboard", "#spend"]), 0)
+            with mock.patch.object(module, "server_listener_owned", return_value=False):
+                self.assertEqual(module.main(["open-dashboard", "#spend"]), 1)
+            self.assertEqual(opened, [])
+            with mock.patch.object(module, "server_listener_owned", return_value=True):
+                self.assertEqual(module.main(["open-dashboard", "#spend"]), 0)
         self.assertEqual(opened, ["http://127.0.0.1:8722/auth#t={}&next=%2F%23spend".format(self.token)])
+
+    @unittest.skipUnless(sys.platform == "darwin" or sys.platform.startswith("linux"), "owner probe platforms")
+    def test_open_dashboard_loads_the_shared_owner_probe(self):
+        module = self.load_open_dashboard()
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            free = probe.getsockname()[1]
+        with mock.patch.object(module, "BASE_URL", "http://127.0.0.1:{}".format(free)):
+            self.assertFalse(module.server_listener_owned())
 
 
 if __name__ == "__main__":

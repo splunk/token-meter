@@ -806,7 +806,8 @@ a loopback (`127.0.0.1`, `::1`; `localhost` pinned to `127.0.0.1`) plain-HTTP
 Ollama endpoint with redirects refused; remote or cloud Ollama models are
 rejected by a local `/api/tags` check before every model request, preceded by a check
 that the listener on that port belongs to the user's account (`OllamaClient.verify_owner`;
-otherwise setup reason `endpoint_not_owned`, or `unreachable` when nothing listens). The ledger, logs, and
+otherwise setup reason `endpoint_not_owned`, `endpoint_unverified` when the probe cannot
+decide, or `unreachable` when nothing listens). The ledger, logs, and
 projections carry labels and reason codes only; `/work` and session tags are
 allowlisted aggregates and enums.
 
@@ -828,10 +829,17 @@ owner (`token_meter/app_helpers/local_auth.py`). Native clients send the 0600 AP
 as a bearer token. Browsers hold a `tm_session_<port>` HttpOnly, `SameSite=Strict`
 cookie, an HMAC of that token, which `/auth` issues after the menu bar, the trays, or
 `scripts/open-dashboard` open `/auth#t=<token>&next=<path>`. Without it, the dashboard
-paths serve a locked page and data routes return 401. The action token alone no
-longer authenticates the local API. Launchers keep the token out of process
-arguments other accounts can read (Apple Events, stdin to `osascript` or `curl -K -`,
-or a 0600 redirect page on Linux).
+paths serve a locked page, data routes return 401, and the dashboard reloads to
+that page on a 401. Rotating the token from the dashboard re-issues that tab's
+cookie. The action token alone no longer authenticates the local API.
+
+Every client sends the token only after
+`token_meter/platforms/listener_owner.py`, or its Swift and PowerShell
+equivalents in `menubar/TokenMeterLocalAuth.swift` and `scripts/run-tray.ps1`,
+confirms that the 8722 listener runs under the same account. The same check gates
+Work insights' Ollama port. Launchers keep the token out of process arguments other
+accounts can read: Apple Events, stdin to `osascript` or `curl -K -`, or a 0600
+redirect page in a private home-folder directory on Linux.
 
 Every read-modify-write of `settings.json` holds one per-file lock (an
 in-process `RLock` plus an advisory file lock), so concurrent saves from

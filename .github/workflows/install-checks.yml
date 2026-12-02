@@ -62,10 +62,13 @@ jobs:
           # The installer waits for state_ready; the session inventory can
           # finish a moment later, so allow it up to a minute.
           python3 - <<'PY'
-          import json, time, urllib.request
+          import json, os, time, urllib.request
+          # Full /health (source counts, adapter failures) needs the owner's API token.
+          token = open(os.path.expanduser("~/.token-meter/api-token"), encoding="ascii").read().strip()
+          request = urllib.request.Request("http://127.0.0.1:8722/health", headers={"Authorization": "Bearer " + token})
           deadline = time.monotonic() + 60
           while True:
-              with urllib.request.urlopen("http://127.0.0.1:8722/health", timeout=10) as response:
+              with urllib.request.urlopen(request, timeout=10) as response:
                   health = json.load(response)
               if health.get("inventory_ready") or time.monotonic() > deadline:
                   break
@@ -76,7 +79,7 @@ jobs:
           assert not health.get("runtime_adapter_failures"), health
           print("health ok:", health["sources"], "session(s) indexed")
           PY
-          curl -fsS --max-time 10 http://127.0.0.1:8722/menubar | python3 -c 'import json, sys; json.load(sys.stdin); print("menubar ok")'
+          printf 'header = "Authorization: Bearer %s"\n' "$(cat ~/.token-meter/api-token)" | curl -fsS -K - --max-time 10 http://127.0.0.1:8722/menubar | python3 -c 'import json, sys; json.load(sys.stdin); print("menubar ok")'
 
       - name: Uninstall
         run: |
@@ -163,14 +166,18 @@ jobs:
           base = "http://127.0.0.1:8722"
           target = os.environ["UPDATE_TARGET"]
 
+          # Every data and settings route needs the owner's API token.
+          bearer = {"Authorization": "Bearer " + open(
+              os.path.expanduser("~/.token-meter/api-token"), encoding="ascii").read().strip()}
+
           def get(path):
-              with urllib.request.urlopen(base + path, timeout=10) as response:
+              with urllib.request.urlopen(urllib.request.Request(base + path, headers=bearer), timeout=10) as response:
                   return json.load(response)
 
           def post(path, token):
               request = urllib.request.Request(
                   base + path, data=b"{}", method="POST",
-                  headers={"Content-Type": "application/json", "X-Token-Meter-Action": token},
+                  headers={"Content-Type": "application/json", "X-Token-Meter-Action": token, **bearer},
               )
               with urllib.request.urlopen(request, timeout=10) as response:
                   return response.status, json.load(response)
@@ -250,10 +257,13 @@ jobs:
           launchctl print "gui/$UID/com.token-meter.server" >/dev/null
           test "$(cat "$runtime/INSTALL_MODE")" = "backend-only"
           python3 - <<'PY'
-          import json, time, urllib.request
+          import json, os, time, urllib.request
+          # Full /health (source counts, adapter failures) needs the owner's API token.
+          token = open(os.path.expanduser("~/.token-meter/api-token"), encoding="ascii").read().strip()
+          request = urllib.request.Request("http://127.0.0.1:8722/health", headers={"Authorization": "Bearer " + token})
           deadline = time.monotonic() + 60
           while True:
-              with urllib.request.urlopen("http://127.0.0.1:8722/health", timeout=10) as response:
+              with urllib.request.urlopen(request, timeout=10) as response:
                   health = json.load(response)
               if health.get("inventory_ready") or time.monotonic() > deadline:
                   break
@@ -264,7 +274,7 @@ jobs:
           assert not health.get("runtime_adapter_failures"), health
           print("health ok:", health["sources"], "session(s) indexed")
           PY
-          curl -fsS --max-time 10 http://127.0.0.1:8722/menubar | python3 -c 'import json, sys; json.load(sys.stdin); print("menubar ok")'
+          printf 'header = "Authorization: Bearer %s"\n' "$(cat ~/.token-meter/api-token)" | curl -fsS -K - --max-time 10 http://127.0.0.1:8722/menubar | python3 -c 'import json, sys; json.load(sys.stdin); print("menubar ok")'
 
       - name: Uninstall
         run: |
@@ -337,9 +347,11 @@ jobs:
         run: |
           $Runtime = Join-Path $env:LOCALAPPDATA "Token Meter\runtime"
           # The session inventory can finish a moment after state_ready.
+          # Full /health and /menubar need the owner's API token.
+          $Bearer = @{ Authorization = "Bearer " + (Get-Content -LiteralPath (Join-Path $HOME ".token-meter\api-token") -Raw).Trim() }
           $Deadline = (Get-Date).AddSeconds(60)
           do {
-            $Health = Invoke-RestMethod -Uri "http://127.0.0.1:8722/health" -TimeoutSec 10
+            $Health = Invoke-RestMethod -Uri "http://127.0.0.1:8722/health" -Headers $Bearer -TimeoutSec 10
             if ($Health.inventory_ready) { break }
             Start-Sleep -Seconds 1
           } while ((Get-Date) -lt $Deadline)
@@ -347,7 +359,7 @@ jobs:
           if ([int]$Health.sources -lt 1) { throw "no sessions were indexed: $($Health | ConvertTo-Json -Compress)" }
           if (@($Health.runtime_adapter_failures).Count -gt 0) { throw "runtime adapters failed: $($Health | ConvertTo-Json -Compress)" }
           Write-Host "health ok: $($Health.sources) session(s) indexed"
-          $null = Invoke-RestMethod -Uri "http://127.0.0.1:8722/menubar" -TimeoutSec 10
+          $null = Invoke-RestMethod -Uri "http://127.0.0.1:8722/menubar" -Headers $Bearer -TimeoutSec 10
           Write-Host "menubar ok"
           $Mode = (Get-Content -LiteralPath (Join-Path $Runtime "INSTALL_MODE") -Raw).Trim()
           if ($Mode -ne "backend-only") { throw "unexpected install mode: $Mode" }
@@ -469,14 +481,18 @@ jobs:
           base = "http://127.0.0.1:8722"
           target = os.environ["UPDATE_TARGET"]
 
+          # Every data and settings route needs the owner's API token.
+          bearer = {"Authorization": "Bearer " + open(
+              os.path.expanduser("~/.token-meter/api-token"), encoding="ascii").read().strip()}
+
           def get(path):
-              with urllib.request.urlopen(base + path, timeout=10) as response:
+              with urllib.request.urlopen(urllib.request.Request(base + path, headers=bearer), timeout=10) as response:
                   return json.load(response)
 
           def post(path, token):
               request = urllib.request.Request(
                   base + path, data=b"{}", method="POST",
-                  headers={"Content-Type": "application/json", "X-Token-Meter-Action": token},
+                  headers={"Content-Type": "application/json", "X-Token-Meter-Action": token, **bearer},
               )
               with urllib.request.urlopen(request, timeout=10) as response:
                   return response.status, json.load(response)
@@ -547,7 +563,8 @@ jobs:
           if ($Ownership.runtime_matches -ne $true) {
             throw "a different runtime answers on port 8722"
           }
-          $Status = Invoke-RestMethod -Uri "http://127.0.0.1:8722/updates/status" -TimeoutSec 10
+          $Bearer = @{ Authorization = "Bearer " + (Get-Content -LiteralPath (Join-Path $HOME ".token-meter\api-token") -Raw).Trim() }
+          $Status = Invoke-RestMethod -Uri "http://127.0.0.1:8722/updates/status" -Headers $Bearer -TimeoutSec 10
           if ($Status.updating) { throw "the dashboard still reports an update in progress" }
           $Leftovers = @(Get-ChildItem -LiteralPath (Split-Path -Parent $Runtime) -Directory |
             Where-Object { $_.Name -like "runtime.*" })

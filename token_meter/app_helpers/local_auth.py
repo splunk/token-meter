@@ -76,9 +76,14 @@ def locked_page_html():
 <body>
   <h1>Token Meter is locked</h1>
   <p>This dashboard shows data only to the account that runs Token Meter.</p>
-  <p>Open it from the Token Meter menu bar or tray icon, or run:</p>
-  <p><code>~/Library/Application\\ Support/Token\\ Meter/runtime/scripts/open-dashboard</code> on macOS,
-  or <code>scripts/open-dashboard</code> from the Token Meter runtime on other systems.</p>
+  <p>To sign this browser in, choose <b>Dashboard</b> in the Token Meter menu bar (macOS) or
+  <b>Open dashboard</b> in the tray icon (Windows and Linux), or run:</p>
+  <ul>
+    <li>macOS: <code>~/Library/Application\\ Support/Token\\ Meter/runtime/scripts/open-dashboard</code></li>
+    <li>Linux: <code>scripts/open-dashboard</code> in the Token Meter runtime folder</li>
+    <li>Windows: <code>py "%LOCALAPPDATA%\\Token Meter\\runtime\\scripts\\open-dashboard"</code></li>
+  </ul>
+  <p>Then reload this page or open the link again.</p>
   <p>The browser stays signed in until the API token is rotated.</p>
 </body>
 </html>
@@ -102,7 +107,10 @@ def auth_page_html():
     const params = new URLSearchParams(location.hash.slice(1));
     const token = params.get('t') || '';
     let next = params.get('next') || '/';
-    if (!/^\\/(?![\\/\\\\])/.test(next)) next = '/';
+    // Same rules as safe_next(): one leading slash, no whitespace or backslash, same origin.
+    try {{
+      if (!/^\\/(?![\\/\\\\])[^\\s\\\\]{{0,600}}$/.test(next) || new URL(next, location.origin).origin !== location.origin) next = '/';
+    }} catch (error) {{ next = '/'; }}
     history.replaceState(null, '', '/auth');
     const status = document.getElementById('status');
     if (!token) {{ status.textContent = 'This sign-in link has no token. Open Token Meter from the menu bar, a tray icon, or scripts/open-dashboard.'; return; }}

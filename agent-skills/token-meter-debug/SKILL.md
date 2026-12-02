@@ -65,7 +65,11 @@ on macOS, `${XDG_CONFIG_HOME:-~/.config}` on Linux, and `%APPDATA%` on Windows:
 
 Server: `http://127.0.0.1:8722` (loopback only). Read-only endpoints:
 `/health`, `/menubar`, `/updates/status`, `/agent-access/status`, and
-`/work-insights/status`. Only `/health` is safe to print whole: the others include
+`/work-insights/status`. Every endpoint except `/health` needs the owner's API token
+from `~/.token-meter/api-token`, and without it `/health` reports readiness only. The
+helper in section 3 sends the token only to a server running under the user's own
+account, and never prints it. A 401 means the token is missing, rotated, or the listener
+on port 8722 belongs to another account. Only `/health` is safe to print whole: the others include
 project names, session titles, local paths, shell commands, or action tokens. Read them
 only through the helper in section 3, which allows a fixed set of fields.
 
@@ -100,10 +104,41 @@ BASE = "http://127.0.0.1:8722"
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *args, **kwargs): return None
 
-OPEN = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect).open
+_OPEN = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect).open
+TOKEN = os.path.expanduser(os.environ.get("TOKEN_METER_API_TOKEN", "~/.token-meter/api-token"))
+WIN_PROBE = ("$me=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value;"
+             "$r=@(Get-NetTCPConnection -LocalAddress 127.0.0.1 -LocalPort 8722 -State Listen -EA 0);"
+             "if(!$r){'no';exit};foreach($c in $r){$p=Get-CimInstance Win32_Process -Filter \"ProcessId=$($c.OwningProcess)\";"
+             "$o=if($p){Invoke-CimMethod -InputObject $p -MethodName GetOwnerSid};if(!$o -or $o.Sid -ne $me){'no';exit}};'yes'")
+
+def owned():
+    # Loopback ports are shared by every account: send the token only to our own server.
+    import subprocess
+    try:
+        if sys.platform == "darwin":
+            out = subprocess.run(["/usr/sbin/lsof", "-nP", "-a", "-u", str(os.getuid()), "-iTCP@127.0.0.1:8722",
+                                  "-sTCP:LISTEN", "-t"], capture_output=True, timeout=5).stdout
+            return bool(out.strip())
+        if sys.platform.startswith("linux"):
+            rows = [r.split() for r in open("/proc/net/tcp").read().splitlines()[1:]]
+            uids = [int(r[7]) for r in rows if r[3] == "0A" and r[1] in ("0100007F:2232", "00000000:2232")]
+            return bool(uids) and all(uid == os.getuid() for uid in uids)
+        out = subprocess.run(["powershell.exe", "-NoProfile", "-Command", "-"], input=WIN_PROBE.encode(),
+                             capture_output=True, timeout=20).stdout
+        return out.strip().endswith(b"yes")
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return False
+
+def OPEN(url, timeout):
+    # Every route except /health needs the owner's API token (Bearer); never print it.
+    headers = {}
+    try: token = open(TOKEN, encoding="ascii").read(256).strip()
+    except OSError: token = ""
+    if re.fullmatch(r"[A-Za-z0-9_-]{32,128}", token) and owned(): headers["Authorization"] = "Bearer " + token
+    return _OPEN(urllib.request.Request(url, headers=headers), timeout=timeout)
 FIELDS = {
     "/health": {"ok", "state_ready", "inventory_ready", "page_ready", "sources",
-                "pricing_recalculating", "port"},
+                "pricing_recalculating", "pricing_revision", "runtime_adapter_failures", "port"},
     "/updates/status": {"enabled", "auto_install", "state", "message", "checking",
                         "updating", "available", "can_update", "dirty", "ahead", "behind",
                         "current_revision", "latest_revision"},
@@ -294,8 +329,11 @@ Checks by symptom:
 - **Always**: OS and version, `python3 --version` (Windows: `py --version`), the
   contents of `INSTALLED_REVISION` and `INSTALL_MODE` (Windows:
   `Get-Content -ErrorAction SilentlyContinue` on each), and
-  `curl -fsS http://127.0.0.1:8722/health` (readiness, source counts per client,
-  `runtime_adapter_failures`, `pricing_revision`).
+  `curl -fsS http://127.0.0.1:8722/health` (public readiness only: `ok`,
+  `state_ready`, `inventory_ready`, `page_ready`). Read the authenticated fields
+  `sources`, `pricing_revision`, `pricing_recalculating`, and `runtime_adapter_failures`
+  with the helper's `field /health <name>...`. Authenticated `/health` also has
+  `source_clients`, the source count per client.
 - **Dashboard or server down**: `status /health`; service state:
   - macOS: `launchctl print gui/$(id -u)/com.token-meter.server | grep -E 'state|last exit'`
   - Linux: `systemctl --user show -p ActiveState,SubState,Result,ExecMainStatus token-meter-server`

@@ -591,15 +591,49 @@ function Get-TokenMeterApiToken {
     return $null
 }
 
-function Get-TokenMeterAuthHeaders {
+# Loopback ports are shared by every local account, so the token goes only to a
+# listener on the server port that runs under this account's SID. The owning PID
+# is remembered and rechecked once it exits, or every minute.
+$script:ServerOwnerPid = 0
+$script:ServerOwnerCheckedAt = [DateTime]::MinValue
+function Test-TokenMeterServerOwned {
+    if ($script:ServerOwnerPid -and ([DateTime]::UtcNow - $script:ServerOwnerCheckedAt).TotalSeconds -lt 60 `
+            -and (Get-Process -Id $script:ServerOwnerPid -ErrorAction SilentlyContinue)) {
+        return $true
+    }
+    $script:ServerOwnerPid = 0
+    $script:ServerOwnerCheckedAt = [DateTime]::UtcNow
+    try {
+        $Me = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+        $Rows = @(Get-NetTCPConnection -LocalAddress 127.0.0.1 -LocalPort 8722 -State Listen -ErrorAction Stop)
+        if ($Rows.Count -eq 0) { return $false }
+        foreach ($Row in $Rows) {
+            $Process = Get-CimInstance Win32_Process -Filter "ProcessId=$($Row.OwningProcess)"
+            $Owner = if ($Process) { Invoke-CimMethod -InputObject $Process -MethodName GetOwnerSid } else { $null }
+            if (-not $Owner -or $Owner.Sid -ne $Me) { return $false }
+        }
+        $script:ServerOwnerPid = [int]$Rows[0].OwningProcess
+        return $true
+    } catch {
+        return $false
+    }
+}
+
+function Get-TokenMeterVerifiedToken {
     $Token = Get-TokenMeterApiToken
+    if ($Token -and (Test-TokenMeterServerOwned)) { return $Token }
+    return $null
+}
+
+function Get-TokenMeterAuthHeaders {
+    $Token = Get-TokenMeterVerifiedToken
     if ($Token) { return @{ Authorization = "Bearer $Token" } }
     return @{}
 }
 
 # /auth trades the token for the browser's session cookie, then opens the page.
 function Get-SignedInUrl([string]$Url) {
-    $Token = Get-TokenMeterApiToken
+    $Token = Get-TokenMeterVerifiedToken
     if (-not $Token -or -not $Url.StartsWith("$($script:BaseUrl)/")) { return $Url }
     $Target = $Url.Substring($script:BaseUrl.Length)
     return "$($script:BaseUrl)/auth#t=$Token&next=$([Uri]::EscapeDataString($Target))"

@@ -322,6 +322,10 @@ class InstallerModeTests(unittest.TestCase):
             if [[ "$*" == *token_meter_tray.py*" --check"* ]]; then
               exit 0
             fi
+            if [[ "$*" == *listener_owner.py* ]]; then
+              cat >/dev/null
+              exit "${{TEST_SERVER_OWNER_EXIT:-0}}"
+            fi
             exec {real_python!r} "$@"
             """,
         )
@@ -982,6 +986,20 @@ exit 0
                     if "com.token-meter.menubar" in line
                 ),
             )
+
+    def test_install_refuses_to_send_the_token_to_another_accounts_listener(self):
+        for platform in ("Darwin", "Linux"):
+            with self.subTest(platform=platform), tempfile.TemporaryDirectory() as tmp:
+                workspace = Path(tmp)
+                env, _install_root, _ = self.installer_environment(workspace, platform)
+                env.pop("BASH_ENV", None)
+                env["TEST_SERVER_OWNER_EXIT"] = "1"
+                script = "install" if platform == "Darwin" else "install-linux"
+                result = run_contained(["bash", str(ROOT / "scripts" / script)],
+                                       capture_output=True, text=True, env=env)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("does not run under this account; the API token was not sent",
+                              result.stdout + result.stderr)
 
     def test_macos_install_waits_for_slow_menubar_response(self):
         with tempfile.TemporaryDirectory() as tmp:

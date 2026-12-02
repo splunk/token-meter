@@ -34,6 +34,7 @@ RELEASED_SKILL_HASHES = {
     "token-meter-debug": frozenset({
         "afe6ed2f78aa988e5ab50a7633bc4aa20723c9a4d30508dce517d8bc249266a3",
         "31edd69e7f921fd70dfd1700ca68c71ff67d49ad03f3944e96f9646c066207e8",
+        "25797586add8306cb36aa7fab0217559e16d11e0a34ba0ba87f169420c65cb83",
     }),
 }
 _IGNORABLE_ENTRIES = frozenset({".DS_Store"})

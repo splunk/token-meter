@@ -13,7 +13,9 @@ import meter
 class MenubarSourceTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.source = Path(meter.__file__).with_name("menubar").joinpath("TokenMeterMenuBar.swift").read_text()
+        # The companion is one @main app built from every Swift file in menubar/.
+        cls.source = "\n".join(path.read_text() for path in sorted(
+            Path(meter.__file__).with_name("menubar").glob("*.swift")))
 
     def test_spend_action_opens_cross_session_spend_route(self):
         self.assertIn('case .spend: return "Spend"', self.source)
@@ -100,7 +102,7 @@ class MenubarSourceTests(unittest.TestCase):
 
     def test_live_polling_bypasses_cached_menubar_responses(self):
         self.assertIn('cachePolicy: .reloadIgnoringLocalCacheData', self.source)
-        self.assertIn('"Cache-Control": "no-cache"', self.source)
+        self.assertIn('request.setValue("no-cache", forHTTPHeaderField: "Cache-Control")', self.source)
         self.assertIn('let request = tokenMeterRequest(requestURL)', self.source)
 
     def test_native_menu_surfaces_updates_and_installs_without_the_dashboard(self):
@@ -114,7 +116,8 @@ class MenubarSourceTests(unittest.TestCase):
             'action: #selector(openUpdateSettings),',
             '@objc private func installSoftwareUpdate()',
             'request.httpMethod = "POST"',
-            '"Content-Type": action.map { _ in "application/json" }, "X-Token-Meter-Action": action]',
+            'request.setValue("application/json", forHTTPHeaderField: "Content-Type")',
+            'request.setValue(action, forHTTPHeaderField: "X-Token-Meter-Action")',
             'tokenMeterRequest(tokenMeterInstallUpdateURL, action: softwareUpdate.actionToken, body: Data("{}".utf8))',
             '@objc private func openUpdateSettings()',
             'tokenMeterUpdateSettingsURL',

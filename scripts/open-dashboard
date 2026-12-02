@@ -7,6 +7,7 @@ token is never put in a process argument list that other accounts could read.
 Usage: open-dashboard [#panel or /path#panel]
 """
 
+import importlib.util
 import json
 import os
 import re
@@ -14,7 +15,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 BASE_URL = os.environ.get("TOKEN_METER_URL", "http://127.0.0.1:8722").rstrip("/")
 TOKEN_PATH = os.path.expanduser(os.environ.get("TOKEN_METER_API_TOKEN", "~/.token-meter/api-token"))
@@ -31,6 +32,22 @@ def read_token():
     return token if TOKEN_RE.fullmatch(token) else None
 
 
+def server_listener_owned():
+    """Send the token only to a listener on Token Meter's port that runs under this account."""
+    parts = urlsplit(BASE_URL)
+    if parts.hostname not in ("127.0.0.1", "localhost") or not parts.port:
+        return False
+    path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                        "token_meter", "platforms", "listener_owner.py")
+    try:
+        spec = importlib.util.spec_from_file_location("token_meter_listener_owner", path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+    except (OSError, ImportError, AttributeError):
+        return False
+    return module.listener_owned_by_current_user("127.0.0.1", parts.port) is True
+
+
 def open_macos(url):
     # osascript reads the script from stdin, so the URL stays out of argv.
     script = "open location " + json.dumps(url) + "\n"
@@ -40,21 +57,34 @@ def open_macos(url):
 
 def open_with_private_page(url, opener):
     # A 0600 redirect page in a 0700 directory; the browser loads it, then it is removed.
-    directory = tempfile.mkdtemp(prefix="token-meter-open-")
+    # In the home folder, not /tmp or a dot-folder: snap and Flatpak browsers cannot read those.
+    try:
+        directory = tempfile.mkdtemp(prefix="token-meter-open-", dir=os.path.expanduser("~"))
+    except OSError:
+        directory = tempfile.mkdtemp(prefix="token-meter-open-")
     page = os.path.join(directory, "open.html")
     descriptor = os.open(page, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
         handle.write('<!doctype html><meta charset="utf-8"><meta name="referrer" content="no-referrer">'
                      "<script>location.replace(" + json.dumps(url) + ")</script>")
-    try:
-        opener("file://" + quote(page))
-        time.sleep(15)
-    finally:
+    def cleanup():
         try:
             os.unlink(page)
             os.rmdir(directory)
         except OSError:
             pass
+
+    try:
+        opener("file://" + quote(page))
+    except BaseException:
+        cleanup()
+        raise
+    # Give a cold browser time to read the page, without holding up the caller.
+    if os.fork() == 0:
+        os.setsid()
+        time.sleep(60)
+        cleanup()
+        os._exit(0)
 
 
 def main(argv):
@@ -68,6 +98,10 @@ def main(argv):
     if not token:
         print("Token Meter could not read its API token at " + TOKEN_PATH
               + ". Start Token Meter once so it creates the token, then try again.", file=sys.stderr)
+        return 1
+    if not server_listener_owned():
+        print("Token Meter is not running under this account on " + BASE_URL
+              + ", so the token was not sent. Start Token Meter, then try again.", file=sys.stderr)
         return 1
     url = "{}/auth#t={}&next={}".format(BASE_URL, token, quote(target, safe=""))
     try:
