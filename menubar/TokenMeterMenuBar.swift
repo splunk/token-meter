@@ -1391,7 +1391,7 @@ final class TokenMeterMenuBar: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if let button = statusItem.button {
             button.image = splunkChevronImage()
             button.imagePosition = .imageOnly
-            button.contentTintColor = .tokenMeterBlue
+            button.contentTintColor = nil
         }
         registerGlobalHotKey()
         rebuildMenu()
@@ -2237,9 +2237,8 @@ final class TokenMeterMenuBar: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let key = "\(mode) \(budgetExceeded) \(snapshot.connected)\t" + presentation.renderKey
         guard key != statusTitleKey else { return }
         statusTitleKey = key
-        button.contentTintColor = budgetExceeded
-            ? NSColor.systemRed
-            : (snapshot.connected ? NSColor.tokenMeterBlue : NSColor.secondaryLabelColor)
+        // Let AppKit tint the template image for the actual menu-bar material.
+        button.contentTintColor = nil
         switch mode {
         case .text:
             let titleImage = statusTitleImage(presentation)
@@ -2248,7 +2247,6 @@ final class TokenMeterMenuBar: NSObject, NSApplicationDelegate, NSMenuDelegate {
             button.attributedTitle = NSAttributedString(string: "")
             button.image = titleImage
             button.imagePosition = .imageOnly
-            button.contentTintColor = nil
         case .icon:
             statusItem.length = NSStatusItem.squareLength
             button.title = ""
