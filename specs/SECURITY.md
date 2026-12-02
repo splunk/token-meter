@@ -32,11 +32,31 @@ It should not expose the dashboard to public networks. The project should not
 send logs, prompts, responses, project paths, token counts, or costs to external
 services.
 
+Loopback is a host boundary, not a user boundary: every local account can reach
+`127.0.0.1:8722`. Every route that returns data or changes state therefore
+requires the owner's API token from `~/.token-meter/api-token` (mode `0600`,
+which other accounts cannot read). Native clients send it as
+`Authorization: Bearer`. The menu bar, the trays, and `scripts/open-dashboard`
+sign the browser in by opening `/auth#t=<token>`. That page trades the token
+once for an HttpOnly, `SameSite=Strict` session cookie derived from it, so
+rotating the token signs every browser out. Only data-free routes are public: a
+readiness-only `/health`, static dashboard assets, `/auth`, and a locked page
+shown instead of the dashboard. The per-process action token appears only in
+authenticated responses and is required, together with the owner's session, for
+dashboard writes. One residual risk remains: browsers do not separate cookies by
+port, so opening a page that another account serves on a different
+`127.0.0.1` port, in the same browser, could expose the session cookie. That
+needs the owner's action. Notification click links never carry the token.
+
 Work insights are opt-in. When enabled, typed user-turn text and the last 600
 characters of the preceding assistant reply are held only in a bounded
 in-memory queue and sent only to a loopback Ollama endpoint (`127.0.0.1` or
 `::1`; `localhost` is stored as `127.0.0.1`; plain HTTP; redirects refused).
-Ollama models that report a remote host or a cloud tag are refused; the local model entry is re-checked before every model request. A user who re-points the model name while a request is already in flight, or forwards the loopback port elsewhere, is outside this guarantee. The label
+Before every model request, Token Meter also confirms that the process
+listening on the configured Ollama port runs under the user's own account
+(`lsof` filtered by UID on macOS, `/proc/net` on Linux) and refuses the endpoint
+otherwise, so another account cannot receive request text by listening on a
+loopback port. Ollama models that report a remote host or a cloud tag are refused; the local model entry is re-checked before every model request. A user who re-points the model name while a request is already in flight, or forwards the loopback port elsewhere, is outside this guarantee. The label
 ledger stores salted keys, enum labels, confidences, and reason codes; it never
 stores text. "Delete all labels" removes the ledger and rotates its salt.
 
@@ -125,7 +145,7 @@ accept only a validated USD cap, can compare against an expected current cap,
 and write only the atomically persisted session-cap/default-cap settings. They
 cannot alter monthly allocations, pricing, connections, traces, or sessions.
 
-Dashboard session deletion uses the same local-origin action token and accepts
+Dashboard session deletion uses the same owner session and local-origin action token and accepts
 only a canonical ID from the currently discovered session inventory. It moves
 the exact discovered `.jsonl` file to the system Trash with collision-safe naming;
 it does not delete provider metadata, project files, configuration, Cursor's

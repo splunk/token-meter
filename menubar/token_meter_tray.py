@@ -2,16 +2,72 @@
 """Linux StatusNotifier/AppIndicator companion for Token Meter."""
 import json
 import os
+import re
 import subprocess
 import sys
+import tempfile
+import threading
 import time
 from urllib.error import URLError
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 from urllib.request import Request, urlopen
 
 BASE_URL = os.environ.get("TOKEN_METER_URL", "http://127.0.0.1:8722").rstrip("/")
 STATE_URL = BASE_URL + "/menubar"
 TOKENOMICS_URL = "https://www.splunk.com/en_us/products/tokenomics.html"
+API_TOKEN_PATH = os.path.expanduser(os.environ.get("TOKEN_METER_API_TOKEN", "~/.token-meter/api-token"))
+_API_TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{32,128}$")
+
+
+def read_api_token(path=None):
+    """The owner's 0600 API token; the server answers data requests only with it."""
+    try:
+        with open(path or API_TOKEN_PATH, encoding="ascii") as handle:
+            token = handle.read(256).strip()
+    except (OSError, UnicodeDecodeError):
+        return None
+    return token if _API_TOKEN_RE.fullmatch(token) else None
+
+
+def auth_headers(headers=None, path=None):
+    merged = dict(headers or {})
+    token = read_api_token(path)
+    if token:
+        merged["Authorization"] = "Bearer " + token
+    return merged
+
+
+def signed_in_url(url, path=None):
+    """The /auth link that trades the token for the browser's session cookie."""
+    token = read_api_token(path)
+    parts = urlsplit(url)
+    if not token or parts.hostname not in ("127.0.0.1", "localhost"):
+        return url
+    target = (parts.path or "/") + (("#" + parts.fragment) if parts.fragment else "")
+    return f"{parts.scheme}://{parts.netloc}/auth#t={token}&next={quote(target, safe='')}"
+
+
+def private_launcher(url):
+    """A 0600 redirect page in a private directory, so the token never appears in argv."""
+    directory = tempfile.mkdtemp(prefix="token-meter-open-")
+    page = os.path.join(directory, "open.html")
+    descriptor = os.open(page, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+        handle.write('<!doctype html><meta charset="utf-8"><meta name="referrer" content="no-referrer">'
+                     "<script>location.replace(" + json.dumps(url) + ")</script>")
+    return directory, page
+
+
+def remove_launcher(directory):
+    for name in ("open.html",):
+        try:
+            os.unlink(os.path.join(directory, name))
+        except OSError:
+            pass
+    try:
+        os.rmdir(directory)
+    except OSError:
+        pass
 CONFIG_HOME = os.path.expanduser(os.environ.get("XDG_CONFIG_HOME", "~/.config"))
 STATE_PATH = os.path.join(CONFIG_HOME, "token-meter", "tray.json")
 MAX_RECENT_SESSIONS = 10
@@ -614,9 +670,9 @@ def deliverable_notifications(feed):
 def post_json(path, body, token):
     """POST to the local server with the action token; returns (ok, response object)."""
     data = json.dumps(body).encode("utf-8")
-    request = Request(BASE_URL + path, data=data, method="POST", headers={
+    request = Request(BASE_URL + path, data=data, method="POST", headers=auth_headers({
         "Content-Type": "application/json", "X-Token-Meter-Action": token,
-    })
+    }))
     try:
         with urlopen(request, timeout=NOTIFICATION_POST_TIMEOUT_S) as response:
             payload = json.load(response)
@@ -991,7 +1047,7 @@ class TokenMeterTray:
         url = STATE_URL
         if self.pinned_session:
             url += "?session=" + quote(str(self.pinned_session), safe="")
-        request = Request(url, headers={"Cache-Control": "no-cache", "Pragma": "no-cache"})
+        request = Request(url, headers=auth_headers({"Cache-Control": "no-cache", "Pragma": "no-cache"}))
         with urlopen(request, timeout=5) as response:
             if response.status != 200:
                 raise URLError(f"HTTP {response.status}")
@@ -1100,7 +1156,20 @@ class TokenMeterTray:
 
     def open_url(self, path="", include_pinned_session=True):
         url = dashboard_url(path, self.pinned_session, include_pinned_session)
-        self.open_external_url(url)
+        signed_in = signed_in_url(url)
+        if signed_in == url:
+            self.open_external_url(url)
+            return
+        try:
+            directory, page = private_launcher(signed_in)
+        except OSError as exc:
+            print(f"Token Meter could not prepare the dashboard link: {exc}", file=sys.stderr)
+            self.open_external_url(url)
+            return
+        self.open_external_url("file://" + quote(page))
+        cleanup = threading.Timer(60.0, remove_launcher, (directory,))
+        cleanup.daemon = True
+        cleanup.start()
 
     def open_external_url(self, url):
         try:
@@ -1485,7 +1554,7 @@ class TokenMeterTray:
 
 
 def run_smoke():
-    request = Request(STATE_URL, headers={"Cache-Control": "no-cache", "Pragma": "no-cache"})
+    request = Request(STATE_URL, headers=auth_headers({"Cache-Control": "no-cache", "Pragma": "no-cache"}))
     with urlopen(request, timeout=5) as response:
         payload = json.load(response)
     feed = parse_notification_feed(payload.get("notifications"))

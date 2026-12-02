@@ -100,8 +100,8 @@ class MenubarSourceTests(unittest.TestCase):
 
     def test_live_polling_bypasses_cached_menubar_responses(self):
         self.assertIn('cachePolicy: .reloadIgnoringLocalCacheData', self.source)
-        self.assertIn('request.setValue("no-cache", forHTTPHeaderField: "Cache-Control")', self.source)
-        self.assertIn('request.setValue("no-cache", forHTTPHeaderField: "Pragma")', self.source)
+        self.assertIn('"Cache-Control": "no-cache"', self.source)
+        self.assertIn('let request = tokenMeterRequest(requestURL)', self.source)
 
     def test_native_menu_surfaces_updates_and_installs_without_the_dashboard(self):
         for marker in (
@@ -114,9 +114,8 @@ class MenubarSourceTests(unittest.TestCase):
             'action: #selector(openUpdateSettings),',
             '@objc private func installSoftwareUpdate()',
             'request.httpMethod = "POST"',
-            'request.setValue("application/json", forHTTPHeaderField: "Content-Type")',
-            'request.setValue(softwareUpdate.actionToken, forHTTPHeaderField: "X-Token-Meter-Action")',
-            'request.httpBody = Data("{}".utf8)',
+            '"Content-Type": action.map { _ in "application/json" }, "X-Token-Meter-Action": action]',
+            'tokenMeterRequest(tokenMeterInstallUpdateURL, action: softwareUpdate.actionToken, body: Data("{}".utf8))',
             '@objc private func openUpdateSettings()',
             'tokenMeterUpdateSettingsURL',
         ):

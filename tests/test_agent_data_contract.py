@@ -433,6 +433,7 @@ class AgentDataContractTests(unittest.TestCase):
 
         def get(path):
             handler = object.__new__(meter.H)
+            handler._authenticated = lambda: True  # owner auth has its own tests
             handler.path = path
             handler.headers = {"Host": "127.0.0.1:8722"}
             sent = []

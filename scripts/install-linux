@@ -298,7 +298,13 @@ else
 
   # Index readiness does not bound the time to build the first tray payload.
   progress_start "Checking the menu bar endpoint" "Still checking the menu bar endpoint…"
-  if ! menubar_json="$(curl -fsS --max-time "$READINESS_TIMEOUT_SECONDS" "$MENUBAR_URL" 2>/dev/null)"; then
+  # /menubar needs the owner's API token. curl reads the header from stdin so the
+  # token never appears in a process argument list other accounts can read.
+  api_token_path="${TOKEN_METER_API_TOKEN:-$HOME/.token-meter/api-token}"
+  api_token=""
+  [[ -r "$api_token_path" ]] && api_token="$(<"$api_token_path")"
+  if ! menubar_json="$(printf 'header = "Authorization: Bearer %s"\n' "$api_token" \
+      | curl -fsS -K - --max-time "$READINESS_TIMEOUT_SECONDS" "$MENUBAR_URL" 2>/dev/null)"; then
     fail "the menu bar endpoint did not respond within ${READINESS_TIMEOUT_SECONDS}s or returned an HTTP error."
   fi
   if ! printf '%s' "$menubar_json" | python3 -c 'import json, sys; json.load(sys.stdin)' 2>/dev/null; then
@@ -310,7 +316,7 @@ fi
 
 echo
 echo "Token Meter installation complete."
-echo "Dashboard: $DASHBOARD_URL"
+echo "Dashboard: $DASHBOARD_URL (open it from the menu bar, or run: $INSTALL_ROOT/scripts/open-dashboard)"
 echo "Starts automatically after you log in."
 (( BACKEND_ONLY )) && echo "Backend-only installation: native companion skipped."
 echo "Runtime: $INSTALL_ROOT"

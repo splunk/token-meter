@@ -19,7 +19,7 @@ channels, and budgets.
 | Host header | must be `127.0.0.1:8722` or `localhost:8722`, otherwise 403. This applies to every Token Meter route, not only `/api/v1/*`, so a port-forward or a custom `TOKEN_METER_URL` that sends another host name is refused |
 | Origin header | if present, must be a loopback origin, otherwise 403 |
 | Token | `~/.token-meter/api-token`: created on first server start with mode `0600`, reused across restarts, updates, and reinstalls |
-| Auth header | `Authorization: Bearer <token>` (the dashboard's per-process action token is also accepted) |
+| Auth header | `Authorization: Bearer <token>`. The same token is required on every data route, not only `/api/v1/*`; only a readiness-only `/health`, static dashboard assets, and `/auth` are public. The dashboard's action token is accepted only together with the browser's owner session cookie |
 | Client name | optional `X-Token-Meter-Client: <name>` (≤40 chars `[A-Za-z0-9._ -]`); shown as "Set by" on discounts; anything else shows "Another tool" |
 | Body | `Content-Type: application/json`, 1–8,192 bytes |
 
@@ -107,9 +107,9 @@ are never read or changed through this API. The response is
 ## Dashboard goal endpoints
 
 The dashboard also uses unversioned `/goals` routes, separate from the tool API
-above. Their mutations require the current `X-Token-Meter-Action` token and the
-existing local-host/origin checks; the tool API bearer token does not replace
-that dashboard action token.
+above. Their mutations require the owner (bearer token or browser session), the current
+`X-Token-Meter-Action` token, and the existing local-host/origin checks; the bearer
+token does not replace that dashboard action token.
 
 `GET /goals?preview=1&metric=…&period=…` includes the historical baseline,
 allowed target options, and a `suggested_range` (`low`, `high`) when valid

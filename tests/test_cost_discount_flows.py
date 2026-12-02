@@ -575,7 +575,10 @@ class CostDiscountHttpTests(LocalApiHttpBase):
 
     def test_bearer_and_action_tokens_are_accepted_and_others_refused(self):
         self.assertEqual(self.request("GET", "/api/v1/cost-discounts")[0], 200)
-        self.assertEqual(self.request("GET", "/api/v1/cost-discounts", bearer=False, action=True)[0], 200)
+        self.assertEqual(self.request("GET", "/api/v1/cost-discounts", bearer=False, action=True,
+                                      cookie=True)[0], 200)
+        # The action token alone is readable by other local accounts, so it no longer authenticates.
+        self.assertEqual(self.request("GET", "/api/v1/cost-discounts", bearer=False, action=True)[0], 401)
         for bearer in (False, "x" * 43):
             status, payload, _ = self.request("GET", "/api/v1/cost-discounts", bearer=bearer)
             self.assertEqual((status, payload), (401, {"ok": False, "error": "Unauthorized."}))
@@ -664,6 +667,9 @@ class CostDiscountHttpTests(LocalApiHttpBase):
         self.assertEqual(status, 403)
         status, payload, _ = self.request("POST", "/settings/cost-discounts", self.UPSERT,
                                           bearer=False, action=True)
+        self.assertEqual(status, 401)
+        status, payload, _ = self.request("POST", "/settings/cost-discounts", self.UPSERT,
+                                          bearer=False, action=True, cookie=True)
         self.assertEqual(status, 200, payload)
         self.assertEqual((payload["rules"][0]["source"], payload["rules"][0]["set_by"]), ("dashboard", "Settings"))
 
@@ -714,7 +720,8 @@ class BudgetApiHttpTests(LocalApiHttpBase):
 
     def test_gate_matches_the_discount_api(self):
         self.assertEqual(self.request("GET", "/api/v1/budgets")[0], 200)
-        self.assertEqual(self.request("GET", "/api/v1/budgets", bearer=False, action=True)[0], 200)
+        self.assertEqual(self.request("GET", "/api/v1/budgets", bearer=False, action=True, cookie=True)[0], 200)
+        self.assertEqual(self.request("GET", "/api/v1/budgets", bearer=False, action=True)[0], 401)
         self.assertEqual(self.request("GET", "/api/v1/budgets", bearer=False)[0], 401)
         self.assertEqual(self.request("GET", "/api/v1/budgets", bearer="x" * 43)[0], 401)
         self.assertEqual(self.request("GET", "/api/v1/budgets", host="evil.example:{}".format(self.port))[0], 403)

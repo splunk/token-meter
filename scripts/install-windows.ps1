@@ -589,7 +589,10 @@ try {
         Fail "a different Token Meter installation owns port 8722."
     }
     if (-not $BackendOnly) {
-        $null = Invoke-RestMethod -Uri "http://127.0.0.1:8722/menubar" -TimeoutSec 5
+        $ApiTokenPath = $env:TOKEN_METER_API_TOKEN
+        if (-not $ApiTokenPath) { $ApiTokenPath = Join-Path $HOME ".token-meter\api-token" }
+        $ApiToken = if (Test-Path -LiteralPath $ApiTokenPath -PathType Leaf) { (Get-Content -LiteralPath $ApiTokenPath -Raw).Trim() } else { "" }
+        $null = Invoke-RestMethod -Uri "http://127.0.0.1:8722/menubar" -Headers @{ Authorization = "Bearer $ApiToken" } -TimeoutSec 5
         $TrayStatusPath = Join-Path $InstallRoot "tray.status.json"
         if (-not (Test-Path -LiteralPath $TrayStatusPath -PathType Leaf)) {
             Fail "the Windows tray widget did not publish its status."
@@ -648,7 +651,7 @@ try {
 $PythonArchitecture = (& $PythonExe -c "import platform; print(platform.machine())" | Out-String).Trim()
 Write-Host ""
 Write-Host "Token Meter installation complete."
-Write-Host "Dashboard: http://127.0.0.1:8722"
+Write-Host "Dashboard: http://127.0.0.1:8722 (open it from the tray icon, or run: python `"$InstallRoot\scripts\open-dashboard`")"
 if ($BackendOnly) {
     Write-Host "Backend-only installation: notification-area companion skipped."
 } else {

@@ -901,6 +901,9 @@ class BuilderRecapEndpointTests(unittest.TestCase):
             build.assert_not_called()
 
     def request(self, path):
+        owner = mock.patch.object(meter.H, "_authenticated", return_value=True)  # auth has its own tests
+        owner.start()
+        self.addCleanup(owner.stop)
         server = meter.TokenMeterHTTPServer(("127.0.0.1", 0), meter.H)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()

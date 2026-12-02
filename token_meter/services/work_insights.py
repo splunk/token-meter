@@ -17,6 +17,8 @@ import random
 import re
 import secrets
 import socket
+import struct
+import subprocess
 import sys
 import sqlite3
 import threading
@@ -691,14 +693,95 @@ def is_remote_model(entry):
                 or any(re.search(r"(^|[-:])cloud($|[-:])", name) for name in names))
 
 
+def _lsof_listener_owned(host, port):
+    """macOS: lsof lists only this account's listeners when filtered by our UID."""
+    try:
+        result = subprocess.run(
+            ["/usr/sbin/lsof", "-nP", "-a", "-u", str(os.getuid()), f"-iTCP:{int(port)}", "-sTCP:LISTEN", "-Fn"],
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            timeout=5, check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if result.returncode not in (0, 1):
+        return None
+    wanted = {host, f"[{host}]", "*"}
+    for line in result.stdout.decode("utf-8", "replace").splitlines():
+        if line.startswith("n"):
+            address = line[1:].rpartition(":")[0]
+            if address in wanted:
+                return True
+    return False
+
+
+def _proc_address(hex_address):
+    raw = bytes.fromhex(hex_address)
+    # /proc/net prints each 32-bit word in host (little-endian) order.
+    words = b"".join(struct.pack(">I", struct.unpack("<I", raw[i:i + 4])[0]) for i in range(0, len(raw), 4))
+    return ipaddress.ip_address(words)
+
+
+def _proc_listener_owned(host, port):
+    """Linux: /proc/net lists every listener with its owning UID, including other accounts'."""
+    target = ipaddress.ip_address(host)
+    owners = []
+    for name in ("/proc/net/tcp", "/proc/net/tcp6"):
+        try:
+            with open(name, encoding="ascii") as table:
+                rows = table.read().splitlines()[1:]
+        except OSError:
+            continue
+        for row in rows:
+            fields = row.split()
+            if len(fields) < 8 or fields[3] != "0A":
+                continue
+            address, _, port_hex = fields[1].partition(":")
+            try:
+                if int(port_hex, 16) != int(port):
+                    continue
+                local = _proc_address(address)
+                if local == target or local.is_unspecified:
+                    owners.append(int(fields[7]))
+            except ValueError:
+                continue
+    if not owners:
+        return False
+    return all(owner == os.getuid() for owner in owners)
+
+
+def listener_owned_by_current_user(host, port):
+    """True when the TCP listener at host:port runs as this account; False when not; None if unknown.
+
+    Loopback ports are shared by every local account, so a listener there is not
+    necessarily the user's own Ollama. Work insights sends text only after this is True.
+    """
+    if sys.platform == "darwin":
+        return _lsof_listener_owned(host, port)
+    if sys.platform.startswith("linux"):
+        return _proc_listener_owned(host, port)
+    return None
+
+
 class OllamaClient:
     """Minimal loopback client. Raises ClassifierError with bounded reason codes."""
 
-    def __init__(self, url, model):
+    def __init__(self, url, model, owner_check=None):
         parsed = urllib.parse.urlsplit(validate_ollama_url(url))
         self.host = parsed.hostname
         self.port = parsed.port or 11434
         self.model = model
+        self.owner_check = owner_check or listener_owned_by_current_user
+
+    def verify_owner(self):
+        """Refuse an endpoint another account is listening on, before any text is sent."""
+        if self.owner_check(self.host, self.port) is True:
+            return
+        try:
+            socket.create_connection((self.host, self.port), timeout=2.0).close()
+        except OSError:
+            # Nobody is listening: Ollama is not running, which is a transport failure, not a setup one.
+            raise ClassifierError("transport", "unreachable") from None
+        raise ClassifierError("setup", "endpoint_not_owned")
 
     def _request(self, method, path, payload=None, timeout=10.0):
         body = None if payload is None else json.dumps(payload).encode("utf-8")
@@ -734,6 +817,8 @@ class OllamaClient:
         return self._request("GET", "/api/version", timeout=2.0)
 
     def model_digest(self):
+        # Runs before every classify call (see _check_digest), so the owner is re-checked each time.
+        self.verify_owner()
         tags = self._request("GET", "/api/tags", timeout=5.0)
         for model in (tags.get("models") or []) if isinstance(tags, dict) else []:
             names = {str(model.get("name") or ""), str(model.get("model") or "")}

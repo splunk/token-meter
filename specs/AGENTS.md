@@ -22,6 +22,7 @@ Token Meter reads local agent traces, calculates clearly labeled usage estimates
 | `token_meter/platforms/` | Host paths, process/update policy, and trash behavior |
 | `token_meter/domain/` | Runtime-neutral usage, timing, tools, insights, and aggregates |
 | `token_meter/domain/compare.py` | Content-free session comparison, cheapest/fastest picks, and same-title matching |
+| `token_meter/app_helpers/local_auth.py` | Per-user loopback auth: bearer token, `/auth` session cookie, locked page |
 | `token_meter/projections.py` | Explicit allowlisted public compatibility projections |
 | `dashboard/` | Browser dashboard source, one file per view: `styles/*.css`, `markup/*.html`, `js/*.js`. `page.manifest` lists the serving order; the server concatenates the parts into one page. Read the one part you need, not the assembled page |
 | `specs/DESIGN.md` | Visual system: tokens, provider identity, components, readability floor, contract |
@@ -65,7 +66,7 @@ Token Meter reads local agent traces, calculates clearly labeled usage estimates
 | `powershell -NoProfile -Command "[void] [scriptblock]::Create((Get-Content -Raw scripts/install-windows.ps1))"` | Parse a Windows script on a Windows host |
 | `./scripts/install` | Stage and start the exact repository runtime |
 | `curl -fsS http://127.0.0.1:8722/health` | Verify server/page readiness |
-| `curl -fsS http://127.0.0.1:8722/menubar` | Verify compact native payload |
+| `printf 'header = "Authorization: Bearer %s"\n' "$(cat ~/.token-meter/api-token)" \| curl -fsS -K - http://127.0.0.1:8722/menubar` | Verify compact native payload (every data route needs the owner's API token) |
 | `git diff --check` | Reject whitespace errors |
 
 ## Rules & Patterns

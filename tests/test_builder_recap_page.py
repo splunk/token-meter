@@ -14,6 +14,9 @@ import meter
 
 class BuilderRecapStandalonePageTests(unittest.TestCase):
     def request(self, method, path):
+        owner = mock.patch.object(meter.H, "_authenticated", return_value=True)  # auth has its own tests
+        owner.start()
+        self.addCleanup(owner.stop)
         server = meter.TokenMeterHTTPServer(("127.0.0.1", 0), meter.H)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()

@@ -344,6 +344,7 @@ class LiveCrossSessionRefreshTests(unittest.TestCase):
 
     def test_session_detail_reuses_cached_cross_session_snapshot(self):
         handler = object.__new__(meter.H)
+        handler._authenticated = lambda: True  # owner auth has its own tests
         handler.path = "/session?id=session-1"
         handler.headers = {"Host": "127.0.0.1:8722"}
         sent = []

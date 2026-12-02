@@ -12,6 +12,7 @@ required scripts/install
 required scripts/install-linux
 required scripts/install-launch-agent
 required scripts/install-systemd-user
+required scripts/open-dashboard
 required scripts/run-menubar
 required scripts/run-token-meter-mcp
 required scripts/start-token-meter

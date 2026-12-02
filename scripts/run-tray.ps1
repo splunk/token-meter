@@ -577,6 +577,34 @@ function Write-TrayStatus([bool]$Ready, [bool]$Connected) {
     Move-Item -LiteralPath $Temporary -Destination $StatusPath -Force
 }
 
+# The owner's API token. Loopback is shared by every local account, so the server
+# answers data requests only with it.
+function Get-TokenMeterApiToken {
+    $TokenPath = $env:TOKEN_METER_API_TOKEN
+    if (-not $TokenPath) { $TokenPath = Join-Path $HOME ".token-meter\api-token" }
+    try {
+        $Token = ([System.IO.File]::ReadAllText($TokenPath)).Trim()
+    } catch {
+        return $null
+    }
+    if ($Token -match '^[A-Za-z0-9_-]{32,128}$') { return $Token }
+    return $null
+}
+
+function Get-TokenMeterAuthHeaders {
+    $Token = Get-TokenMeterApiToken
+    if ($Token) { return @{ Authorization = "Bearer $Token" } }
+    return @{}
+}
+
+# /auth trades the token for the browser's session cookie, then opens the page.
+function Get-SignedInUrl([string]$Url) {
+    $Token = Get-TokenMeterApiToken
+    if (-not $Token -or -not $Url.StartsWith("$($script:BaseUrl)/")) { return $Url }
+    $Target = $Url.Substring($script:BaseUrl.Length)
+    return "$($script:BaseUrl)/auth#t=$Token&next=$([Uri]::EscapeDataString($Target))"
+}
+
 function Open-TokenMeterUrl([string]$Url) {
     if ($script:OpenProbePath) {
         [System.IO.File]::WriteAllText(
@@ -586,7 +614,7 @@ function Open-TokenMeterUrl([string]$Url) {
         )
         return
     }
-    Start-Process -FilePath $Url | Out-Null
+    Start-Process -FilePath (Get-SignedInUrl $Url) | Out-Null
 }
 
 function Current-DashboardUrl {
@@ -760,11 +788,11 @@ function Invoke-TrayRefresh {
         if ($script:SelectedSessionId) {
             $Url += "?id=$([Uri]::EscapeDataString($script:SelectedSessionId))"
         }
-        $State = Invoke-RestMethod -Uri $Url -TimeoutSec 4
+        $State = Invoke-RestMethod -Uri $Url -Headers (Get-TokenMeterAuthHeaders) -TimeoutSec 4
         $Selection = Get-Value $State "selection" $null
         if ([bool](Get-Value $Selection "missing" $false)) {
             $script:SelectedSessionId = ""
-            $State = Invoke-RestMethod -Uri "$($script:BaseUrl)/menubar" -TimeoutSec 4
+            $State = Invoke-RestMethod -Uri "$($script:BaseUrl)/menubar" -Headers (Get-TokenMeterAuthHeaders) -TimeoutSec 4
         }
         $script:LastState = $State
         $script:Connected = $true

@@ -515,7 +515,8 @@ growth does not invalidate an unchanged child summary.
 
 Settings use bounded validation and atomic JSON replacement. Browser-local
 navigation and presentation preferences remain in local storage. Mutation
-routes require a local origin plus the current action token and accept only
+routes require the owner's session (see the local-user boundary under Privacy and
+security invariants), a local origin, and the current action token, and accept only
 allowlisted fields or discovered canonical identifiers.
 
 ## Client Interfaces
@@ -676,7 +677,7 @@ notification permission; that one alert may appear twice if permission is
 granted at once. Title and body carry terminal-notifier's leading-backslash
 escape so text starting with a bracket, quote, or `-` is read literally. Notifications already
 delivered by `osascript` keep that click behavior. Quota and budget links stay
-hash routes and do not open a session. The action token is readable by any local process, so
+hash routes and do not open a session. The action token is returned only to the authenticated owner, so
 the claim guard prevents browser cross-site writes, not same-user impersonation.
 
 The optional MCP server is local stdio and independently bounded. Its evidence
@@ -803,7 +804,9 @@ Work insights read typed user-turn text, the preceding assistant-reply tail, and
 the subject, first body line, and changed-file kind counts of the user's own pushed commits (Git work types) only in process memory, only when the user enables them, and send them only to
 a loopback (`127.0.0.1`, `::1`; `localhost` pinned to `127.0.0.1`) plain-HTTP
 Ollama endpoint with redirects refused; remote or cloud Ollama models are
-rejected by a local `/api/tags` check before every model request. The ledger, logs, and
+rejected by a local `/api/tags` check before every model request, preceded by a check
+that the listener on that port belongs to the user's account (`OllamaClient.verify_owner`;
+otherwise setup reason `endpoint_not_owned`, or `unreachable` when nothing listens). The ledger, logs, and
 projections carry labels and reason codes only; `/work` and session tags are
 allowlisted aggregates and enums.
 
@@ -818,6 +821,17 @@ token. The token is never included in any payload, log, or error. Discount rules
 store only enums, numbers, dates, a ≤60-character label, a ≤64-character
 external id, and a ≤40-character client name. Budget API payloads never include
 per-session budget keys.
+
+Loopback does not separate local accounts, so every route except a
+readiness-only `/health`, static dashboard assets, and `/auth` also requires the
+owner (`token_meter/app_helpers/local_auth.py`). Native clients send the 0600 API token
+as a bearer token. Browsers hold a `tm_session_<port>` HttpOnly, `SameSite=Strict`
+cookie, an HMAC of that token, which `/auth` issues after the menu bar, the trays, or
+`scripts/open-dashboard` open `/auth#t=<token>&next=<path>`. Without it, the dashboard
+paths serve a locked page and data routes return 401. The action token alone no
+longer authenticates the local API. Launchers keep the token out of process
+arguments other accounts can read (Apple Events, stdin to `osascript` or `curl -K -`,
+or a 0600 redirect page on Linux).
 
 Every read-modify-write of `settings.json` holds one per-file lock (an
 in-process `RLock` plus an advisory file lock), so concurrent saves from

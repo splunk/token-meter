@@ -100,8 +100,10 @@ To run only the web server:
 python3 meter.py
 ```
 
-Open [http://127.0.0.1:8722](http://127.0.0.1:8722), start a normal agent run,
-and select it from **Sessions**.
+Run `scripts/open-dashboard` (or choose **Open dashboard** in the menu bar or tray)
+to open [http://127.0.0.1:8722](http://127.0.0.1:8722) signed in. Then start a normal
+agent run and select it from **Sessions**. Only the account that runs Token Meter can
+see its data; a browser without that sign-in gets a locked page.
 
 ## Daily Workflows
 
@@ -488,7 +490,8 @@ Menu-bar title fields and quota notifications are configurable in Settings.
 
 The server decides when quota, budget, and live-suggestion notifications fire,
 and each one is shown once even if several companions are running. Other local
-tools can read the same feed from `http://127.0.0.1:8722/notifications`.
+tools running as the same user can read the same feed from `http://127.0.0.1:8722/notifications`
+with the API token from `~/.token-meter/api-token` as a bearer token.
 
 ## Ask From Codex or Claude
 
@@ -849,7 +852,7 @@ detail, this prints the state, reason and detail codes, and the Ollama
 versions, with no prompts or file contents:
 
 ```bash
-curl -s http://127.0.0.1:8722/work-insights/status | python3 -m json.tool; curl -s -m 3 http://127.0.0.1:11434/api/version; echo; curl -s -m 3 http://127.0.0.1:11435/api/version; echo; grep "work setup\|work insights" ~/Library/Application\ Support/Token\ Meter/runtime/meter.err.log | tail -20
+printf 'header = "Authorization: Bearer %s"\n' "$(cat ~/.token-meter/api-token)" | curl -s -K - http://127.0.0.1:8722/work-insights/status | python3 -m json.tool; curl -s -m 3 http://127.0.0.1:11434/api/version; echo; curl -s -m 3 http://127.0.0.1:11435/api/version; echo; grep "work setup\|work insights" ~/Library/Application\ Support/Token\ Meter/runtime/meter.err.log | tail -20
 ```
 
 An Ollama older than 0.34 on the default address is replaced by Token Meter's
@@ -893,8 +896,12 @@ Check server readiness first:
 
 ```bash
 curl -fsS http://127.0.0.1:8722/health
-curl -fsS http://127.0.0.1:8722/menubar
+printf 'header = "Authorization: Bearer %s"\n' "$(cat ~/.token-meter/api-token)" | curl -fsS -K - http://127.0.0.1:8722/menubar
 ```
+
+`/menubar` and every other data route need the API token, so the command above sends it
+through standard input. Passing it with `-H` would show it to other accounts in the
+process list.
 
 Then rerun the platform installer. Linux users should inspect the user services
 and AppIndicator dependencies; macOS users need the Swift toolchain. Windows
