@@ -82,6 +82,10 @@ def open_with_private_page(url, opener):
     # Give a cold browser time to read the page, without holding up the caller.
     if os.fork() == 0:
         os.setsid()
+        # Release the caller's stdout and stderr so a capturing caller is not held for a minute.
+        devnull = os.open(os.devnull, os.O_RDWR)
+        for descriptor in (0, 1, 2):
+            os.dup2(devnull, descriptor)
         time.sleep(60)
         cleanup()
         os._exit(0)

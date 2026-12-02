@@ -150,7 +150,8 @@ class LoopbackAuthTests(LocalApiHttpBase):
 
     def test_locked_page_names_each_platforms_sign_in(self):
         text = local_auth.locked_page_html()
-        for marker in ("<b>Dashboard</b>", "<b>Open dashboard</b>", "macOS:", "Linux:", "Windows: <code>py "):
+        for marker in ("<b>Dashboard</b>", "<b>Open dashboard</b>", "macOS:", "Linux:",
+                       'Windows (PowerShell): <code>py "$env:LOCALAPPDATA'):
             self.assertIn(marker, text)
 
     def test_dashboard_reloads_to_the_locked_page_when_signed_out(self):
@@ -259,6 +260,11 @@ class OllamaOwnershipTests(unittest.TestCase):
             self.assertIs(listener_owner.lsof_listener_owned("127.0.0.1", 11434), True)
         with run(b"p1\nf6\ntIPv6\nn[::1]:11434\n"):
             self.assertIs(listener_owner.lsof_listener_owned("::1", 11434), True)
+            self.assertIs(listener_owner.lsof_listener_owned("127.0.0.1", 11434), False)
+        with run(b"p1\nf6\ntIPv6\nn*:11434\n"):
+            # The user's own dual-stack wildcard (the macOS default) accepts IPv4 connections.
+            self.assertIs(listener_owner.lsof_listener_owned("127.0.0.1", 11434), True)
+            self.assertIs(listener_owner.lsof_listener_owned("::1", 11434), True)
         with run(b"", returncode=1):
             self.assertIs(listener_owner.lsof_listener_owned("127.0.0.1", 11434), False)
         with run(b"", returncode=2):
@@ -284,6 +290,29 @@ class OllamaOwnershipTests(unittest.TestCase):
             self.assertIs(listener_owner.proc_listener_owned("127.0.0.1", 11435, uid=501), False)
         with mock.patch.object(listener_owner, "open", fake_open(502), create=True):
             self.assertIs(listener_owner.proc_listener_owned("127.0.0.1", 0x2CAA, uid=501), False)
+
+    def test_proc_exact_listener_wins_over_another_accounts_wildcard(self):
+        tcp = ("  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid\n"
+               "   0: 0100007F:2212 00000000:0000 0A 00000000:00000000 00:00000000 00000000  501\n")
+        tcp6 = ("  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid\n"
+                "   0: 00000000000000000000000000000000:2212 00000000000000000000000000000000:0000 0A "
+                "00000000:00000000 00:00000000 00000000  777\n")
+
+        def tables(v4, v6):
+            def opener(name, *args, **kwargs):
+                data = {"/proc/net/tcp": v4, "/proc/net/tcp6": v6}.get(name)
+                if data is None:
+                    raise OSError
+                return mock.mock_open(read_data=data)()
+            return opener
+
+        header = tcp.splitlines()[0] + "\n"
+        with mock.patch.object(listener_owner, "open", tables(tcp, tcp6), create=True):
+            # Our exact 127.0.0.1 bind receives the connection; another account's [::] does not.
+            self.assertIs(listener_owner.proc_listener_owned("127.0.0.1", 8722, uid=501), True)
+        with mock.patch.object(listener_owner, "open", tables(header, tcp6), create=True):
+            # Only another account's wildcard would receive it.
+            self.assertIs(listener_owner.proc_listener_owned("127.0.0.1", 8722, uid=501), False)
 
     def test_windows_probe_reads_only_the_final_verdict(self):
         for stdout, expected in ((b"mine\r\n", True), (b"other\r\n", False), (b"none\r\n", False),
@@ -343,6 +372,33 @@ class NativeClientAuthTests(unittest.TestCase):
         tray.remove_launcher(directory)
         self.assertFalse(os.path.exists(directory))
 
+    @unittest.skipIf(os.name == "nt", "POSIX permissions")
+    def test_linux_tray_sweeps_launchers_left_by_a_previous_run(self):
+        tray = _load_tray()
+        stale, page = tray.private_launcher("http://127.0.0.1:8722/auth#t=x", home=self.tmp.name)
+        fresh, _ = tray.private_launcher("http://127.0.0.1:8722/auth#t=y", home=self.tmp.name)
+        os.utime(stale, (1, 1))
+        tray.sweep_stale_launchers(home=self.tmp.name)
+        self.assertFalse(os.path.exists(stale))
+        self.assertTrue(os.path.exists(fresh))
+
+    def test_debug_skill_helper_checks_port_8722_on_linux(self):
+        import re as regex
+        text = (ROOT / "agent-skills" / "token-meter-debug" / "SKILL.md").read_text()
+        code = regex.search(r"```python\n(# tm_debug.py.*?)```", text, regex.S).group(1)
+        helper = {"__name__": "tm_debug"}
+        exec(compile(code, "tm_debug.py", "exec"), helper)
+        self.assertEqual(hex(8722), "0x2212")
+        row = "   0: {}:2212 00000000:0000 0A 00000000:00000000 00:00000000 00000000  {}\n"
+        header = "  sl  local_address rem_address   st\n"
+        cases = ((row.format("0100007F", 501), True), (row.format("0100007F", 502), False),
+                 (row.format("00000000", 501), True), (row.format("0100007F", 501).replace(":2212", ":2232"), False))
+        for table, expected in cases:
+            with mock.patch.object(helper["sys"], "platform", "linux"), \
+                    mock.patch.dict(helper, {"open": mock.mock_open(read_data=header + table)}), \
+                    mock.patch.object(helper["os"], "getuid", return_value=501, create=True):
+                self.assertIs(helper["owned"](), expected, table)
+
     def menubar_source(self):
         return "\n".join(path.read_text() for path in sorted((ROOT / "menubar").glob("*.swift")))
 
@@ -352,6 +408,9 @@ class NativeClientAuthTests(unittest.TestCase):
         self.assertIn('request.setValue("Bearer \\(token)", forHTTPHeaderField: "Authorization")', source)
         self.assertIn('"-u", String(getuid()), "-iTCP@127.0.0.1:\\(port)", "-sTCP:LISTEN", "-t"', source)
         self.assertIn("kill(pid, 0) == 0", source)
+        self.assertIn('process.arguments?.insert("-b", at: 0)', source)
+        self.assertIn("DispatchQueue.global().asyncAfter(deadline: .now() + 3, execute: deadline)", source)
+        self.assertIn("if pid == 0, age < 10 {", source)
         self.assertEqual(source.count("URLRequest(url:"), 1)
         self.assertNotIn("URLRequest(\n", source)
         self.assertNotIn("Data(contentsOf:", source)
@@ -371,6 +430,7 @@ class NativeClientAuthTests(unittest.TestCase):
         self.assertIn("$Token = Get-TokenMeterVerifiedToken", tray)
         self.assertIn("if ($Token -and (Test-TokenMeterServerOwned))", tray)
         self.assertIn("-MethodName GetOwnerSid", tray)
+        self.assertIn("$Cached.StartTime -eq $script:ServerOwnerStart", tray)
         for script in ("install", "install-linux"):
             text = (ROOT / "scripts" / script).read_text()
             self.assertIn("curl -fsS -K - --max-time", text)
@@ -390,6 +450,11 @@ class NativeClientAuthTests(unittest.TestCase):
         quiet.start()
         self.addCleanup(quiet.stop)
         return module
+
+    def test_open_dashboard_cleanup_child_releases_the_callers_output(self):
+        source = (ROOT / "scripts" / "open-dashboard").read_text()
+        child = source[source.index("if os.fork() == 0:"):]
+        self.assertLess(child.index("os.dup2(devnull, descriptor)"), child.index("time.sleep(60)"))
 
     def test_open_dashboard_rejects_unsafe_targets_missing_tokens_and_foreign_listeners(self):
         module = self.load_open_dashboard()

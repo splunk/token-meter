@@ -24,9 +24,15 @@ func tokenMeterOwnListenerPIDs(port: Int) -> [pid_t] {
     process.standardInput = FileHandle.nullDevice
     process.standardOutput = output
     process.standardError = FileHandle.nullDevice
+    process.arguments?.insert("-b", at: 0)  // never block on a stalled file system
     do { try process.run() } catch { return [] }
+    // Stop a hung lsof after 3 s so the menu never freezes; a stopped probe means "not verified".
+    let deadline = DispatchWorkItem { if process.isRunning { process.terminate() } }
+    DispatchQueue.global().asyncAfter(deadline: .now() + 3, execute: deadline)
     let data = output.fileHandleForReading.readDataToEndOfFile()
     process.waitUntilExit()
+    deadline.cancel()
+    guard process.terminationReason == .exit else { return [] }
     return String(decoding: data, as: UTF8.self).split(separator: "\n").compactMap { pid_t($0) }
 }
 
@@ -41,8 +47,13 @@ final class TokenMeterServerOwner {
     func verified() -> Bool {
         lock.lock()
         defer { lock.unlock() }
-        if pid > 0, kill(pid, 0) == 0, Date().timeIntervalSince(checkedAt) < 60 {
+        let age = Date().timeIntervalSince(checkedAt)
+        if pid > 0, kill(pid, 0) == 0, age < 60 {
             return true
+        }
+        // While the server is down, probe at most every 10 s instead of on every poll.
+        if pid == 0, age < 10 {
+            return false
         }
         pid = tokenMeterOwnListenerPIDs(port: tokenMeterServerPort).first ?? 0
         checkedAt = Date()

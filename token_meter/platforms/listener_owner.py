@@ -37,13 +37,16 @@ def lsof_listener_owned(host, port):
     if result.returncode not in (0, 1):
         return None
     family = _family(host)
-    wanted = {host, "[{}]".format(host), "*"}
     kind = ""
     for line in result.stdout.decode("utf-8", "replace").splitlines():
         if line.startswith("t"):
             kind = line[1:]
-        elif line.startswith("n") and kind == family:
-            if line[1:].rpartition(":")[0] in wanted:
+        elif line.startswith("n"):
+            address = line[1:].rpartition(":")[0]
+            if kind == family and address in (host, "[{}]".format(host), "*"):
+                return True
+            # macOS IPv6 wildcard sockets are dual-stack by default and accept IPv4 connections.
+            if family == "IPv4" and kind == "IPv6" and address in ("*", "[::ffff:{}]".format(host)):
                 return True
     return False
 
@@ -56,10 +59,16 @@ def proc_address(hex_address):
 
 
 def proc_listener_owned(host, port, uid=None):
-    """Linux: /proc/net lists every account's listeners, so all matches must be ours."""
+    """Linux: /proc/net lists every account's listeners.
+
+    The kernel routes a connection to an exact-address listener before any
+    wildcard, so when an exact match exists only its owners count. Otherwise
+    every wildcard that could receive the connection must be ours.
+    """
     target = ipaddress.ip_address(host)
+    mapped = ipaddress.ip_address("::ffff:" + host) if target.version == 4 else None
     uid = os.getuid() if uid is None else uid
-    owners = []
+    exact, wildcard = [], []
     for name in ("/proc/net/tcp", "/proc/net/tcp6"):
         try:
             with open(name, encoding="ascii") as table:
@@ -75,10 +84,13 @@ def proc_listener_owned(host, port, uid=None):
                 if int(port_hex, 16) != int(port):
                     continue
                 local = proc_address(address)
-                if local == target or local.is_unspecified:
-                    owners.append(int(fields[7]))
+                if local == target or (mapped is not None and local == mapped):
+                    exact.append(int(fields[7]))
+                elif local.is_unspecified and (local.version == target.version or local.version == 6):
+                    wildcard.append(int(fields[7]))
             except ValueError:
                 continue
+    owners = exact or wildcard
     if not owners:
         return False
     return all(owner == uid for owner in owners)

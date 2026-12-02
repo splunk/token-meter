@@ -120,8 +120,10 @@ def owned():
                                   "-sTCP:LISTEN", "-t"], capture_output=True, timeout=5).stdout
             return bool(out.strip())
         if sys.platform.startswith("linux"):
-            rows = [r.split() for r in open("/proc/net/tcp").read().splitlines()[1:]]
-            uids = [int(r[7]) for r in rows if r[3] == "0A" and r[1] in ("0100007F:2232", "00000000:2232")]
+            with open("/proc/net/tcp") as fh: rows = [r.split() for r in fh.read().splitlines()[1:]]
+            # Port 8722 is 0x2212. An exact 127.0.0.1 listener receives connections before a wildcard.
+            exact = [int(r[7]) for r in rows if r[3] == "0A" and r[1] == "0100007F:2212"]
+            uids = exact or [int(r[7]) for r in rows if r[3] == "0A" and r[1] == "00000000:2212"]
             return bool(uids) and all(uid == os.getuid() for uid in uids)
         out = subprocess.run(["powershell.exe", "-NoProfile", "-Command", "-"], input=WIN_PROBE.encode(),
                              capture_output=True, timeout=20).stdout
@@ -132,7 +134,8 @@ def owned():
 def OPEN(url, timeout):
     # Every route except /health needs the owner's API token (Bearer); never print it.
     headers = {}
-    try: token = open(TOKEN, encoding="ascii").read(256).strip()
+    try:
+        with open(TOKEN, encoding="ascii") as fh: token = fh.read(256).strip()
     except OSError: token = ""
     if re.fullmatch(r"[A-Za-z0-9_-]{32,128}", token) and owned(): headers["Authorization"] = "Bearer " + token
     return _OPEN(urllib.request.Request(url, headers=headers), timeout=timeout)

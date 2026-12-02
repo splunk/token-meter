@@ -595,13 +595,19 @@ function Get-TokenMeterApiToken {
 # listener on the server port that runs under this account's SID. The owning PID
 # is remembered and rechecked once it exits, or every minute.
 $script:ServerOwnerPid = 0
+$script:ServerOwnerStart = $null
 $script:ServerOwnerCheckedAt = [DateTime]::MinValue
 function Test-TokenMeterServerOwned {
-    if ($script:ServerOwnerPid -and ([DateTime]::UtcNow - $script:ServerOwnerCheckedAt).TotalSeconds -lt 60 `
-            -and (Get-Process -Id $script:ServerOwnerPid -ErrorAction SilentlyContinue)) {
-        return $true
+    # A cache hit needs the same PID with the same start time. Another account's process
+    # does not expose its start time, so a reused PID never matches.
+    if ($script:ServerOwnerPid -and ([DateTime]::UtcNow - $script:ServerOwnerCheckedAt).TotalSeconds -lt 60) {
+        $Cached = Get-Process -Id $script:ServerOwnerPid -ErrorAction SilentlyContinue
+        if ($Cached -and $script:ServerOwnerStart -and $Cached.StartTime -eq $script:ServerOwnerStart) {
+            return $true
+        }
     }
     $script:ServerOwnerPid = 0
+    $script:ServerOwnerStart = $null
     $script:ServerOwnerCheckedAt = [DateTime]::UtcNow
     try {
         $Me = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
@@ -613,6 +619,7 @@ function Test-TokenMeterServerOwned {
             if (-not $Owner -or $Owner.Sid -ne $Me) { return $false }
         }
         $script:ServerOwnerPid = [int]$Rows[0].OwningProcess
+        $script:ServerOwnerStart = (Get-Process -Id $script:ServerOwnerPid -ErrorAction SilentlyContinue).StartTime
         return $true
     } catch {
         return $false

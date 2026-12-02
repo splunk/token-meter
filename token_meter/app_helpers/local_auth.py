@@ -81,7 +81,7 @@ def locked_page_html():
   <ul>
     <li>macOS: <code>~/Library/Application\\ Support/Token\\ Meter/runtime/scripts/open-dashboard</code></li>
     <li>Linux: <code>scripts/open-dashboard</code> in the Token Meter runtime folder</li>
-    <li>Windows: <code>py "%LOCALAPPDATA%\\Token Meter\\runtime\\scripts\\open-dashboard"</code></li>
+    <li>Windows (PowerShell): <code>py "$env:LOCALAPPDATA\\Token Meter\\runtime\\scripts\\open-dashboard"</code></li>
   </ul>
   <p>Then reload this page or open the link again.</p>
   <p>The browser stays signed in until the API token is rotated.</p>

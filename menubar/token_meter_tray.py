@@ -100,6 +100,24 @@ def private_launcher(url, home=None):
     return directory, page
 
 
+def sweep_stale_launchers(home=None, max_age=300.0):
+    """Remove sign-in pages a previous tray left behind when it quit before cleanup."""
+    base = home or os.path.expanduser("~")
+    try:
+        names = os.listdir(base)
+    except OSError:
+        return
+    for name in names:
+        directory = os.path.join(base, name)
+        if not name.startswith("token-meter-open-") or os.path.islink(directory):
+            continue
+        try:
+            if os.stat(directory).st_uid == os.getuid() and time.time() - os.stat(directory).st_mtime > max_age:
+                remove_launcher(directory)
+        except OSError:
+            continue
+
+
 def remove_launcher(directory):
     for name in ("open.html",):
         try:
@@ -1648,5 +1666,6 @@ if __name__ == "__main__":
     if not GTK_AVAILABLE:
         print(gtk_requirements_message(), file=sys.stderr)
         raise SystemExit(1)
+    sweep_stale_launchers()
     TokenMeterTray()
     Gtk.main()
