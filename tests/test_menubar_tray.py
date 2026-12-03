@@ -953,9 +953,17 @@ class TrayLogicTests(unittest.TestCase):
             gio.DBusError.is_remote_error.return_value = False
             notifier._notified(connection, object(), ("title", "body", context[2:4], 2))
             plain.assert_not_called()
-            connection.call_finish.reset_mock()
+            notifier._capabilities(connection, object(), (*context[:4], 1))
+            plain.assert_called_once_with("title", "body")
+            plain.reset_mock()
+            gio.DBusError.is_remote_error.return_value = True
             notifier._notified(connection, object(), ("title", "body", context[2:4], 1))
-            connection.call_finish.assert_not_called()
+            plain.assert_called_once_with("title", "body")
+            connection.call_finish.reset_mock()
+            connection.call_finish.side_effect = None
+            connection.call_finish.return_value.unpack.return_value = (42,)
+            notifier._notified(connection, object(), ("title", "body", context[2:4], 1))
+            self.assertEqual(notifier.actions, {})
 
     def test_desktop_notification_uses_actions_only_when_supported(self):
         notifier = object.__new__(self.tray.DesktopNotifications)

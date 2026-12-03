@@ -844,20 +844,18 @@ except (ImportError, ValueError):
     Gio = GLib = Gtk = None
 
 
-_SNI_XML = """<node><interface name="org.kde.StatusNotifierItem">
-<method name="Activate"><arg type="i" direction="in"/><arg type="i" direction="in"/></method>
-<method name="SecondaryActivate"><arg type="i" direction="in"/><arg type="i" direction="in"/></method>
-<method name="ContextMenu"><arg type="i" direction="in"/><arg type="i" direction="in"/></method>
-<method name="Scroll"><arg type="i" direction="in"/><arg type="s" direction="in"/></method>
-<property name="Category" type="s" access="read"/><property name="Id" type="s" access="read"/>
-<property name="Title" type="s" access="read"/><property name="Status" type="s" access="read"/>
-<property name="IconName" type="s" access="read"/><property name="IconPixmap" type="a(iiay)" access="read"/>
-<property name="AttentionIconName" type="s" access="read"/><property name="AttentionIconPixmap" type="a(iiay)" access="read"/>
-<property name="OverlayIconName" type="s" access="read"/><property name="OverlayIconPixmap" type="a(iiay)" access="read"/>
-<property name="ToolTip" type="(sa(iiay)ss)" access="read"/><property name="ItemIsMenu" type="b" access="read"/>
-<property name="Menu" type="o" access="read"/><property name="XAyatanaLabel" type="s" access="read"/>
-<property name="XAyatanaLabelGuide" type="s" access="read"/>
-<signal name="NewTitle"/><signal name="NewToolTip"/><signal name="XAyatanaNewLabel"><arg type="s"/><arg type="s"/></signal>
+_SNI_XML = '<node><interface name="org.kde.StatusNotifierItem">' + "".join(
+    f'<method name="{name}"><arg type="i" direction="in"/><arg type="{kind}" direction="in"/></method>'
+    for name, kind in (("Activate", "i"), ("SecondaryActivate", "i"), ("ContextMenu", "i"), ("Scroll", "s"))
+) + "".join(
+    f'<property name="{name}" type="{kind}" access="read"/>'
+    for kind, names in (
+        ("s", "Category Id Title Status IconName AttentionIconName OverlayIconName XAyatanaLabel XAyatanaLabelGuide"),
+        ("a(iiay)", "IconPixmap AttentionIconPixmap OverlayIconPixmap"),
+        ("(sa(iiay)ss)", "ToolTip"), ("b", "ItemIsMenu"), ("o", "Menu"),
+    ) for name in names.split()
+) + """<signal name="NewTitle"/><signal name="NewToolTip"/>
+<signal name="XAyatanaNewLabel"><arg type="s"/><arg type="s"/></signal>
 </interface></node>"""
 
 
@@ -968,6 +966,7 @@ class DesktopNotifications:
     def _capabilities(self, connection, result, context):
         title, body, url, opener, generation = context
         if generation != self.generation:
+            deliver_notification(title, body)
             return
         try:
             capabilities = connection.call_finish(result).unpack()[0]
@@ -983,8 +982,6 @@ class DesktopNotifications:
 
     def _notified(self, connection, result, context):
         title, body, target, generation = context
-        if generation != self.generation:
-            return
         try:
             notification_id = connection.call_finish(result).unpack()[0]
         except GLib.Error as exc:
@@ -993,7 +990,7 @@ class DesktopNotifications:
             # A timed-out call may already have displayed the notification;
             # do not risk showing a duplicate.
             return
-        if target:
+        if target and generation == self.generation:
             if len(self.actions) >= 128:
                 self.actions.pop(next(iter(self.actions)))
             self.actions[notification_id] = target
