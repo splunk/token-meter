@@ -42,11 +42,6 @@ private let tokenMeterDefaults: UserDefaults = {
     return UserDefaults(suiteName: tokenMeterMenubarBundleIdentifier) ?? .standard
 }()
 
-// Token Meter accent blue (#00BCEB)
-extension NSColor {
-    static let tokenMeterBlue = NSColor(srgbRed: 0.0, green: 0.737, blue: 0.922, alpha: 1.0)
-}
-
 // Decoded status-bar marks, keyed by mark.
 private var markImages: [String: NSImage] = [:]
 
@@ -1392,7 +1387,7 @@ final class TokenMeterMenuBar: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if let button = statusItem.button {
             button.image = splunkChevronImage()
             button.imagePosition = .imageOnly
-            button.contentTintColor = .tokenMeterBlue
+            button.contentTintColor = nil
         }
         registerGlobalHotKey()
         rebuildMenu()
@@ -2232,9 +2227,8 @@ final class TokenMeterMenuBar: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let key = "\(mode) \(budgetExceeded) \(snapshot.connected)\t" + presentation.renderKey
         guard key != statusTitleKey else { return }
         statusTitleKey = key
-        button.contentTintColor = budgetExceeded
-            ? NSColor.systemRed
-            : (snapshot.connected ? NSColor.tokenMeterBlue : NSColor.secondaryLabelColor)
+        // Let AppKit tint the template image for the actual menu-bar material.
+        button.contentTintColor = nil
         switch mode {
         case .text:
             let titleImage = statusTitleImage(presentation)
@@ -2243,13 +2237,18 @@ final class TokenMeterMenuBar: NSObject, NSApplicationDelegate, NSMenuDelegate {
             button.attributedTitle = NSAttributedString(string: "")
             button.image = titleImage
             button.imagePosition = .imageOnly
-            button.contentTintColor = nil
         case .icon:
             statusItem.length = NSStatusItem.squareLength
             button.title = ""
             button.attributedTitle = NSAttributedString(string: "")
             button.image = splunkChevronImage()
             button.imagePosition = .imageOnly
+            // No text here: tint only to flag an exceeded budget or offline.
+            if budgetExceeded {
+                button.contentTintColor = .systemRed
+            } else if !snapshot.connected {
+                button.contentTintColor = .secondaryLabelColor
+            }
         case .automatic:
             break
         }

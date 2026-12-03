@@ -317,7 +317,6 @@ class MenubarSourceTests(unittest.TestCase):
         self.assertIn('button.setAccessibilityLabel("Token Meter")', self.source)
         self.assertIn('button.setAccessibilityValue(title)', self.source)
         self.assertNotIn('button.toolTip =', self.source)
-        self.assertIn('button.contentTintColor = budgetExceeded', self.source)
         self.assertIn('enum StatusDisplayMode: String, CaseIterable', self.source)
         self.assertIn('StatusDisplayMode.text.rawValue', self.source)
         self.assertIn('screen.visibleFrame.width < 1200 ? .icon : .text', self.source)
@@ -372,6 +371,24 @@ class MenubarSourceTests(unittest.TestCase):
         self.assertNotIn('splunkWordmarkImage', header)
         self.assertNotIn('logo', header)
 
+    def test_status_icon_uses_system_tint_at_startup_and_on_updates(self):
+        startup = self.source[self.source.index("    func applicationDidFinishLaunching("):self.source.index("        registerGlobalHotKey()")]
+        update = self.source[self.source.index("    private func updateStatusTitle()"):self.source.index("    private func effectiveStatusDisplayMode()")]
+        self.assertNotIn("contentTintColor = .tokenMeterBlue", startup)
+        self.assertNotIn("contentTintColor = budgetExceeded", update)
+        self.assertIn("button.contentTintColor = nil", update)
+        self.assertLess(update.index("button.contentTintColor = nil"), update.index("switch mode"))
+        self.assertIn("button.image = splunkChevronImage()", update)
+
+    def test_icon_mode_still_flags_exceeded_budget_and_offline(self):
+        update = self.source[self.source.index("    private func updateStatusTitle()"):self.source.index("    private func effectiveStatusDisplayMode()")]
+        icon = update[update.index("        case .icon:"):update.index("        case .automatic:")]
+        self.assertIn("if budgetExceeded {\n                button.contentTintColor = .systemRed", icon)
+        self.assertIn("} else if !snapshot.connected {\n                button.contentTintColor = .secondaryLabelColor", icon)
+        text = update[update.index("        case .text:"):update.index("        case .icon:")]
+        self.assertNotIn("contentTintColor", text)
+        self.assertNotIn("tokenMeterBlue", self.source)
+
     def test_monthly_budget_status_is_native_and_alerts_come_from_the_server(self):
         for marker in (
             'struct MonthlyBudget',
@@ -385,8 +402,6 @@ class MenubarSourceTests(unittest.TestCase):
             'if let scope = exceededRuntimeScopes.first',
             'return "\\(scope.label) · \\(Int(scope.percent.rounded()))%"',
             'warning: monthlyBudget?.anyExceeded == true',
-            'button.contentTintColor = budgetExceeded',
-            'NSColor.systemRed',
             'button.setAccessibilityLabel("Token Meter")',
             'let activeTitle = budget?.anyExceeded == true ? "⚠︎ \\(baseTitle)" : baseTitle',
             'print("budget-state=\\(budget?.compactLabel ?? "unconfigured") exceeded=\\(budget?.anyExceeded == true)")',
