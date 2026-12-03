@@ -613,6 +613,29 @@ class TrayLogicTests(unittest.TestCase):
             "Today's spend across sessions: $2.75 est",
         )
 
+    def test_status_notifier_tooltip_exposes_selected_text(self):
+        indicator = object.__new__(self.tray.TooltipIndicator)
+        indicator.title = "Current session cost: $1.25\nOutput speed: unavailable"
+        indicator.label = "$1"
+        indicator.guide = "$999"
+        with mock.patch.object(self.tray, "GLib") as glib:
+            indicator._property(None, None, None, None, "ToolTip")
+        glib.Variant.assert_called_once_with(
+            "(sa(iiay)ss)", ("utilities-system-monitor", [], "Token Meter", indicator.title))
+
+    def test_status_notifier_reuses_menu_and_announces_tooltip_changes(self):
+        indicator = object.__new__(self.tray.TooltipIndicator)
+        indicator.title, indicator.label, indicator.guide = "", "", ""
+        indicator.indicator = mock.Mock()
+        indicator.connection = mock.Mock()
+        with mock.patch.object(self.tray, "GLib") as glib:
+            indicator._property(None, None, None, None, "Menu")
+            glib.Variant.assert_called_with("o", indicator.menu_path)
+            indicator.set_title("Server offline")
+        indicator.indicator.set_title.assert_called_once_with("Server offline")
+        indicator.connection.emit_signal.assert_called_once_with(
+            None, indicator.path, indicator.interface, "NewToolTip", None)
+
     def test_update_tray_label_explains_offline_status_in_tooltip(self):
         tray = object.__new__(self.tray.TokenMeterTray)
         tray.error = "server unavailable"

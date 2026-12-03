@@ -833,11 +833,88 @@ try:
     except (ValueError, ImportError):
         gi.require_version("AppIndicator3", "0.1")
         from gi.repository import AppIndicator3 as AppIndicator
-    from gi.repository import GLib, Gtk
+    from gi.repository import Gio, GLib, Gtk
     GTK_AVAILABLE = True
 except (ImportError, ValueError):
     AppIndicator = None
-    GLib = Gtk = None
+    Gio = GLib = Gtk = None
+
+
+_SNI_XML = """<node><interface name="org.kde.StatusNotifierItem">
+<method name="Activate"><arg type="i" direction="in"/><arg type="i" direction="in"/></method>
+<method name="SecondaryActivate"><arg type="i" direction="in"/><arg type="i" direction="in"/></method>
+<method name="ContextMenu"><arg type="i" direction="in"/><arg type="i" direction="in"/></method>
+<method name="Scroll"><arg type="i" direction="in"/><arg type="s" direction="in"/></method>
+<property name="Category" type="s" access="read"/><property name="Id" type="s" access="read"/>
+<property name="Title" type="s" access="read"/><property name="Status" type="s" access="read"/>
+<property name="IconName" type="s" access="read"/><property name="IconPixmap" type="a(iiay)" access="read"/>
+<property name="AttentionIconName" type="s" access="read"/><property name="AttentionIconPixmap" type="a(iiay)" access="read"/>
+<property name="OverlayIconName" type="s" access="read"/><property name="OverlayIconPixmap" type="a(iiay)" access="read"/>
+<property name="ToolTip" type="(sa(iiay)ss)" access="read"/><property name="ItemIsMenu" type="b" access="read"/>
+<property name="Menu" type="o" access="read"/><property name="XAyatanaLabel" type="s" access="read"/>
+<property name="XAyatanaLabelGuide" type="s" access="read"/>
+<signal name="NewTitle"/><signal name="NewToolTip"/><signal name="XAyatanaNewLabel"><arg type="s"/><arg type="s"/></signal>
+</interface></node>"""
+
+
+class TooltipIndicator:
+    """StatusNotifier facade that adds ToolTip while reusing Ayatana's menu."""
+    path = "/org/token_meter/StatusNotifierItem"
+    interface = "org.kde.StatusNotifierItem"
+    menu_path = "/org/ayatana/NotificationItem/token_meter/Menu"
+
+    def __init__(self, indicator):
+        self.indicator = indicator
+        self.title, self.label, self.guide = "Token Meter", "", ""
+        self.connection = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+        node = Gio.DBusNodeInfo.new_for_xml(_SNI_XML)
+        self.registration = self.connection.register_object(
+            self.path, node.interfaces[0], self._method, self._property, None)
+        self.watch = Gio.bus_watch_name_on_connection(
+            self.connection, "org.kde.StatusNotifierWatcher", Gio.BusNameWatcherFlags.NONE,
+            self._watcher_appeared, self._watcher_vanished)
+
+    def _watcher_appeared(self, connection, _name, _owner):
+        try:
+            connection.call_sync("org.kde.StatusNotifierWatcher", "/StatusNotifierWatcher",
+                "org.kde.StatusNotifierWatcher", "RegisterStatusNotifierItem",
+                GLib.Variant("(s)", (self.path,)), None, Gio.DBusCallFlags.NONE, 3000, None)
+            self.indicator.set_status(AppIndicator.IndicatorStatus.PASSIVE)
+        except GLib.Error:
+            self.indicator.set_status(AppIndicator.IndicatorStatus.ACTIVE)
+
+    def _watcher_vanished(self, *_args):
+        self.indicator.set_status(AppIndicator.IndicatorStatus.ACTIVE)
+
+    def _method(self, _connection, _sender, _path, _interface, _method, _params, invocation):
+        invocation.return_value(None)
+
+    def _property(self, _connection, _sender, _path, _interface, name):
+        properties = {
+            "Category": ("s", "ApplicationStatus"), "Id": ("s", "token-meter"),
+            "Title": ("s", "Token Meter"), "Status": ("s", "Active"),
+            "IconName": ("s", "utilities-system-monitor"), "AttentionIconName": ("s", ""),
+            "OverlayIconName": ("s", ""), "IconPixmap": ("a(iiay)", []),
+            "AttentionIconPixmap": ("a(iiay)", []), "OverlayIconPixmap": ("a(iiay)", []),
+            "ToolTip": ("(sa(iiay)ss)", ("utilities-system-monitor", [], "Token Meter", self.title)),
+            "ItemIsMenu": ("b", True), "Menu": ("o", self.menu_path),
+            "XAyatanaLabel": ("s", self.label), "XAyatanaLabelGuide": ("s", self.guide),
+        }
+        signature, value = properties[name]
+        return GLib.Variant(signature, value)
+
+    def _signal(self, name, value=None):
+        self.connection.emit_signal(None, self.path, self.interface, name, value)
+
+    def set_title(self, title):
+        self.title = title
+        self.indicator.set_title(title)
+        self._signal("NewToolTip")
+
+    def set_label(self, label, guide):
+        self.label, self.guide = label, guide
+        self.indicator.set_label(label, guide)
+        self._signal("XAyatanaNewLabel", GLib.Variant("(ss)", (label, guide)))
 
 
 def gtk_requirements_message():
@@ -1038,6 +1115,11 @@ class TokenMeterTray:
         self.quit_item = self._action_item("Quit Token Meter Tray", lambda *_: Gtk.main_quit())
         self._assemble_menu()
         self.indicator.set_menu(self.menu)
+        if AppIndicator.__name__.endswith("AyatanaAppIndicator3"):
+            try:
+                self.indicator = TooltipIndicator(self.indicator)
+            except (GLib.Error, TypeError, AttributeError) as exc:
+                print(f"Token Meter could not enable tray tooltips: {exc}", file=sys.stderr)
         self._poll_scheduled()
         GLib.timeout_add_seconds(1, self._tick_cache_timer)
 
