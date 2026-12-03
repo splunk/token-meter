@@ -625,10 +625,16 @@ class ShippedSkillTests(unittest.TestCase):
                      "work-insights.sqlite3", "api-token"):
             self.assertIn(f"~/.token-meter/{name}", app)
             self.assertIn(f"`{name}`", text)
-        for root in ("~/.claude/projects", "~/.codex/sessions", "~/.cursor/projects", "~/.kiro/sessions",
+        for root in ("~/.claude/projects", "~/.cursor/projects", "~/.kiro/sessions",
                      "~/.pi/agent", "~/.hermes"):
             self.assertIn(root, app)
             self.assertIn(root, text)
+        # Codex roots follow CODEX_HOME (default ~/.codex), archive included.
+        self.assertIn('"CODEX_HOME"', app)
+        self.assertIn('"~/.codex"', app)
+        self.assertIn('"archived_sessions"', app)
+        for fragment in ("`CODEX_HOME`", "~/.codex", "`sessions`", "`archived_sessions`"):
+            self.assertIn(fragment, text)
         for env in ("OPENCODE_DB", "KIRO_SESSIONS", "PI_CODING_AGENT_DIR", "HERMES_HOME", "HERMES_STATE_DB"):
             self.assertIn(f'"{env}"', app)
             self.assertIn(f"`{env}`", text)

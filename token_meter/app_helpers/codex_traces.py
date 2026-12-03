@@ -10,6 +10,7 @@ from token_meter.domain import work_evidence as _work_evidence
 from token_meter.quotas.common import quota_http_json
 from token_meter.quotas import openai as openai_quotas
 from token_meter.app_helpers.common import (
+    CODEX_HOME,
     USER_TURN_CONTEXT_CHARS,
     _dedupe_user_turns,
     _wait_sample,
@@ -18,8 +19,7 @@ from token_meter.app_helpers.common import (
     usage_io_tokens,
 )
 
-
-CODEX_AUTH = os.path.expanduser("~/.codex/auth.json")
+CODEX_AUTH = os.path.join(CODEX_HOME, "auth.json")
 
 
 def codex_id_from_path(path, meta=None):

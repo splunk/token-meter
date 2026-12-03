@@ -865,6 +865,22 @@ standard local store and that Token Meter can read it. A regular Claude Desktop
 cloud chat is not measurable unless Agent/Cowork produces joined local metadata
 and a trace.
 
+### Codex sessions are missing with a custom `CODEX_HOME`
+
+Token Meter reads Codex sessions, including archived ones, from `$CODEX_HOME`
+(default `~/.codex`). On macOS and Linux the background server does not see
+variables set only in your shell, so rerun `./scripts/install` from a shell
+where `CODEX_HOME` is set to an absolute path; the installer records it for the
+server. Rerun it after changing or removing `CODEX_HOME`. In-app updates keep
+the recorded value. On Windows, set `CODEX_HOME` as a user environment variable
+so the server sees it at sign-in.
+
+The `tokenmeter` MCP server runs inside the app that starts it. It uses that
+app's `CODEX_HOME` when the app has one, and otherwise the value the installer
+recorded, so an app opened from the Dock reads the same sessions as the
+dashboard. On Windows it uses the user environment variable. After you rerun
+the installer, restart the agent app so its MCP server picks up the change.
+
 ### Claude Desktop appears under another Claude label
 
 Desktop attribution depends on current metadata containing a joinable session

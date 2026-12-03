@@ -46,3 +46,5 @@ token-meter-insights-report.html
 /blog-drafts/
 assets/
 .codex-slide-review
+# Installer record of a custom Codex folder (runtime only)
+/CODEX_HOME

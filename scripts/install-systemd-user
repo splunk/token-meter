@@ -22,6 +22,36 @@ esac
 command -v systemctl >/dev/null 2>&1 || { echo "Missing executable: systemctl" >&2; exit 1; }
 mkdir -p "$SYSTEMD_USER_DIR"
 
+# A user service does not inherit the login shell environment. Carry a custom
+# Codex state folder into the server so it reads the sessions Codex writes.
+# Record only an absolute CODEX_HOME without control characters; a relative
+# value would resolve against the runtime folder, and a newline could inject
+# unit lines into the service file.
+codex_home_value="${CODEX_HOME:-}"
+if [[ "$codex_home_value" == "~" || "$codex_home_value" == "~/"* ]]; then
+  codex_home_value="$HOME${codex_home_value:1}"
+fi
+if [[ -n "$codex_home_value" ]]; then
+  if [[ "$codex_home_value" == *[[:cntrl:]]* || "$codex_home_value" != /* ]]; then
+    echo "Ignoring CODEX_HOME: use an absolute path without control characters. Codex sessions are read from ~/.codex." >&2
+    codex_home_value=""
+  fi
+fi
+# Record the same value beside the runtime for the MCP server, which the
+# agent app starts with its own environment; remove a stale record when unset.
+if [[ -n "$codex_home_value" ]]; then
+  { printf '%s\n' "$codex_home_value" > "$ROOT/CODEX_HOME"; } 2>/dev/null \
+    || echo "Could not record CODEX_HOME for the MCP server; it reads its app's CODEX_HOME or ~/.codex." >&2
+else
+  rm -f "$ROOT/CODEX_HOME" 2>/dev/null || true
+fi
+SERVER_ENV_LINE=""
+if [[ -n "$codex_home_value" ]]; then
+  codex_home_unit="$(printf '%s' "$codex_home_value" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e 's/%/%%/g')"
+  SERVER_ENV_LINE="Environment=\"CODEX_HOME=$codex_home_unit\"
+"
+fi
+
 tee "$SERVER_UNIT" >/dev/null <<UNIT
 [Unit]
 Description=Token Meter local server
@@ -30,7 +60,7 @@ After=network.target
 [Service]
 Type=simple
 WorkingDirectory=$UNIT_ROOT
-ExecStart="$PYTHON_BIN" "$ROOT/meter.py"
+${SERVER_ENV_LINE}ExecStart="$PYTHON_BIN" "$ROOT/meter.py"
 Restart=on-failure
 RestartSec=5
 
