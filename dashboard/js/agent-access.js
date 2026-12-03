@@ -53,7 +53,7 @@ function agentSkillsRow(row){
 function openAgentSkillsDialog(client,enabled){
  const row=(AGENT_ACCESS?.clients||[]).find(item=>item.id===client);
  if(!row?.skills)return;
- const skills=row.skills, folder=client==='codex'?'~/.codex/skills':'~/.claude/skills';
+ const skills=row.skills, folder=skills.folder||(client==='codex'?'~/.codex/skills':'~/.claude/skills');
  const skip=new Set([...(skills.unmanaged||[]),...(enabled?[]:(skills.missing||[]))]);
  const keep=enabled?new Set((skills.names||[]).filter(name=>!(skills.missing||[]).includes(name)&&!(skills.outdated||[]).includes(name))):new Set();
  const names=(skills.names||[]).filter(name=>!skip.has(name)&&!keep.has(name));

@@ -698,7 +698,7 @@ class CapabilityConfigTests(unittest.TestCase):
             skill.parent.mkdir()
             skill.write_text("---\nname: custom\n---\n")
             codex_pattern = os.path.join(
-                os.path.expanduser("~/.codex/skills"), "**", "SKILL.md",
+                meter.CODEX_HOME, "skills", "**", "SKILL.md",
             )
 
             def matching_glob(pattern, recursive=False):

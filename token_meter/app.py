@@ -104,6 +104,7 @@ from token_meter.app_helpers.claude_traces import (
 )
 from token_meter.app_helpers.codex_traces import (
     CODEX_AUTH,
+    CODEX_HOME,
     _codex_fallback_user_text,
     _codex_limit_label,
     _codex_window,
@@ -353,6 +354,7 @@ from token_meter.app_helpers.common import (
     git_delivery_source_signature,
     hermes_state_db_path,
     home_shorten,
+    config_path_label,
     insight,
     insight_sort_key,
     is_dashboard_page_path,
@@ -776,9 +778,10 @@ CLAUDE_DESKTOP_SESSIONS = os.path.join(CLAUDE_DESKTOP_DATA_ROOTS[0], "claude-cod
 CLAUDE_SETTINGS = os.path.expanduser("~/.claude/settings.json")
 CLAUDE_USER_SKILLS = os.path.expanduser("~/.claude/skills")
 CLAUDE_DESKTOP_CONFIGS = [os.path.join(root, "claude_desktop_config.json") for root in CLAUDE_DESKTOP_DATA_ROOTS]
-CODEX_SESSIONS = os.path.expanduser("~/.codex/sessions")
-CODEX_INDEX = os.path.expanduser("~/.codex/session_index.jsonl")
-CODEX_CONFIG = os.path.expanduser("~/.codex/config.toml")
+CODEX_SESSIONS = os.path.join(CODEX_HOME, "sessions")
+CODEX_ARCHIVED_SESSIONS = os.path.join(CODEX_HOME, "archived_sessions")
+CODEX_INDEX = os.path.join(CODEX_HOME, "session_index.jsonl")
+CODEX_CONFIG = os.path.join(CODEX_HOME, "config.toml")
 CURSOR_PROJECTS = os.path.expanduser("~/.cursor/projects")
 CURSOR_STATE_DB = _PLATFORM_PATHS.cursor_state_db
 CURSOR_REQUEST_LOGS = _PLATFORM_PATHS.cursor_request_logs
@@ -3517,6 +3520,7 @@ def _codex_adapter_for(sessions_root=None, index_path=None):
             compatibility=_codex_compatibility(),
             path_cache=_recursive_path_cache,
             default_model=DEFAULT_OPENAI_MODEL,
+            archived_root=os.path.join(os.path.dirname(key[0]), "archived_sessions"),
         )
         adapter.metadata_prefetch = prefetch_codex_metadata
         _codex_native_adapters[key] = adapter
@@ -4109,7 +4113,7 @@ def source_from_path(path):
     for source in all_session_sources():
         if source["path"] == path:
             return source
-    if path and path.startswith(os.path.expanduser("~/.codex/")):
+    if path and path.startswith(CODEX_HOME + os.sep):
         meta = codex_meta(path)
         sid = codex_id_from_path(path, meta)
         source = {
@@ -6170,17 +6174,17 @@ def _scan_discovered_skills():
         rows.append({
             "id": skill_identity(runtime, name, origin_id, plugin_id),
             "type": "skill", "name": name, "runtime": runtime, "source": source,
-            "path": home_shorten(path), "enabled": bool(enabled),
+            "path": config_path_label(path), "enabled": bool(enabled),
             "configuration": "Enabled" if enabled else "Disabled", "plugin_id": plugin_id,
             "mutable": bool(mutable), "control_scope": control_scope,
             "origin": origin, "origin_id": origin_id, "reviewable": bool(reviewable),
-            "setting_path": home_shorten(setting_path) if setting_path else "",
+            "setting_path": config_path_label(setting_path) if setting_path else "",
             "used": bool(used), "activations": int(used.get("activations") or 0),
             "sessions_used": int(used.get("sessions_used") or 0), "last_used": used.get("last_used") or "Never",
             "measurement": measurement, "unmeasurable": measurement != "measurable",
         })
 
-    codex_skills_root = os.path.expanduser("~/.codex/skills")
+    codex_skills_root = os.path.join(CODEX_HOME, "skills")
     codex_system_root = os.path.join(codex_skills_root, ".system") + os.sep
     for path in glob.glob(os.path.join(codex_system_root, "**", "SKILL.md"), recursive=True):
         add(path, "Codex", "Codex built-in", "codex:built-in", "built_in", True)
@@ -6189,7 +6193,7 @@ def _scan_discovered_skills():
             add(path, "Codex", "User installed", "codex:user", "user", True)
 
     codex_plugins = codex_plugin_states()
-    codex_cache = os.path.expanduser("~/.codex/plugins/cache")
+    codex_cache = os.path.join(CODEX_HOME, "plugins", "cache")
     for path in glob.glob(os.path.join(codex_cache, "*", "*", "*", "skills", "*", "SKILL.md")):
         rel = os.path.relpath(path, codex_cache).split(os.sep)
         if len(rel) < 6:
@@ -7057,9 +7061,17 @@ def agent_access_status(**kwargs):
 
 
 AGENT_SKILL_ROOTS = {
-    "codex": os.path.expanduser("~/.codex/skills"),
+    "codex": os.path.join(CODEX_HOME, "skills"),
     CLAUDE_CODE_CLIENT: CLAUDE_USER_SKILLS,
 }
+
+
+def _agent_skill_folder(part, roots):
+    """Name the default skills folder in the dialog; it always shortens to ~ or $CODEX_HOME."""
+    if roots is not None:
+        return {}
+    folder = config_path_label(AGENT_SKILL_ROOTS[part])
+    return {"folder": folder} if folder.startswith(("~", "$CODEX_HOME")) else {}
 
 
 def agent_skills_status(client, roots=None, source_root=None, which=None):
@@ -7072,7 +7084,7 @@ def agent_skills_status(client, roots=None, source_root=None, which=None):
     detected = bool(agent_client_executable(cli, which=which))
     package = _agent_skills.package_status(root, source_root or _SOURCE_ROOT)
     return {"client": str(client).strip().lower(), "target": AGENT_SKILL_LABELS[str(client).strip().lower()],
-            "detected": detected, **package}
+            "detected": detected, **_agent_skill_folder(part, roots), **package}
 
 
 def set_agent_skills(client, enabled, roots=None, source_root=None, which=None):
@@ -7286,7 +7298,7 @@ def set_codex_plugin_enabled(plugin_id, enabled):
     _xsess["data"], _xsess["at"] = None, 0.0
     return {
         "ok": True, "plugin_id": plugin_id, "runtime": "Codex", "enabled": bool(enabled),
-        "verified": True, "setting_path": home_shorten(CODEX_CONFIG), "restart_required": True,
+        "verified": True, "setting_path": config_path_label(CODEX_CONFIG), "restart_required": True,
     }
 
 
@@ -9238,6 +9250,7 @@ def _source_inventory_roots():
         CLAUDE_PROJECTS,
         *CLAUDE_DESKTOP_DATA_ROOTS,
         CODEX_SESSIONS,
+        CODEX_ARCHIVED_SESSIONS,
         CURSOR_PROJECTS,
         KIRO_SESSIONS,
         KIRO_AGENT_STORAGE,

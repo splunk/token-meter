@@ -475,8 +475,14 @@ class CodexRuntimeAdapter:
                  max_detail_turns=MAX_DETAIL_TURNS,
                  max_tool_events=MAX_TOOL_EVENTS,
                  default_model=DEFAULT_MODEL,
-                 token_event_cache_limit=TOKEN_EVENT_CACHE_LIMIT):
+                 token_event_cache_limit=TOKEN_EVENT_CACHE_LIMIT,
+                 archived_root=None):
         self.sessions_root = Path(os.path.abspath(os.path.expanduser(str(sessions_root))))
+        # Codex moves archived threads into one flat folder beside ``sessions``.
+        self.archived_root = (
+            Path(os.path.abspath(os.path.expanduser(str(archived_root))))
+            if archived_root else None
+        )
         self.index_path = Path(os.path.abspath(os.path.expanduser(str(index_path))))
         self.project_resolver = project_resolver or (lambda value: value)
         self.compatibility = dict(compatibility or {})
@@ -527,11 +533,23 @@ class CodexRuntimeAdapter:
         self.metadata(path)
         return self._metadata_cache.get(path)
 
-    def _paths(self):
-        pattern = str(self.sessions_root / "*" / "*" / "*" / "*.jsonl")
+    def _glob(self, pattern):
         if self.path_cache is not None:
             return self.path_cache.paths(pattern)
         return tuple(glob.glob(pattern))
+
+    def _paths(self):
+        live = self._glob(str(self.sessions_root / "*" / "*" / "*" / "*.jsonl"))
+        if self.archived_root is None:
+            return live
+        # A trace present in both folders is one thread; the live copy wins so
+        # an archive copy never double-counts its spend.
+        seen = {self._physical_id_from_path(path) for path in live}
+        archived = tuple(
+            path for path in self._glob(str(self.archived_root / "*.jsonl"))
+            if self._physical_id_from_path(path) not in seen
+        )
+        return tuple(live) + archived
 
     def _read_index(self):
         signature = _file_signature(self.index_path)

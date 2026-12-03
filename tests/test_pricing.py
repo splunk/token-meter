@@ -199,7 +199,7 @@ class PricingTests(unittest.TestCase):
                 self.assertTrue(unavailable)
 
     def test_codex_path_discovery_does_not_invent_a_default_model(self):
-        path = os.path.expanduser("~/.codex/sessions/model-less.jsonl")
+        path = os.path.join(meter.CODEX_HOME, "sessions", "model-less.jsonl")
         with (
             mock.patch.object(meter, "all_session_sources", return_value=[]),
             mock.patch.object(meter, "codex_meta", return_value={}),

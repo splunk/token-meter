@@ -1370,6 +1370,118 @@ class MacIndexPythonTests(unittest.TestCase):
                                      str(expected_bin / "python3"))
 
 
+@unittest.skipUnless(os.name == "posix", "POSIX shell integration")
+class CodexHomeServiceEnvironmentTests(unittest.TestCase):
+    """The background server must see a custom CODEX_HOME set at install time."""
+
+    CODEX_HOME = "/Users/someone/My Codex & <state> %d \\ \"q\""
+
+    def _stage(self, home, script, fakes):
+        root = home / "runtime"
+        (root / "scripts").mkdir(parents=True)
+        (root / "scripts" / script).write_bytes((ROOT / "scripts" / script).read_bytes())
+        (root / "meter.py").touch()
+        bin_dir = home / "bin"
+        bin_dir.mkdir()
+        for name, body in fakes.items():
+            path = bin_dir / name
+            path.write_text("#!/bin/sh\n" + body + "\n")
+            path.chmod(0o755)
+        return root, bin_dir
+
+    def _run(self, home, root, bin_dir, script, codex_home):
+        env = {key: value for key, value in os.environ.items() if key != "CODEX_HOME"}
+        env.update({"HOME": str(home), "XDG_CONFIG_HOME": str(home / ".config"),
+                    "PATH": f"{bin_dir}:/usr/bin:/bin"})
+        if codex_home is not None:
+            env["CODEX_HOME"] = codex_home
+        result = run_contained(["/bin/bash", str(root / "scripts" / script), "backend-only"],
+                               env=env, cwd=root, capture_output=True, text=True, timeout=15)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_launch_agent_records_codex_home_only_when_set(self):
+        for codex_home in (self.CODEX_HOME, None):
+            with self.subTest(codex_home=codex_home), tempfile.TemporaryDirectory() as tmp:
+                home = Path(tmp)
+                root, bin_dir = self._stage(home, "install-launch-agent", {
+                    "python3": "exit 1", "launchctl": "exit 0"})
+                self._run(home, root, bin_dir, "install-launch-agent", codex_home)
+                plist = home / "Library/LaunchAgents/com.token-meter.server.plist"
+                with plist.open("rb") as handle:
+                    loaded = plistlib.load(handle)
+                if codex_home is None:
+                    self.assertNotIn("EnvironmentVariables", loaded)
+                else:
+                    self.assertEqual(loaded["EnvironmentVariables"], {"CODEX_HOME": codex_home})
+                self.assertTrue(loaded["RunAtLoad"])
+
+    def test_installers_skip_relative_or_multiline_codex_home_and_expand_tilde(self):
+        cases = (("relative/codex", None), ("/a\nExecStartPre=/bin/false", None),
+                 ("/a\x01b", None), ("/a\rb", None),
+                 ("~/alt-codex", "{home}/alt-codex"))
+        for script, fakes in (
+            ("install-launch-agent", {"python3": "exit 1", "launchctl": "exit 0"}),
+            ("install-systemd-user", {"python3": "exit 0", "systemctl": "exit 0",
+                                      "uname": "echo Linux"}),
+        ):
+            for value, expected in cases:
+                with self.subTest(script=script, value=value), tempfile.TemporaryDirectory() as tmp:
+                    home = Path(tmp)
+                    root, bin_dir = self._stage(home, script, fakes)
+                    self._run(home, root, bin_dir, script, value)
+                    want = expected.format(home=home) if expected else None
+                    if script == "install-launch-agent":
+                        plist = home / "Library/LaunchAgents/com.token-meter.server.plist"
+                        with plist.open("rb") as handle:
+                            env = plistlib.load(handle).get("EnvironmentVariables")
+                        self.assertEqual(env, {"CODEX_HOME": want} if want else None)
+                    else:
+                        unit = (home / ".config/systemd/user/token-meter-server.service").read_text()
+                        self.assertNotIn("ExecStartPre", unit)
+                        lines = [l for l in unit.splitlines() if l.startswith("Environment=")]
+                        self.assertEqual(lines, [f'Environment="CODEX_HOME={want}"'] if want else [])
+
+    def test_systemd_unit_records_escaped_codex_home_only_when_set(self):
+        for codex_home in (self.CODEX_HOME, None):
+            with self.subTest(codex_home=codex_home), tempfile.TemporaryDirectory() as tmp:
+                home = Path(tmp)
+                root, bin_dir = self._stage(home, "install-systemd-user", {
+                    "python3": "exit 0", "systemctl": "exit 0", "uname": "echo Linux"})
+                self._run(home, root, bin_dir, "install-systemd-user", codex_home)
+                unit = (home / ".config/systemd/user/token-meter-server.service").read_text()
+                lines = [line for line in unit.splitlines() if line.startswith("Environment=")]
+                if codex_home is None:
+                    self.assertEqual(lines, [])
+                else:
+                    self.assertEqual(lines, [
+                        'Environment="CODEX_HOME=/Users/someone/My Codex & <state> %%d'
+                        ' \\\\ \\"q\\""'])
+                self.assertIn("ExecStart=", unit)
+
+    def test_installers_record_codex_home_for_the_mcp_and_clear_a_stale_record(self):
+        for script, fakes in (
+            ("install-launch-agent", {"python3": "exit 1", "launchctl": "exit 0"}),
+            ("install-systemd-user", {"python3": "exit 0", "systemctl": "exit 0",
+                                      "uname": "echo Linux"}),
+        ):
+            with self.subTest(script=script), tempfile.TemporaryDirectory() as tmp:
+                home = Path(tmp)
+                root, bin_dir = self._stage(home, script, fakes)
+                record = root / "CODEX_HOME"
+                self._run(home, root, bin_dir, script, self.CODEX_HOME)
+                self.assertEqual(record.read_text(), self.CODEX_HOME + "\n")
+                self._run(home, root, bin_dir, script, "relative/codex")
+                self.assertFalse(record.exists())
+                record.write_text("/stale\n")
+                self._run(home, root, bin_dir, script, None)
+                self.assertFalse(record.exists())
+                # An unwritable record warns but does not stop the install.
+                record.mkdir()
+                (record / "keep").touch()
+                self._run(home, root, bin_dir, script, self.CODEX_HOME)
+                self.assertTrue(record.is_dir())
+
+
 if __name__ == "__main__":
     unittest.main()
 

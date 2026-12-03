@@ -68,6 +68,101 @@ class CodexRuntimeAdapterTests(unittest.TestCase):
     def _write(self, rows):
         self.trace.write_text("".join(json.dumps(row) + "\n" for row in rows))
 
+    def test_archived_sessions_are_discovered_once_beside_live_sessions(self):
+        archived = self.root / "archived_sessions"
+        archived.mkdir()
+        old = archived / "rollout-2026-07-01T00-00-00-019f0000-0000-7000-8000-000000000001.jsonl"
+        rows = [dict(row) for row in self.rows]
+        rows[0] = {**rows[0], "payload": {**rows[0]["payload"], "id": "archived-1"}}
+        old.write_text("".join(json.dumps(row) + "\n" for row in rows))
+        # A copy of the live trace left in the archive must not double-count it.
+        (archived / self.trace.name).write_text(self.trace.read_text())
+
+        without = CodexRuntimeAdapter(self.sessions, self.index)
+        self.assertEqual([s.locator.value for s in without.discover(self.context)],
+                         [str(self.trace)])
+
+        adapter = CodexRuntimeAdapter(self.sessions, self.index, archived_root=archived)
+        paths = sorted(s.locator.value for s in adapter.discover(self.context))
+        self.assertEqual(paths, sorted([str(self.trace), str(old)]))
+        ids = {s.locator.value: s.session_id for s in adapter.discover(self.context)}
+        self.assertEqual(ids[str(old)], "archived-1")
+
+    def test_codex_home_resolves_from_environment_with_home_default(self):
+        from token_meter.app_helpers import common
+        missing = str(self.root / "no-record")
+
+        def resolve_codex_home(environ):
+            return common.resolve_codex_home(environ, record_path=missing)
+
+        self.assertEqual(resolve_codex_home({}), os.path.expanduser("~/.codex"))
+        self.assertEqual(resolve_codex_home({"CODEX_HOME": "  "}),
+                         os.path.expanduser("~/.codex"))
+        self.assertEqual(resolve_codex_home({"CODEX_HOME": str(self.root / "x" / "..")}),
+                         str(self.root))
+        self.assertEqual(resolve_codex_home({"CODEX_HOME": "~/alt-codex"}),
+                         os.path.expanduser("~/alt-codex"))
+
+    def test_mcp_without_codex_home_uses_the_installer_record(self):
+        from token_meter.app_helpers import common
+        record = self.root / "CODEX_HOME"
+        record.write_text("/Volumes/External/codex\n")
+        self.assertEqual(common.resolve_codex_home({}, record_path=str(record)),
+                         "/Volumes/External/codex")
+        record.write_text("  /Volumes/External/codex \n")
+        self.assertEqual(common.resolve_codex_home({}, record_path=str(record)),
+                         "/Volumes/External/codex")
+        # The launching app's own CODEX_HOME still wins over the record.
+        self.assertEqual(common.resolve_codex_home({"CODEX_HOME": str(self.root)},
+                                                   record_path=str(record)),
+                         str(self.root))
+        for bad in ("relative/codex\n", "/a\x01b\n", "/a\n/b\n", "", "/" + "a" * 4100):
+            with self.subTest(bad=bad[:20]):
+                record.write_text(bad)
+                self.assertEqual(common.resolve_codex_home({}, record_path=str(record)),
+                                 os.path.expanduser("~/.codex"))
+
+    def test_the_record_sits_at_the_staged_runtime_root(self):
+        from token_meter.app_helpers import common
+        repo = Path(__file__).resolve().parents[2]
+        self.assertEqual(common.CODEX_HOME_RECORD, str(repo / "CODEX_HOME"))
+
+    def test_config_labels_hide_a_codex_home_outside_home_but_projects_keep_paths(self):
+        from token_meter.app_helpers import common
+        outside = "/Volumes/External/codex"
+        with mock.patch.object(common, "CODEX_HOME", outside):
+            self.assertEqual(common.config_path_label(outside + "/skills/a/SKILL.md"),
+                             "$CODEX_HOME/skills/a/SKILL.md")
+            self.assertEqual(common.config_path_label(outside), "$CODEX_HOME")
+            self.assertEqual(common.config_path_label(outside + "-other/x"), outside + "-other/x")
+            self.assertEqual(common.config_path_label(os.path.expanduser("~/p")), "~/p")
+            # Project folders keep their real path so project filters still work.
+            self.assertEqual(common.home_shorten(outside + "/repo"), outside + "/repo")
+
+    def test_app_codex_paths_follow_codex_home_and_archive_sits_beside_sessions(self):
+        home = meter.CODEX_HOME
+        self.assertEqual(meter.CODEX_SESSIONS, os.path.join(home, "sessions"))
+        self.assertEqual(meter.CODEX_ARCHIVED_SESSIONS, os.path.join(home, "archived_sessions"))
+        self.assertEqual(meter.CODEX_INDEX, os.path.join(home, "session_index.jsonl"))
+        self.assertEqual(meter.CODEX_CONFIG, os.path.join(home, "config.toml"))
+        self.assertEqual(meter.CODEX_AUTH, os.path.join(home, "auth.json"))
+        self.assertEqual(meter.AGENT_SKILL_ROOTS["codex"], os.path.join(home, "skills"))
+        self.assertIn(meter.CODEX_ARCHIVED_SESSIONS, meter._source_inventory_roots())
+        with mock.patch.object(meter, "CODEX_SESSIONS", str(self.sessions)), \
+                mock.patch.object(meter, "CODEX_INDEX", str(self.index)):
+            adapter = meter._codex_adapter_for()
+        self.assertEqual(adapter.archived_root, self.root / "archived_sessions")
+
+    def test_skills_dialog_folder_is_shortened_and_omitted_for_custom_roots(self):
+        from token_meter.app_helpers import common
+        outside = "/Volumes/External/codex"
+        roots = {"codex": outside + "/skills", meter.CLAUDE_CODE_CLIENT: meter.CLAUDE_USER_SKILLS}
+        with mock.patch.object(common, "CODEX_HOME", outside), \
+                mock.patch.object(meter, "AGENT_SKILL_ROOTS", roots):
+            self.assertEqual(meter._agent_skill_folder("codex", None),
+                             {"folder": "$CODEX_HOME/skills"})
+            self.assertEqual(meter._agent_skill_folder("codex", roots), {})
+
     def test_worker_state_round_trip_skips_rereading_unchanged_trace_heads(self):
         expected = self.adapter.metadata(str(self.trace))
         state = self.adapter.export_worker_state()

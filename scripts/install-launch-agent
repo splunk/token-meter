@@ -51,6 +51,40 @@ if ! mkdir -p "$LAUNCH_AGENTS_DIR"; then
   exit 1
 fi
 
+# A LaunchAgent does not inherit the shell environment. Carry a custom Codex
+# state folder into the server so it reads the same sessions Codex writes.
+# Record only an absolute CODEX_HOME without control characters; a relative
+# value would resolve against the runtime folder, and a newline could inject
+# unit lines or break the plist.
+codex_home_value="${CODEX_HOME:-}"
+if [[ "$codex_home_value" == "~" || "$codex_home_value" == "~/"* ]]; then
+  codex_home_value="$HOME${codex_home_value:1}"
+fi
+if [[ -n "$codex_home_value" ]]; then
+  if [[ "$codex_home_value" == *[[:cntrl:]]* || "$codex_home_value" != /* ]]; then
+    echo "Ignoring CODEX_HOME: use an absolute path without control characters. Codex sessions are read from ~/.codex." >&2
+    codex_home_value=""
+  fi
+fi
+# Record the same value beside the runtime for the MCP server, which the
+# agent app starts with its own environment; remove a stale record when unset.
+if [[ -n "$codex_home_value" ]]; then
+  { printf '%s\n' "$codex_home_value" > "$ROOT/CODEX_HOME"; } 2>/dev/null \
+    || echo "Could not record CODEX_HOME for the MCP server; it reads its app's CODEX_HOME or ~/.codex." >&2
+else
+  rm -f "$ROOT/CODEX_HOME" 2>/dev/null || true
+fi
+SERVER_ENV_XML=""
+if [[ -n "$codex_home_value" ]]; then
+  codex_home_xml="$(printf '%s' "$codex_home_value" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g')"
+  SERVER_ENV_XML="  <key>EnvironmentVariables</key>
+  <dict>
+    <key>CODEX_HOME</key>
+    <string>$codex_home_xml</string>
+  </dict>
+"
+fi
+
 if ! cat > "$SERVER_PLIST" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN"
@@ -66,7 +100,7 @@ if ! cat > "$SERVER_PLIST" <<PLIST
   </array>
   <key>WorkingDirectory</key>
   <string>$ROOT</string>
-  <key>RunAtLoad</key>
+${SERVER_ENV_XML}  <key>RunAtLoad</key>
   <true/>
   <key>KeepAlive</key>
   <true/>

@@ -60,6 +60,48 @@ def hermes_state_db_path(environ=None):
     return os.path.abspath(os.path.expanduser(state_db or os.path.join(home, "state.db")))
 
 
+_RUNTIME_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+CODEX_HOME_RECORD = os.path.join(_RUNTIME_ROOT, "CODEX_HOME")
+
+
+def recorded_codex_home(record_path=None):
+    """Return the absolute ``CODEX_HOME`` the installer recorded, or ``""``.
+
+    The MCP server starts with the agent app's environment, which often lacks a
+    shell-only ``CODEX_HOME``; this record keeps it on the server's folder.
+    """
+    try:
+        with open(record_path or CODEX_HOME_RECORD, encoding="utf-8") as handle:
+            value = handle.read(4097)
+    except (OSError, UnicodeDecodeError):
+        return ""
+    # Strip like the environment value, so the server and the MCP agree.
+    value = value.strip()
+    if not value or len(value) > 4096 or not os.path.isabs(value):
+        return ""
+    if any(ord(char) < 32 or ord(char) == 127 for char in value):
+        return ""
+    return value
+
+
+def resolve_codex_home(environ=None, record_path=None):
+    """Return Codex's state folder.
+
+    ``CODEX_HOME`` from the environment wins, then the installer's record,
+    then ``~/.codex``.
+    """
+    environ = os.environ if environ is None else environ
+    home = (
+        str(environ.get("CODEX_HOME") or "").strip()
+        or recorded_codex_home(record_path)
+        or "~/.codex"
+    )
+    return os.path.abspath(os.path.expanduser(home))
+
+
+CODEX_HOME = resolve_codex_home()
+
+
 def agy_brain_dir_path(environ=None):
     return _default_agy_brain_dir(os.path.expanduser("~"), environ)
 
@@ -849,6 +891,14 @@ def file_signature(path):
 def home_shorten(path):
     home = os.path.expanduser("~")
     return path.replace(home, "~", 1) if path and path.startswith(home) else path
+
+
+def config_path_label(path):
+    """Label an agent config or skill path; a Codex folder outside home shows as $CODEX_HOME."""
+    shortened = home_shorten(path)
+    if shortened == path and path and (path == CODEX_HOME or path.startswith(CODEX_HOME + os.sep)):
+        return "$CODEX_HOME" + path[len(CODEX_HOME):]
+    return shortened
 
 
 def metric_availability(provider, **overrides):
