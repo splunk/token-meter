@@ -976,8 +976,14 @@ class TokenMeterTray:
         self.quit_item = self._action_item("Quit Token Meter Tray", lambda *_: Gtk.main_quit())
         self._assemble_menu()
         self.indicator.set_menu(self.menu)
+        self._poll_scheduled()
+
+    def _poll_scheduled(self):
         self.poll()
-        GLib.timeout_add_seconds(2, self.poll)
+        power = self.snapshot.get("power")
+        interval = 10 if isinstance(power, dict) and power.get("active") is True else 2
+        GLib.timeout_add_seconds(interval, self._poll_scheduled)
+        return False
 
     def _submenu_item(self, label):
         item = Gtk.MenuItem(label=label)

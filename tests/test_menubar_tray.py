@@ -795,6 +795,25 @@ class TrayLogicTests(unittest.TestCase):
         tray.status_display_mode = "automatic"
         return tray
 
+    def test_poll_schedule_follows_low_power_and_recovers_after_failure(self):
+        tray = self.tray_instance()
+        tray.snapshot = {}
+        glib = mock.Mock()
+        def poll_with(snapshot):
+            tray.snapshot = snapshot
+        with mock.patch.object(self.tray, "GLib", glib), \
+                mock.patch.object(tray, "poll") as poll:
+            # Exercise the scheduling callback with successive server states.
+            poll.side_effect = lambda: poll_with({"power": {"active": True}})
+            self.assertFalse(tray._poll_scheduled())
+            self.assertEqual(glib.timeout_add_seconds.call_args.args[0], 10)
+            poll.side_effect = lambda: poll_with({"power": {"active": False}})
+            tray._poll_scheduled()
+            self.assertEqual(glib.timeout_add_seconds.call_args.args[0], 2)
+            poll.side_effect = lambda: poll_with({})
+            tray._poll_scheduled()
+            self.assertEqual(glib.timeout_add_seconds.call_args.args[0], 2)
+
     def test_notification_feed_is_parsed_and_delivered_oldest_first(self):
         feed = self.tray.parse_notification_feed(self.feed())
         self.assertEqual(feed["quota_threshold"], 90)

@@ -476,7 +476,7 @@ discovery stay immediate. `/state` and `/menubar` carry the public
 `power` status (`mode`, `active`, `reason`, `power_source`). The dashboard then
 freezes ambient motion (the ambient clock stops, so CSS animations and shaders hold their frame) and polls
 `/state` every 5 seconds and the selected session every 6; the macOS menu bar
-polls every 10 seconds (the Linux and Windows tray keeps its cadence).
+polls every 10 seconds, as does the Linux tray (the Windows tray keeps its cadence).
 Independent of low power, a hidden dashboard tab polls `/state` once a minute,
 which keeps browser budget alerts arriving, and stops the selected-session
 poll; ambient motion freezes after the window has been in the background for
