@@ -869,11 +869,14 @@ and a trace.
 
 Token Meter reads Codex sessions, including archived ones, from `$CODEX_HOME`
 (default `~/.codex`). On macOS and Linux the background server does not see
-variables set only in your shell, so rerun `./scripts/install` from a shell
-where `CODEX_HOME` is set to an absolute path; the installer records it for the
-server. Rerun it after changing or removing `CODEX_HOME`. In-app updates keep
-the recorded value. On Windows, set `CODEX_HOME` as a user environment variable
-so the server sees it at sign-in.
+variables set only in your shell, so the installer records `CODEX_HOME` for it.
+When `CODEX_HOME` is not in the installer's environment, it asks your login
+shell. In-app updates keep the recorded value, and ask your login shell only if
+no earlier install or update has, so a folder set in your shell startup file is
+picked up without a reinstall. Rerun `./scripts/install` if sessions are still
+missing, or after changing or removing `CODEX_HOME`. On
+Windows, set `CODEX_HOME` as a user environment variable so the server sees it
+at sign-in.
 
 The `tokenmeter` MCP server runs inside the app that starts it. It uses that
 app's `CODEX_HOME` when the app has one, and otherwise the value the installer

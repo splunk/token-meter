@@ -1358,7 +1358,8 @@ class MacIndexPythonTests(unittest.TestCase):
                     executable.chmod(0o755)
                 result = run_contained(
                     ["/bin/bash", str(root / "scripts/install-launch-agent"), "backend-only"],
-                    env={**os.environ, "HOME": str(home),
+                    env={**{k: v for k, v in os.environ.items() if k != "SHELL"},
+                         "HOME": str(home),
                          "PATH": f"{old_bin}:{fixed_bin}:/usr/bin:/bin"},
                     cwd=root, capture_output=True, text=True, timeout=15,
                 )
@@ -1389,15 +1390,204 @@ class CodexHomeServiceEnvironmentTests(unittest.TestCase):
             path.chmod(0o755)
         return root, bin_dir
 
-    def _run(self, home, root, bin_dir, script, codex_home):
-        env = {key: value for key, value in os.environ.items() if key != "CODEX_HOME"}
+    def _run(self, home, root, bin_dir, script, codex_home, shell=None, extra_env=None,
+             mode="backend-only"):
+        # Keep the developer's own login shell out of these runs unless a test
+        # passes a fake one.
+        env = {key: value for key, value in os.environ.items()
+               if key not in ("CODEX_HOME", "SHELL")}
         env.update({"HOME": str(home), "XDG_CONFIG_HOME": str(home / ".config"),
                     "PATH": f"{bin_dir}:/usr/bin:/bin"})
         if codex_home is not None:
             env["CODEX_HOME"] = codex_home
-        result = run_contained(["/bin/bash", str(root / "scripts" / script), "backend-only"],
+        if shell is not None:
+            env["SHELL"] = str(shell)
+        env.update(extra_env or {})
+        result = run_contained(["/bin/bash", str(root / "scripts" / script), mode],
                                env=env, cwd=root, capture_output=True, text=True, timeout=15)
         self.assertEqual(result.returncode, 0, result.stderr)
+        return result
+
+    def _fake_shell(self, home, body, name="zsh"):
+        # Installers call "$SHELL -l -i -c CMD"; a fake shell runs CMD with sh.
+        shells = home / "shells"
+        shells.mkdir(exist_ok=True)
+        path = shells / name
+        path.write_text("#!/bin/sh\n" + body + "\n")
+        path.chmod(0o755)
+        return path
+
+    def _recorded(self, home, root, script):
+        record = root / "CODEX_HOME"
+        recorded = record.read_text() if record.exists() else None
+        if script == "install-launch-agent":
+            with (home / "Library/LaunchAgents/com.token-meter.server.plist").open("rb") as handle:
+                env = plistlib.load(handle).get("EnvironmentVariables")
+            service = (env or {}).get("CODEX_HOME")
+        else:
+            unit = (home / ".config/systemd/user/token-meter-server.service").read_text()
+            lines = [l for l in unit.splitlines() if l.startswith("Environment=")]
+            service = lines[0][len('Environment="CODEX_HOME='):-1] if lines else None
+        return recorded, service
+
+    # The login-shell probe runs through the installer's python3.
+    INSTALLERS = (
+        ("install-launch-agent", {"python3": f'exec "{sys.executable}" "$@"',
+                                  "launchctl": "exit 0"}),
+        ("install-systemd-user", {"python3": f'exec "{sys.executable}" "$@"',
+                                  "systemctl": "exit 0", "uname": "echo Linux"}),
+    )
+
+    def test_installers_read_codex_home_from_the_login_shell_when_unset(self):
+        # A background update runs without the user's shell environment; the
+        # login shell still knows the folder.
+        body = 'echo "welcome banner"; export CODEX_HOME=/from/login/codex; eval "$4"; echo after'
+        for script, fakes in self.INSTALLERS:
+            with self.subTest(script=script), tempfile.TemporaryDirectory() as tmp:
+                home = Path(tmp)
+                root, bin_dir = self._stage(home, script, fakes)
+                result = self._run(home, root, bin_dir, script, None,
+                                   shell=self._fake_shell(home, body))
+                self.assertEqual(self._recorded(home, root, script),
+                                 ("/from/login/codex\n", "/from/login/codex"))
+                self.assertIn("Using CODEX_HOME from your login shell.", result.stdout)
+
+    def test_installers_prefer_the_environment_and_skip_unusable_shells(self):
+        for script, fakes in self.INSTALLERS:
+            with self.subTest(script=script, case="env wins"), tempfile.TemporaryDirectory() as tmp:
+                home = Path(tmp)
+                root, bin_dir = self._stage(home, script, fakes)
+                probed = home / "probed"
+                shell = self._fake_shell(home, f'touch "{probed}"; export CODEX_HOME=/other; eval "$4"')
+                self._run(home, root, bin_dir, script, "/from/env", shell=shell)
+                self.assertEqual(self._recorded(home, root, script), ("/from/env\n", "/from/env"))
+                self.assertFalse(probed.exists())
+            for case, name, body in (
+                ("unknown shell", "nologin", 'export CODEX_HOME=/x; eval "$4"'),
+                ("relative value", "zsh", 'export CODEX_HOME=relative/codex; eval "$4"'),
+                ("unset in shell", "bash", 'unset CODEX_HOME; eval "$4"'),
+                ("multi-line value", "zsh", "export CODEX_HOME='/a\n/b'; eval \"$4\""),
+                ("failing shell", "zsh", 'exit 3'),
+            ):
+                with self.subTest(script=script, case=case), tempfile.TemporaryDirectory() as tmp:
+                    home = Path(tmp)
+                    root, bin_dir = self._stage(home, script, fakes)
+                    self._run(home, root, bin_dir, script, None,
+                              shell=self._fake_shell(home, body, name))
+                    self.assertEqual(self._recorded(home, root, script), (None, None))
+                    self.assertEqual((root / "CODEX_HOME_PROBED").exists(),
+                                     case != "unknown shell")
+
+    def test_a_hanging_login_shell_does_not_stall_the_install_or_outlive_it(self):
+        script, fakes = self.INSTALLERS[0]
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            root, bin_dir = self._stage(home, script, fakes)
+            pid_file = home / "child.pid"
+            shell = self._fake_shell(home, f'sleep 60 & echo $! > "{pid_file}"; sleep 60')
+            started = time.monotonic()
+            self._run(home, root, bin_dir, script, None, shell=shell)
+            self.assertLess(time.monotonic() - started, 12)
+            self.assertEqual(self._recorded(home, root, script), (None, None))
+            self.assertFalse(self._alive(int(pid_file.read_text())))
+            # A shell that never answered does not use up the one update-time try.
+            self.assertFalse((root / "CODEX_HOME_PROBED").exists())
+
+    def test_the_probe_stops_background_children_and_runs_without_a_terminal(self):
+        script, fakes = self.INSTALLERS[0]
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            root, bin_dir = self._stage(home, script, fakes)
+            seen = home / "seen"
+            body = (f'sleep 60 & echo $! > "{seen}.pid"; '
+                    f'{{ pwd; ps -o tty= -p $$; }} > "{seen}"; '
+                    'export CODEX_HOME=/from/login; eval "$4"')
+            self._run(home, root, bin_dir, script, None, shell=self._fake_shell(home, body))
+            cwd, tty = seen.read_text().splitlines()
+            self.assertEqual(Path(cwd).resolve(), root.resolve())
+            self.assertIn(tty.strip(), ("?", "??"))
+            self.assertFalse(self._alive(int(Path(f"{seen}.pid").read_text())))
+
+    def test_explicitly_empty_codex_home_skips_the_login_shell(self):
+        for script, fakes in self.INSTALLERS:
+            with self.subTest(script=script), tempfile.TemporaryDirectory() as tmp:
+                home = Path(tmp)
+                root, bin_dir = self._stage(home, script, fakes)
+                shell = self._fake_shell(home, 'export CODEX_HOME=/from/login; eval "$4"')
+                self._run(home, root, bin_dir, script, "", shell=shell)
+                self.assertEqual(self._recorded(home, root, script), (None, None))
+
+    def test_menubar_step_reuses_the_server_step_answer(self):
+        # scripts/install calls the server step, then menubar-only; the second
+        # call must write what the first recorded, not ask the shell again.
+        for script, fakes in self.INSTALLERS:
+            with self.subTest(script=script), tempfile.TemporaryDirectory() as tmp:
+                home = Path(tmp)
+                root, bin_dir = self._stage(home, script, fakes)
+                for runner in ("run-menubar", "run-tray"):
+                    (root / "scripts" / runner).write_text("#!/bin/sh\n")
+                    (root / "scripts" / runner).chmod(0o755)
+                (root / "CODEX_HOME").write_text("/from/server/step\n")
+                probed = home / "probed"
+                shell = self._fake_shell(home, f'touch "{probed}"; export CODEX_HOME=/other; eval "$4"')
+                self._run(home, root, bin_dir, script, None, shell=shell, mode="menubar-only")
+                self.assertFalse(probed.exists())
+                self.assertEqual(self._recorded(home, root, script),
+                                 ("/from/server/step\n", "/from/server/step"))
+
+    def test_updates_keep_the_record_and_ask_the_login_shell_only_once(self):
+        # An in-app update runs without CODEX_HOME (on Linux it starts from the
+        # user manager's environment), so it keeps the recorded value, and with
+        # nothing recorded it asks the shell once rather than on every update.
+        updating = {"TOKEN_METER_UPDATING": "1"}
+        for script, fakes in self.INSTALLERS:
+            with self.subTest(script=script), tempfile.TemporaryDirectory() as tmp:
+                home = Path(tmp)
+                root, bin_dir = self._stage(home, script, fakes)
+                probed = home / "probed"
+                shell = self._fake_shell(home, f'touch "{probed}"; unset CODEX_HOME; eval "$4"')
+                marker = root / "CODEX_HOME_PROBED"
+
+                (root / "CODEX_HOME").write_text("/kept/codex\n")
+                self._run(home, root, bin_dir, script, None, shell=shell, extra_env=updating)
+                self.assertEqual(self._recorded(home, root, script), ("/kept/codex\n", "/kept/codex"))
+                self.assertFalse(probed.exists())
+
+                (root / "CODEX_HOME").unlink()
+                self._run(home, root, bin_dir, script, None, shell=shell, extra_env=updating)
+                self.assertTrue(probed.exists())
+                self.assertTrue(marker.exists())
+                self.assertEqual(self._recorded(home, root, script), (None, None))
+
+                probed.unlink()
+                self._run(home, root, bin_dir, script, None, shell=shell, extra_env=updating)
+                self.assertFalse(probed.exists())
+
+                # An install the user runs still asks, and a value removed from
+                # the shell is cleared.
+                (root / "CODEX_HOME").write_text("/stale\n")
+                self._run(home, root, bin_dir, script, None, shell=shell)
+                self.assertTrue(probed.exists())
+                self.assertEqual(self._recorded(home, root, script), (None, None))
+
+    def test_a_failing_python_leaves_the_install_running(self):
+        for script, fakes in self.INSTALLERS:
+            with self.subTest(script=script), tempfile.TemporaryDirectory() as tmp:
+                home = Path(tmp)
+                root, bin_dir = self._stage(home, script, {**fakes, "python3": "exit 1"})
+                shell = self._fake_shell(home, 'export CODEX_HOME=/from/login; eval "$4"')
+                self._run(home, root, bin_dir, script, None, shell=shell)
+                self.assertEqual(self._recorded(home, root, script), (None, None))
+
+    @staticmethod
+    def _alive(pid):
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return False
+        state = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)],
+                               capture_output=True, text=True).stdout.strip()
+        return bool(state) and not state.startswith("Z")
 
     def test_launch_agent_records_codex_home_only_when_set(self):
         for codex_home in (self.CODEX_HOME, None):

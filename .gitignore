@@ -48,3 +48,4 @@ assets/
 .codex-slide-review
 # Installer record of a custom Codex folder (runtime only)
 /CODEX_HOME
+/CODEX_HOME_PROBED

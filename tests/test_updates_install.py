@@ -740,6 +740,9 @@ class InstallationTests(unittest.TestCase):
         self.assertIn('INSTALL_SCRIPT="$SOURCE_ROOT/scripts/install"', script)
         self.assertIn('INSTALL_SCRIPT="$SOURCE_ROOT/scripts/install-linux"', script)
         self.assertIn('TOKEN_METER_INSTALL_ROOT="$RUNTIME_ROOT" "$INSTALL_SCRIPT"', script)
+        # Both install calls mark the run as an update, so the installer keeps a
+        # recorded CODEX_HOME instead of asking the login shell every time.
+        self.assertEqual(script.count('TOKEN_METER_UPDATING=1 TOKEN_METER_INSTALL_ROOT="$RUNTIME_ROOT" "$INSTALL_SCRIPT"'), 2)
         self.assertNotIn("reset --hard", script)
         self.assertNotIn("sudo ", script)
 

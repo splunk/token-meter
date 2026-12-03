@@ -193,10 +193,10 @@ if [[ "$(cat "$RUNTIME_ROOT/INSTALL_MODE" 2>/dev/null || true)" == "backend-only
   install_mode_argument="--backend-only"
 fi
 if [[ -n "$install_mode_argument" ]]; then
-  TOKEN_METER_INSTALL_ROOT="$RUNTIME_ROOT" "$INSTALL_SCRIPT" "$install_mode_argument" \
+  TOKEN_METER_UPDATING=1 TOKEN_METER_INSTALL_ROOT="$RUNTIME_ROOT" "$INSTALL_SCRIPT" "$install_mode_argument" \
     || fail_update "install_failed"
 else
-  TOKEN_METER_INSTALL_ROOT="$RUNTIME_ROOT" "$INSTALL_SCRIPT" \
+  TOKEN_METER_UPDATING=1 TOKEN_METER_INSTALL_ROOT="$RUNTIME_ROOT" "$INSTALL_SCRIPT" \
     || fail_update "install_failed"
 fi
 
