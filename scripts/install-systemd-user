@@ -22,12 +22,76 @@ esac
 command -v systemctl >/dev/null 2>&1 || { echo "Missing executable: systemctl" >&2; exit 1; }
 mkdir -p "$SYSTEMD_USER_DIR"
 
+# Background updates run without the user's shell environment, so an install
+# that never saw CODEX_HOME would never record it. When it is unset, ask the
+# user's login shell once. The shell starts from the runtime folder in its own
+# session with no terminal, and its whole process group is stopped within 5 s.
+# It succeeds only when the shell finished, so a timeout can be retried.
+login_shell_codex_home() {
+  local shell="${SHELL:-}"
+  [[ "$shell" == /* && -x "$shell" ]] || return 1
+  case "${shell##*/}" in
+    zsh|bash|sh|ksh|dash|fish) ;;
+    *) return 1 ;;
+  esac
+  "$PYTHON_BIN" -I - "$shell" "$ROOT" 2>/dev/null <<'PY'
+import os, signal, subprocess, sys, tempfile
+shell, cwd = sys.argv[1], sys.argv[2]
+env = {key: value for key, value in os.environ.items() if key != "CODEX_HOME"}
+begin, end = "TOKEN_METER_CODEX_HOME_BEGIN", "TOKEN_METER_CODEX_HOME_END"
+script = 'printf "\\n%s\\n%s\\n%s\\n" ' + begin + ' "$CODEX_HOME" ' + end
+with tempfile.TemporaryFile() as out:
+    proc = subprocess.Popen([shell, "-l", "-i", "-c", script], cwd=cwd, env=env,
+                            stdin=subprocess.DEVNULL, stdout=out,
+                            stderr=subprocess.DEVNULL, start_new_session=True)
+    try:
+        proc.wait(timeout=5)
+        finished = True
+    except subprocess.TimeoutExpired:
+        finished = False
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except OSError:
+        pass
+    proc.wait()
+    if not finished:
+        sys.exit(2)
+    out.seek(0)
+    lines = out.read(65536).decode("utf-8", "replace").split("\n")
+if begin in lines:
+    start = len(lines) - 1 - lines[::-1].index(begin)
+    if lines[start + 2:start + 3] == [end]:
+        print(lines[start + 1])
+PY
+}
+
 # A user service does not inherit the login shell environment. Carry a custom
 # Codex state folder into the server so it reads the sessions Codex writes.
 # Record only an absolute CODEX_HOME without control characters; a relative
 # value would resolve against the runtime folder, and a newline could inject
 # unit lines into the service file.
 codex_home_value="${CODEX_HOME:-}"
+# Without CODEX_HOME in the environment: the menu bar step and in-app updates
+# keep what was recorded (the server step of this install wrote it, and a
+# Linux update starts from the user manager's environment). An install run by
+# the user asks the login shell; an update asks only once, if nothing was ever
+# found, so it does not rerun the user's shell startup files on every update.
+CODEX_HOME_PROBED="$ROOT/CODEX_HOME_PROBED"
+if [[ -z "${CODEX_HOME+set}" ]]; then
+  if [[ "$MODE" == "menubar-only" || "${TOKEN_METER_UPDATING:-}" == "1" ]]; then
+    codex_home_value="$(head -n 1 "$ROOT/CODEX_HOME" 2>/dev/null || true)"
+  fi
+  if [[ -z "$codex_home_value" && "$MODE" != "menubar-only" ]] \
+    && [[ "${TOKEN_METER_UPDATING:-}" != "1" || ! -e "$CODEX_HOME_PROBED" ]]; then
+    echo "Checking your login shell for CODEX_HOME..."
+    if codex_home_value="$(login_shell_codex_home)"; then
+      { : > "$CODEX_HOME_PROBED"; } 2>/dev/null || true
+    else
+      codex_home_value=""
+    fi
+    [[ -z "$codex_home_value" ]] || echo "Using CODEX_HOME from your login shell."
+  fi
+fi
 if [[ "$codex_home_value" == "~" || "$codex_home_value" == "~/"* ]]; then
   codex_home_value="$HOME${codex_home_value:1}"
 fi
