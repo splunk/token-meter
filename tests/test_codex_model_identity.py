@@ -177,6 +177,7 @@ class CodexModelIdentityTests(unittest.TestCase):
 
     def test_local_action_route_accepts_only_the_opaque_session_key(self):
         handler = object.__new__(meter.H)
+        handler._authenticated = lambda: True  # owner auth has its own tests
         handler.path = "/settings/session-model-identity"
         handler.headers = {
             "Content-Type": "application/json",
@@ -364,6 +365,7 @@ class HermesModelIdentityTests(unittest.TestCase):
 
     def test_local_action_route_forwards_the_hermes_provider(self):
         handler = object.__new__(meter.H)
+        handler._authenticated = lambda: True  # owner auth has its own tests
         handler.path = "/settings/session-model-identity"
         key = "b" * 64
         body = json.dumps({

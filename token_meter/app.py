@@ -67,6 +67,7 @@ from token_meter.app_helpers.agents import (
     agent_usage_day_keys,
     agent_usage_tool_categories,
 )
+from token_meter.app_helpers import local_auth as _local_auth
 from token_meter.app_helpers.capabilities import (
     SKILL_PATH_RE,
     _ACTION_TOKEN,
@@ -11000,6 +11001,14 @@ def health_state(expected_runtime=None):
     return payload, 200 if page_ready else 503
 
 
+PUBLIC_HEALTH_FIELDS = ("ok", "state_ready", "inventory_ready", "port", "page_ready", "runtime_matches")
+
+
+def public_health_payload(payload):
+    """Readiness only, for callers without the owner's token: no source counts or clients."""
+    return {key: payload[key] for key in PUBLIC_HEALTH_FIELDS if key in payload}
+
+
 class H(BaseHTTPRequestHandler):
     def handle(self):
         try:
@@ -11026,7 +11035,10 @@ class H(BaseHTTPRequestHandler):
         if not self._host_allowed():
             return
         req_path = urlparse(self.path).path
-        if req_path in ("/performance", "/performance.html"):
+        if ((req_path in ("/performance", "/performance.html") or is_dashboard_page_path(req_path))
+                and not self._authenticated()):
+            self._send_locked_page(head=True)
+        elif req_path in ("/performance", "/performance.html"):
             path = performance_page_path()
             body = b"" if path else missing_performance_html().encode()
             self.send_response(200 if path else 503)
@@ -11071,11 +11083,70 @@ class H(BaseHTTPRequestHandler):
         self._json({"ok": False, "error": "Forbidden."}, 403)
         return False
 
+    def _server_port(self):
+        try:
+            return int(self.server.server_address[1])
+        except (AttributeError, IndexError, TypeError, ValueError):
+            return PORT
+
+    def _authenticated(self):
+        """True for the owner: the 0600 API token as Bearer, or the browser session cookie.
+
+        Loopback is shared by every local account, so Host and Origin checks alone
+        do not identify the user; this does.
+        """
+        authorization = self.headers.get("Authorization") or ""
+        scheme, _, credential = authorization.partition(" ")
+        if scheme.lower() == "bearer" and api_token_matches(credential.strip()):
+            return True
+        cookie = self.headers.get("Cookie") or ""
+        if not cookie:
+            return False
+        return _local_auth.session_cookie_matches(cookie, self._server_port(), _read_api_token())
+
+    def _require_auth(self):
+        if self._authenticated():
+            return True
+        self._json({"ok": False, "error": "Unauthorized."}, 401)
+        return False
+
+    def _send_locked_page(self, head=False):
+        body = _local_auth.locked_page_html().encode()
+        if head:
+            self.send_response(401)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            return
+        self._send(body, status=401)
+
+    def _auth_post(self):
+        """Exchange the owner's API token for an HttpOnly session cookie."""
+        origin = self.headers.get("Origin") or ""
+        if origin and (urlparse(origin).hostname or "") not in ("localhost", "127.0.0.1", "::1"):
+            self._json({"ok": False, "error": "Forbidden."}, 403)
+            return
+        candidate = (self.headers.get(_local_auth.AUTH_HEADER) or "").strip()
+        token = _read_api_token()
+        if not (token and candidate and secrets.compare_digest(
+                candidate.encode("utf-8", "replace"), token.encode("ascii"))):
+            self._json({"ok": False, "error": "Unauthorized."}, 401)
+            return
+        body = b'{"ok": true}'
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store, max-age=0")
+        self.send_header("Set-Cookie", _local_auth.set_cookie_header(self._server_port(), token))
+        self.end_headers()
+        self.wfile.write(body)
+
     def _local_api_allowed(self):
         """Gate the local API: exact loopback Host, loopback Origin, then a token.
 
         The Host check blocks DNS rebinding; tokens are the API token (Bearer) or
-        the dashboard's per-process action token. Sends the refusal itself.
+        the dashboard's per-process action token with the owner's session cookie.
+        Sends the refusal itself.
         """
         if not self._host_allowed():
             return False
@@ -11086,9 +11157,11 @@ class H(BaseHTTPRequestHandler):
         authorization = self.headers.get("Authorization") or ""
         scheme, _, credential = authorization.partition(" ")
         action_token = self.headers.get("X-Token-Meter-Action") or ""
-        if ((scheme.lower() == "bearer" and api_token_matches(credential.strip()))
-                or (action_token and secrets.compare_digest(
-                    action_token.encode("utf-8", "replace"), _ACTION_TOKEN.encode("ascii")))):
+        if scheme.lower() == "bearer" and api_token_matches(credential.strip()):
+            return True
+        if (action_token and secrets.compare_digest(
+                action_token.encode("utf-8", "replace"), _ACTION_TOKEN.encode("ascii"))
+                and self._authenticated()):
             return True
         self._json({"ok": False, "error": "Unauthorized."}, 401)
         return False
@@ -11106,12 +11179,24 @@ class H(BaseHTTPRequestHandler):
         if req_path == "/api/v1/api-token/rotate":
             if length > 0:
                 self.rfile.read(length)
+            # A dashboard tab that rotates the token stays signed in; every other browser is signed out.
+            renew_session = _local_auth.session_cookie_matches(
+                self.headers.get("Cookie") or "", self._server_port(), _read_api_token())
             try:
                 rotate_api_token()
             except OSError:
                 self._json({"ok": False, "error": "Token Meter could not rotate the API token."}, 500)
                 return
-            self._json({"ok": True})
+            token = _read_api_token() if renew_session else None
+            body = b'{"ok": true}'
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store, max-age=0")
+            if token:
+                self.send_header("Set-Cookie", _local_auth.set_cookie_header(self._server_port(), token))
+            self.end_headers()
+            self.wfile.write(body)
             return
         if not (self.headers.get("Content-Type") or "").startswith("application/json"):
             self._json({"ok": False, "error": "JSON request required."}, 415)
@@ -11167,6 +11252,9 @@ class H(BaseHTTPRequestHandler):
         if not self._host_allowed():
             return
         req_path = urlparse(self.path).path
+        if req_path == "/auth":
+            self._auth_post()
+            return
         if req_path in ("/api/v1/cost-discounts", "/api/v1/api-token/rotate", "/api/v1/budgets"):
             self._api_post(req_path)
             return
@@ -11191,6 +11279,8 @@ class H(BaseHTTPRequestHandler):
         if not content_type.startswith("application/json"):
             self._send(json.dumps({"ok": False, "error": "JSON request required."}),
                        "application/json", status=415)
+            return
+        if not self._require_auth():
             return
         action_token = self.headers.get("X-Token-Meter-Action") or ""
         if not action_token or not secrets.compare_digest(action_token, _ACTION_TOKEN):
@@ -11452,6 +11542,24 @@ class H(BaseHTTPRequestHandler):
             return
         parsed = urlparse(self.path)
         req_path = parsed.path
+        if req_path == "/auth":
+            self._send(_local_auth.auth_page_html())
+            return
+        if req_path == "/health":
+            runtime_values = parse_qs(parsed.query, keep_blank_values=True).get("runtime")
+            expected = None if runtime_values is None else (runtime_values[0] if len(runtime_values) == 1 else "")
+            payload, status = health_state(expected_runtime=expected)
+            if not self._authenticated():
+                payload = public_health_payload(payload)
+            self._send(json.dumps(payload), "application/json", status=status)
+            return
+        if req_path in ("/performance", "/performance.html") or is_dashboard_page_path(req_path):
+            if not self._authenticated():
+                self._send_locked_page()
+                return
+        elif not dashboard_asset_path(req_path) and req_path != "/events":
+            if not self._require_auth():
+                return
         if req_path in ("/performance", "/performance.html"):
             path = performance_page_path()
             if path:
@@ -11578,11 +11686,6 @@ class H(BaseHTTPRequestHandler):
             self._send(json.dumps(notifications_payload(refresh_notifications())), "application/json")
         elif req_path in ("/api/v1/cost-discounts", "/api/v1/cost-discounts/resolve", "/api/v1/budgets"):
             self._api_get(parsed)
-        elif req_path == "/health":
-            runtime_values = parse_qs(parsed.query, keep_blank_values=True).get("runtime")
-            expected = None if runtime_values is None else (runtime_values[0] if len(runtime_values) == 1 else "")
-            payload, status = health_state(expected_runtime=expected)
-            self._send(json.dumps(payload), "application/json", status=status)
         elif req_path == "/updates/status":
             self._send(json.dumps(software_update_status()), "application/json")
         elif req_path == "/events":

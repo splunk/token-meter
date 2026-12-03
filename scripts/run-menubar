@@ -9,10 +9,14 @@ case "$(uname -s)" in
     BIN="$CONTENTS/MacOS/token-meter-menubar"
     INFO="$CONTENTS/Info.plist"
     STAMP="$CONTENTS/source.sha256"
-    fingerprint="$(shasum -a 256 "$ROOT/menubar/TokenMeterMenuBar.swift" "$ROOT/menubar/Info.plist" | awk '{print $1}')" || exit 1
-    if [[ -x "$BIN" && -f "$INFO" && ! -e "$STAMP"
-          && "$BIN" -nt "$ROOT/menubar/TokenMeterMenuBar.swift"
-          && "$BIN" -nt "$ROOT/menubar/Info.plist" ]] \
+    # Every Swift file in menubar/ builds one @main app (-parse-as-library).
+    swift_sources=("$ROOT"/menubar/*.swift)
+    fingerprint="$(shasum -a 256 "${swift_sources[@]}" "$ROOT/menubar/Info.plist" | awk '{print $1}')" || exit 1
+    binary_newer=1
+    for swift_source in "${swift_sources[@]}" "$ROOT/menubar/Info.plist"; do
+      [[ "$BIN" -nt "$swift_source" ]] || binary_newer=0
+    done
+    if [[ -x "$BIN" && -f "$INFO" && ! -e "$STAMP" && "$binary_newer" == 1 ]] \
         && cmp -s "$INFO" "$ROOT/menubar/Info.plist"; then
       # Older installs have a binary but no stamp. Adopt it only if it is newer
       # than both inputs and can still run against the local menu endpoint.
@@ -60,9 +64,9 @@ case "$(uname -s)" in
     build_dir="$(mktemp -d "$CONTENTS/MacOS/.build.XXXXXX")" || exit 1
     trap 'rm -rf "$build_dir"' EXIT
     if [[ -n "$selected_swift_sdk" ]]; then
-      swiftc -sdk "$selected_swift_sdk" "$ROOT/menubar/TokenMeterMenuBar.swift" -o "$build_dir/token-meter-menubar" || exit 1
+      swiftc -sdk "$selected_swift_sdk" -parse-as-library "${swift_sources[@]}" -o "$build_dir/token-meter-menubar" || exit 1
     else
-      swiftc "$ROOT/menubar/TokenMeterMenuBar.swift" -o "$build_dir/token-meter-menubar" || exit 1
+      swiftc -parse-as-library "${swift_sources[@]}" -o "$build_dir/token-meter-menubar" || exit 1
     fi
     mv -f "$build_dir/token-meter-menubar" "$BIN" || exit 1
     rmdir "$build_dir" || exit 1

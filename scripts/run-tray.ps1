@@ -577,6 +577,75 @@ function Write-TrayStatus([bool]$Ready, [bool]$Connected) {
     Move-Item -LiteralPath $Temporary -Destination $StatusPath -Force
 }
 
+# The owner's API token. Loopback is shared by every local account, so the server
+# answers data requests only with it.
+function Get-TokenMeterApiToken {
+    $TokenPath = $env:TOKEN_METER_API_TOKEN
+    if (-not $TokenPath) { $TokenPath = Join-Path $HOME ".token-meter\api-token" }
+    try {
+        $Token = ([System.IO.File]::ReadAllText($TokenPath)).Trim()
+    } catch {
+        return $null
+    }
+    if ($Token -match '^[A-Za-z0-9_-]{32,128}$') { return $Token }
+    return $null
+}
+
+# Loopback ports are shared by every local account, so the token goes only to a
+# listener on the server port that runs under this account's SID. The owning PID
+# is remembered and rechecked once it exits, or every minute.
+$script:ServerOwnerPid = 0
+$script:ServerOwnerStart = $null
+$script:ServerOwnerCheckedAt = [DateTime]::MinValue
+function Test-TokenMeterServerOwned {
+    # A cache hit needs the same PID with the same start time. Another account's process
+    # does not expose its start time, so a reused PID never matches.
+    if ($script:ServerOwnerPid -and ([DateTime]::UtcNow - $script:ServerOwnerCheckedAt).TotalSeconds -lt 60) {
+        $Cached = Get-Process -Id $script:ServerOwnerPid -ErrorAction SilentlyContinue
+        if ($Cached -and $script:ServerOwnerStart -and $Cached.StartTime -eq $script:ServerOwnerStart) {
+            return $true
+        }
+    }
+    $script:ServerOwnerPid = 0
+    $script:ServerOwnerStart = $null
+    $script:ServerOwnerCheckedAt = [DateTime]::UtcNow
+    try {
+        $Me = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+        $Rows = @(Get-NetTCPConnection -LocalAddress 127.0.0.1 -LocalPort 8722 -State Listen -ErrorAction Stop)
+        if ($Rows.Count -eq 0) { return $false }
+        foreach ($Row in $Rows) {
+            $Process = Get-CimInstance Win32_Process -Filter "ProcessId=$($Row.OwningProcess)"
+            $Owner = if ($Process) { Invoke-CimMethod -InputObject $Process -MethodName GetOwnerSid } else { $null }
+            if (-not $Owner -or $Owner.Sid -ne $Me) { return $false }
+        }
+        $script:ServerOwnerPid = [int]$Rows[0].OwningProcess
+        $script:ServerOwnerStart = (Get-Process -Id $script:ServerOwnerPid -ErrorAction SilentlyContinue).StartTime
+        return $true
+    } catch {
+        return $false
+    }
+}
+
+function Get-TokenMeterVerifiedToken {
+    $Token = Get-TokenMeterApiToken
+    if ($Token -and (Test-TokenMeterServerOwned)) { return $Token }
+    return $null
+}
+
+function Get-TokenMeterAuthHeaders {
+    $Token = Get-TokenMeterVerifiedToken
+    if ($Token) { return @{ Authorization = "Bearer $Token" } }
+    return @{}
+}
+
+# /auth trades the token for the browser's session cookie, then opens the page.
+function Get-SignedInUrl([string]$Url) {
+    $Token = Get-TokenMeterVerifiedToken
+    if (-not $Token -or -not $Url.StartsWith("$($script:BaseUrl)/")) { return $Url }
+    $Target = $Url.Substring($script:BaseUrl.Length)
+    return "$($script:BaseUrl)/auth#t=$Token&next=$([Uri]::EscapeDataString($Target))"
+}
+
 function Open-TokenMeterUrl([string]$Url) {
     if ($script:OpenProbePath) {
         [System.IO.File]::WriteAllText(
@@ -586,7 +655,7 @@ function Open-TokenMeterUrl([string]$Url) {
         )
         return
     }
-    Start-Process -FilePath $Url | Out-Null
+    Start-Process -FilePath (Get-SignedInUrl $Url) | Out-Null
 }
 
 function Current-DashboardUrl {
@@ -760,11 +829,11 @@ function Invoke-TrayRefresh {
         if ($script:SelectedSessionId) {
             $Url += "?id=$([Uri]::EscapeDataString($script:SelectedSessionId))"
         }
-        $State = Invoke-RestMethod -Uri $Url -TimeoutSec 4
+        $State = Invoke-RestMethod -Uri $Url -Headers (Get-TokenMeterAuthHeaders) -TimeoutSec 4
         $Selection = Get-Value $State "selection" $null
         if ([bool](Get-Value $Selection "missing" $false)) {
             $script:SelectedSessionId = ""
-            $State = Invoke-RestMethod -Uri "$($script:BaseUrl)/menubar" -TimeoutSec 4
+            $State = Invoke-RestMethod -Uri "$($script:BaseUrl)/menubar" -Headers (Get-TokenMeterAuthHeaders) -TimeoutSec 4
         }
         $script:LastState = $State
         $script:Connected = $true

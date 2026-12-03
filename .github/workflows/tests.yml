@@ -123,7 +123,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Compile the menu-bar companion
-        run: swiftc menubar/TokenMeterMenuBar.swift -o "$RUNNER_TEMP/token-meter-menubar"
+        run: swiftc -parse-as-library menubar/*.swift -o "$RUNNER_TEMP/token-meter-menubar"
 
       # The smoke check reads the live /menubar payload, as it does after install.
       - name: Start the local server
@@ -131,7 +131,9 @@ jobs:
           python3 .github/scripts/write_sample_trace.py
           nohup python3 meter.py > "$RUNNER_TEMP/meter.log" 2>&1 &
           for _ in $(seq 1 120); do
-            curl -fsS --max-time 3 http://127.0.0.1:8722/menubar >/dev/null 2>&1 && exit 0
+            # /menubar needs the owner's API token, which the server creates at startup.
+            [ -f ~/.token-meter/api-token ] && printf 'header = "Authorization: Bearer %s"\n' "$(cat ~/.token-meter/api-token)" \
+              | curl -fsS -K - --max-time 3 http://127.0.0.1:8722/menubar >/dev/null 2>&1 && exit 0
             sleep 1
           done
           cat "$RUNNER_TEMP/meter.log"

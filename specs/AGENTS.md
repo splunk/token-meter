@@ -22,12 +22,14 @@ Token Meter reads local agent traces, calculates clearly labeled usage estimates
 | `token_meter/platforms/` | Host paths, process/update policy, and trash behavior |
 | `token_meter/domain/` | Runtime-neutral usage, timing, tools, insights, and aggregates |
 | `token_meter/domain/compare.py` | Content-free session comparison, cheapest/fastest picks, and same-title matching |
+| `token_meter/app_helpers/local_auth.py` | Per-user loopback auth: bearer token, `/auth` session cookie, locked page |
 | `token_meter/projections.py` | Explicit allowlisted public compatibility projections |
 | `dashboard/` | Browser dashboard source, one file per view: `styles/*.css`, `markup/*.html`, `js/*.js`. `page.manifest` lists the serving order; the server concatenates the parts into one page. Read the one part you need, not the assembled page |
 | `specs/DESIGN.md` | Visual system: tokens, provider identity, components, readability floor, contract |
 | `tests/contracts/test_design_system.py` | Design-system contract: tokens, scales, contrast, components, dead CSS, provider colors |
 | `scripts/style-snapshot.js` | Browser computed-style before/after diff for stylesheet-wide changes |
 | `menubar/TokenMeterMenuBar.swift` | Native AppKit companion, preferences, notifications |
+| `menubar/TokenMeterLocalAuth.swift` | Menu bar owner token, listener-owner check, signed-in dashboard opens |
 | `token_meter/services/work_insights.py` | Opt-in local classifier: queue, pacing, pause, loopback Ollama client, label ledger |
 | `token_meter/domain/work.py` | Work page aggregation over cached summaries and content-free labels |
 | `token_meter/domain/work_evidence.py` | Per-request cost slices and action evidence for Work insights |
@@ -60,12 +62,12 @@ Token Meter reads local agent traces, calculates clearly labeled usage estimates
 | `scripts/check-page` | Assemble the dashboard and parse its JavaScript |
 | `scripts/show [FILE] NAME` | Print one Python or dashboard JS definition with line numbers; use it instead of a wide grep or `sed -n` range |
 | `bash -n scripts/install scripts/install-linux scripts/install-launch-agent scripts/install-systemd-user scripts/run-menubar scripts/run-token-meter-mcp scripts/start-token-meter scripts/uninstall-launch-agent scripts/uninstall-systemd-user scripts/update scripts/update-linux scripts/setup-work-classifier scripts/check-page` | Check shell syntax |
-| `swiftc menubar/TokenMeterMenuBar.swift -o /private/tmp/token-meter-menubar` | Compile the native companion |
+| `swiftc -parse-as-library menubar/*.swift -o /private/tmp/token-meter-menubar` | Compile the native companion (one `@main` app across `menubar/*.swift`) |
 | `TOKEN_METER_MENUBAR_SMOKE=1 /private/tmp/token-meter-menubar` | Run deterministic native smoke output |
 | `powershell -NoProfile -Command "[void] [scriptblock]::Create((Get-Content -Raw scripts/install-windows.ps1))"` | Parse a Windows script on a Windows host |
 | `./scripts/install` | Stage and start the exact repository runtime |
 | `curl -fsS http://127.0.0.1:8722/health` | Verify server/page readiness |
-| `curl -fsS http://127.0.0.1:8722/menubar` | Verify compact native payload |
+| `printf 'header = "Authorization: Bearer %s"\n' "$(cat ~/.token-meter/api-token)" \| curl -fsS -K - http://127.0.0.1:8722/menubar` | Verify compact native payload (every data route needs the owner's API token) |
 | `git diff --check` | Reject whitespace errors |
 
 ## Rules & Patterns

@@ -1496,6 +1496,11 @@ class OllamaClientTests(unittest.TestCase):
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.addCleanup(self.server.shutdown)
         self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
+        if not (sys.platform == "darwin" or sys.platform.startswith("linux")):
+            # No listener-owner probe on this platform (Work insights is macOS-only); test_local_auth covers it.
+            owner = mock.patch.object(W, "listener_owned_by_current_user", return_value=True)
+            owner.start()
+            self.addCleanup(owner.stop)
 
     def test_classify_and_digest(self):
         FakeOllama.responses = {
@@ -2497,6 +2502,9 @@ class AppIntegrationTests(unittest.TestCase):
             self.assertTrue(meter.work_model_change_pending())
 
     def post(self, path, body, token=True):
+        owner = mock.patch.object(meter.H, "_authenticated", return_value=True)  # auth has its own tests
+        owner.start()
+        self.addCleanup(owner.stop)
         server = meter.TokenMeterHTTPServer(("127.0.0.1", 0), meter.H)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()

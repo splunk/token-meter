@@ -315,7 +315,7 @@ git diff --check
 For menu bar changes, also run:
 
 ```bash
-swiftc menubar/TokenMeterMenuBar.swift -o /private/tmp/token-meter-menubar
+swiftc -parse-as-library menubar/*.swift -o /private/tmp/token-meter-menubar
 TOKEN_METER_MENUBAR_SMOKE=1 /private/tmp/token-meter-menubar
 ```
 

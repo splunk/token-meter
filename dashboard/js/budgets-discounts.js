@@ -422,6 +422,6 @@ $('discount-rotate').onclick=async()=>{
   const response=await fetch('/api/v1/api-token/rotate',{method:'POST',headers:{'Content-Type':'application/json','X-Token-Meter-Action':token},body:'{}'});
   const result=await response.json().catch(()=>({}));
   if(!response.ok||!result.ok)throw new Error(result.error||'A new token could not be issued.');
-  discountSay('New token issued. Tools using the old token must read the new one.','warn');
+  discountSay('New token issued. This browser stays signed in; other browsers and tools using the old token must sign in again or read the new one.','warn');
  }catch(error){discountSay(error.message||String(error),'warn');}
 };

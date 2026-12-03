@@ -87,11 +87,16 @@ class LocalApiHttpBase(unittest.TestCase):
             self.addCleanup(patcher.stop)
         self.token = meter.ensure_api_token()
 
+    def session_cookie(self, token=None):
+        name = meter._local_auth.session_cookie_name(self.port)
+        return "{}={}".format(name, meter._local_auth.session_value(token or self.token))
+
     def request(self, method, path, body=None, *, bearer=True, action=False, host=None,
-                origin=None, client=None, raw=None, content_type="application/json"):
+                origin=None, client=None, raw=None, content_type="application/json",
+                cookie=False, headers=None):
         conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
         data = raw if raw is not None else (json.dumps(body).encode() if body is not None else b"")
-        headers = {"Host": host or "127.0.0.1:{}".format(self.port)}
+        extra, headers = headers or {}, {"Host": host or "127.0.0.1:{}".format(self.port)}
         if data or method == "POST":
             headers.update({"Content-Type": content_type, "Content-Length": str(len(data))})
         if bearer:
@@ -102,6 +107,9 @@ class LocalApiHttpBase(unittest.TestCase):
             headers["Origin"] = origin
         if client is not None:
             headers["X-Token-Meter-Client"] = client
+        if cookie:
+            headers["Cookie"] = cookie if isinstance(cookie, str) else self.session_cookie()
+        headers.update(extra)
         conn.putrequest(method, path, skip_host=True)
         for key, value in headers.items():
             conn.putheader(key, value)
@@ -110,6 +118,7 @@ class LocalApiHttpBase(unittest.TestCase):
             conn.send(data)
         response = conn.getresponse()
         text = response.read().decode()
+        self.last_headers = response.headers
         conn.close()
         try:
             return response.status, json.loads(text), text

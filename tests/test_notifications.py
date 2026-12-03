@@ -588,6 +588,7 @@ class NotificationHttpTests(unittest.TestCase):
 
     def post(self, path, body, *, token=None, origin="http://127.0.0.1:8722"):
         handler = object.__new__(meter.H)
+        handler._authenticated = lambda: True  # owner auth has its own tests
         handler.path = path
         raw = json.dumps(body).encode("utf-8")
         handler.headers = {"Host": "127.0.0.1:8722", "Content-Type": "application/json",
@@ -605,6 +606,7 @@ class NotificationHttpTests(unittest.TestCase):
 
     def get(self, path, host="127.0.0.1:8722"):
         handler = object.__new__(meter.H)
+        handler._authenticated = lambda: True  # owner auth has its own tests
         handler.path = path
         handler.headers = {"Host": host}
         handler._send = mock.Mock()

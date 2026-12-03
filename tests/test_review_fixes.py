@@ -54,7 +54,7 @@ class ReviewFixHttpTests(LocalApiHttpBase):
     def test_s3_deeply_nested_json_is_invalid_json(self):
         # Whether the parser recurses out depends on the Python version, so force that path.
         routes = (("/api/v1/cost-discounts", {}), ("/api/v1/budgets", {}),
-                  ("/settings/budgets", {"bearer": False, "action": True}))
+                  ("/settings/budgets", {"bearer": False, "action": True, "cookie": True}))
         real_loads = json.loads
 
         def loads(text, *args, **kwargs):
@@ -82,7 +82,8 @@ class ReviewFixHttpTests(LocalApiHttpBase):
                 with self.subTest(path=path):
                     status, payload, _ = self.request("GET", path, host=foreign, bearer=False)
                     self.assertEqual((status, payload), (403, {"ok": False, "error": "Forbidden."}))
-            self.assertEqual(self.request("GET", "/state", bearer=False)[0], 200)
+            self.assertEqual(self.request("GET", "/state", bearer=False)[0], 401)
+            self.assertEqual(self.request("GET", "/state")[0], 200)
             self.assertEqual(self.request("GET", "/health", bearer=False,
                                           host="localhost:{}".format(self.port))[0] in (200, 503), True)
         status, _, _ = self.request("POST", "/settings/budgets", {"allocations": {}}, host=foreign,
@@ -217,7 +218,7 @@ class ReviewRound2HttpTests(LocalApiHttpBase):
         with mock.patch.object(meter, "STATE", {"ok": True, "xsession": stale}), \
                 mock.patch.dict(meter._pricing_recalc, {"running": True, "pending": False}):
             written = self.request("POST", "/api/v1/cost-discounts", {"ops": [self.RULE]})[1]
-            state = self.request("GET", "/state", bearer=False)[1]
+            state = self.request("GET", "/state")[1]
         self.assertEqual(state["xsession"]["cost_discounts"]["revision"], "r_old")
         self.assertEqual(state["cost_discounts"]["revision"], written["revision"])
         self.assertEqual([rule["percent"] for rule in state["cost_discounts"]["rules"]], [10])

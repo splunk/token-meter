@@ -686,6 +686,9 @@ class AgentSkillHttpTests(unittest.TestCase):
                         mock.patch.object(meter, "agent_client_executable", return_value="/usr/bin/codex")):
             patcher.start()
             self.addCleanup(patcher.stop)
+        owner = mock.patch.object(meter.H, "_authenticated", return_value=True)  # auth has its own tests
+        owner.start()
+        self.addCleanup(owner.stop)
         self.server = meter.TokenMeterHTTPServer(("127.0.0.1", 0), meter.H)
         thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         thread.start()

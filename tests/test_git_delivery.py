@@ -1810,6 +1810,9 @@ class GitDeliveryApplicationTests(unittest.TestCase):
 
 class GitDeliveryHttpContractTests(unittest.TestCase):
     def request(self, method, path, body=None, headers=None):
+        owner = mock.patch.object(meter.H, "_authenticated", return_value=True)  # auth has its own tests
+        owner.start()
+        self.addCleanup(owner.stop)
         server = meter.TokenMeterHTTPServer(("127.0.0.1", 0), meter.H)
         server.timeout = 1
         worker = threading.Thread(target=server.handle_request, daemon=True)

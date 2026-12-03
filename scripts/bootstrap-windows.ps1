@@ -13,6 +13,24 @@ $RepositoryUrl = "https://github.com/splunk/token-meter.git"
 $RepositoryBranch = "main"
 $DashboardUrl = "http://127.0.0.1:8722"
 
+function Test-TokenMeterServerOwned {
+    # Loopback ports are shared by every local account: the token goes only to a
+    # listener on 8722 that runs under this account's SID.
+    try {
+        $Me = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+        $Rows = @(Get-NetTCPConnection -LocalAddress 127.0.0.1 -LocalPort 8722 -State Listen -ErrorAction Stop)
+        if ($Rows.Count -eq 0) { return $false }
+        foreach ($Row in $Rows) {
+            $Process = Get-CimInstance Win32_Process -Filter "ProcessId=$($Row.OwningProcess)"
+            $Owner = if ($Process) { Invoke-CimMethod -InputObject $Process -MethodName GetOwnerSid } else { $null }
+            if (-not $Owner -or $Owner.Sid -ne $Me) { return $false }
+        }
+        return $true
+    } catch {
+        return $false
+    }
+}
+
 function Fail([string]$Message) {
     throw "Token Meter bootstrap failed: $Message"
 }
@@ -246,5 +264,15 @@ try {
 }
 
 if (-not $NoOpenDashboard) {
-    Start-Process $DashboardUrl | Out-Null
+    # The dashboard shows data only to a browser signed in with the owner's API token.
+    $OpenUrl = $DashboardUrl
+    $ApiTokenPath = $env:TOKEN_METER_API_TOKEN
+    if (-not $ApiTokenPath) { $ApiTokenPath = Join-Path $HOME ".token-meter\api-token" }
+    if ((Test-Path -LiteralPath $ApiTokenPath -PathType Leaf) -and (Test-TokenMeterServerOwned)) {
+        $ApiToken = (Get-Content -LiteralPath $ApiTokenPath -Raw).Trim()
+        if ($ApiToken -match '^[A-Za-z0-9_-]{32,128}$') {
+            $OpenUrl = "$DashboardUrl/auth#t=$ApiToken&next=%2F%23sessions"
+        }
+    }
+    Start-Process $OpenUrl | Out-Null
 }

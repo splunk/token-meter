@@ -23,6 +23,7 @@ import threading
 import time
 import urllib.parse
 
+from token_meter.platforms import listener_owner as _listener_owner
 from token_meter.services.git_delivery import COMMIT_LABEL_VERSION
 from token_meter.services.host_signals import seconds_since_input as _default_idle_probe
 from token_meter.services.host_signals import thermal_state as _default_thermal_probe
@@ -691,14 +692,37 @@ def is_remote_model(entry):
                 or any(re.search(r"(^|[-:])cloud($|[-:])", name) for name in names))
 
 
+def listener_owned_by_current_user(host, port):
+    """True when the listener at host:port runs as this account; False when not; None if unknown.
+
+    Loopback ports are shared by every local account, so a listener there is not
+    necessarily the user's own Ollama. Work insights sends text only after this is True.
+    """
+    return _listener_owner.listener_owned_by_current_user(host, port)
+
+
 class OllamaClient:
     """Minimal loopback client. Raises ClassifierError with bounded reason codes."""
 
-    def __init__(self, url, model):
+    def __init__(self, url, model, owner_check=None):
         parsed = urllib.parse.urlsplit(validate_ollama_url(url))
         self.host = parsed.hostname
         self.port = parsed.port or 11434
         self.model = model
+        self.owner_check = owner_check or listener_owned_by_current_user
+
+    def verify_owner(self):
+        """Refuse an endpoint another account is listening on, before any text is sent."""
+        owned = self.owner_check(self.host, self.port)
+        if owned is True:
+            return
+        try:
+            socket.create_connection((self.host, self.port), timeout=2.0).close()
+        except OSError:
+            # Nobody is listening: Ollama is not running, which is a transport failure, not a setup one.
+            raise ClassifierError("transport", "unreachable") from None
+        # None: the owner probe failed (for example lsof timed out); refuse without blaming another account.
+        raise ClassifierError("setup", "endpoint_not_owned" if owned is False else "endpoint_unverified")
 
     def _request(self, method, path, payload=None, timeout=10.0):
         body = None if payload is None else json.dumps(payload).encode("utf-8")
@@ -734,6 +758,8 @@ class OllamaClient:
         return self._request("GET", "/api/version", timeout=2.0)
 
     def model_digest(self):
+        # Runs before every classify call (see _check_digest), so the owner is re-checked each time.
+        self.verify_owner()
         tags = self._request("GET", "/api/tags", timeout=5.0)
         for model in (tags.get("models") or []) if isinstance(tags, dict) else []:
             names = {str(model.get("name") or ""), str(model.get("model") or "")}

@@ -14,6 +14,7 @@ private let tokenMeterNotificationClaimURL = URL(string: "http://127.0.0.1:8722/
 private let tokenMeterNotificationSettingsURL = URL(string: "http://127.0.0.1:8722/settings/notifications")!
 private let tokenMeterWorkSettingsURL = URL(string: "http://127.0.0.1:8722/#settings-work-insights")!
 private let tokenMeterEnterpriseTokenomicsURL = URL(string: "https://www.splunk.com/en_us/products/tokenomics.html")!
+
 private let pinnedSessionDefaultsKey = "TokenMeterPinnedSessionID"
 private let titleModeDefaultsKey = "TokenMeterTitleMode"
 private let titleMetricsDefaultsKey = "TokenMeterTitleMetrics"
@@ -1466,13 +1467,7 @@ final class TokenMeterMenuBar: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let requestedSessionID = pinnedSessionID
         let modeRevision = cacheTimerModeRevision
         let requestURL = menubarRequestURL(sessionID: requestedSessionID)
-        var request = URLRequest(
-            url: requestURL,
-            cachePolicy: .reloadIgnoringLocalCacheData,
-            timeoutInterval: 5.0
-        )
-        request.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
-        request.setValue("no-cache", forHTTPHeaderField: "Pragma")
+        let request = tokenMeterRequest(requestURL)
         URLSession.shared.dataTask(with: request) { [weak self] data, _, error in
             DispatchQueue.main.async {
                 guard let self = self else { return }
@@ -2024,7 +2019,7 @@ final class TokenMeterMenuBar: NSObject, NSApplicationDelegate, NSMenuDelegate {
             statusItem = nil
         }
         titleMetrics = Set(TitleMetric.allCases)
-        let smokeData = try Data(contentsOf: stateURL)
+        let smokeData = try tokenMeterFetch(stateURL)
         let smokeObject = try JSONSerialization.jsonObject(with: smokeData)
         guard let smokePayload = smokeObject as? [String: Any] else {
             throw NSError(
@@ -2504,11 +2499,7 @@ final class TokenMeterMenuBar: NSObject, NSApplicationDelegate, NSMenuDelegate {
         pendingCacheTimerMode = mode
         cacheTimerModeRevision += 1
         refreshMenu()
-        var request = URLRequest(url: tokenMeterMenubarSettingsURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 5.0)
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue(softwareUpdate.actionToken, forHTTPHeaderField: "X-Token-Meter-Action")
-        request.httpBody = body
+        let request = tokenMeterRequest(tokenMeterMenubarSettingsURL, action: softwareUpdate.actionToken, body: body)
         URLSession.shared.dataTask(with: request) { [weak self] data, response, _ in
             let ok = (response as? HTTPURLResponse)?.statusCode == 200
                 && ((data.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any])?["ok"] as? Bool ?? false)
@@ -2695,11 +2686,7 @@ final class TokenMeterMenuBar: NSObject, NSApplicationDelegate, NSMenuDelegate {
             completion(false, nil)
             return
         }
-        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 5.0)
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue(token, forHTTPHeaderField: "X-Token-Meter-Action")
-        request.httpBody = data
+        let request = tokenMeterRequest(url, action: token, body: data)
         URLSession.shared.dataTask(with: request) { responseData, response, error in
             let statusCode = (response as? HTTPURLResponse)?.statusCode ?? 0
             let object = responseData.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]
@@ -2722,15 +2709,15 @@ final class TokenMeterMenuBar: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func openBudgetSettings() {
-        NSWorkspace.shared.open(tokenMeterBudgetSettingsURL)
+        openTokenMeterDashboard(tokenMeterBudgetSettingsURL)
     }
 
     @objc private func openGoals() {
-        NSWorkspace.shared.open(tokenMeterGoalsURL)
+        openTokenMeterDashboard(tokenMeterGoalsURL)
     }
 
     @objc private func openUpdateSettings() {
-        NSWorkspace.shared.open(tokenMeterUpdateSettingsURL)
+        openTokenMeterDashboard(tokenMeterUpdateSettingsURL)
     }
 
     private func makeWorkInsightsItem() -> NSMenuItem {
@@ -2767,7 +2754,7 @@ final class TokenMeterMenuBar: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func openWorkInsightsSettings() {
-        NSWorkspace.shared.open(tokenMeterWorkSettingsURL)
+        openTokenMeterDashboard(tokenMeterWorkSettingsURL)
     }
 
     private func postWorkInsightsPause(_ duration: String) {
@@ -2776,11 +2763,7 @@ final class TokenMeterMenuBar: NSObject, NSApplicationDelegate, NSMenuDelegate {
             openWorkInsightsSettings()
             return
         }
-        var request = URLRequest(url: tokenMeterWorkPauseURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 5.0)
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue(softwareUpdate.actionToken, forHTTPHeaderField: "X-Token-Meter-Action")
-        request.httpBody = body
+        let request = tokenMeterRequest(tokenMeterWorkPauseURL, action: softwareUpdate.actionToken, body: body)
         URLSession.shared.dataTask(with: request) { [weak self] _, response, error in
             DispatchQueue.main.async {
                 guard let self = self else { return }
@@ -2804,15 +2787,7 @@ final class TokenMeterMenuBar: NSObject, NSApplicationDelegate, NSMenuDelegate {
             openUpdateSettings()
             return
         }
-        var request = URLRequest(
-            url: tokenMeterInstallUpdateURL,
-            cachePolicy: .reloadIgnoringLocalCacheData,
-            timeoutInterval: 5.0
-        )
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue(softwareUpdate.actionToken, forHTTPHeaderField: "X-Token-Meter-Action")
-        request.httpBody = Data("{}".utf8)
+        let request = tokenMeterRequest(tokenMeterInstallUpdateURL, action: softwareUpdate.actionToken, body: Data("{}".utf8))
         softwareUpdate.state = "updating"
         refreshMenu()
         URLSession.shared.dataTask(with: request) { [weak self] _, response, error in
@@ -2845,7 +2820,7 @@ final class TokenMeterMenuBar: NSObject, NSApplicationDelegate, NSMenuDelegate {
             components?.path = "/sessions/\(sessionID)"
         }
         components?.fragment = panel
-        NSWorkspace.shared.open(components?.url ?? dashboardURL)
+        openTokenMeterDashboard(components?.url ?? dashboardURL)
     }
 
     @objc private func quit() {
@@ -3101,6 +3076,9 @@ private func compactScaled(_ value: Double, suffix: String) -> String {
     return number + suffix
 }
 
+@main
+enum TokenMeterMenuBarMain {
+    static func main() {
 if ProcessInfo.processInfo.environment["TOKEN_METER_MENUBAR_MENU_SMOKE"] == "1" {
     let app = NSApplication.shared
     let delegate = TokenMeterMenuBar()
@@ -3209,7 +3187,7 @@ if ProcessInfo.processInfo.environment["TOKEN_METER_MENUBAR_SMOKE"] == "1" {
             throw NSError(domain: "TokenMeterMenuBar", code: 22, userInfo: [NSLocalizedDescriptionKey: "Native idle work is repeated."])
         }
         print("native-idle=marks:cached title:stable closed-menu:unbuilt open:rebuilt-once")
-        let data = try Data(contentsOf: tokenMeterMenubarURL)
+        let data = try tokenMeterFetch(tokenMeterMenubarURL)
         let obj = try JSONSerialization.jsonObject(with: data)
         guard let dict = obj as? [String: Any] else {
             throw NSError(domain: "TokenMeterMenuBar", code: 1, userInfo: [NSLocalizedDescriptionKey: "Response was not a JSON object."])
@@ -3307,3 +3285,5 @@ let app = NSApplication.shared
 let delegate = TokenMeterMenuBar()
 app.delegate = delegate
 app.run()
+    }
+}

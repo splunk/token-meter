@@ -861,6 +861,7 @@ class RemovedAgentDefaultsEndpointTests(unittest.TestCase):
         for method in ("do_GET", "do_POST"):
             with self.subTest(method=method):
                 handler = object.__new__(meter.H)
+                handler._authenticated = lambda: True  # owner auth has its own tests
                 handler.path = "/settings/agent-defaults"
                 errors, responses = [], []
                 handler.send_error = lambda status: errors.append(status)

@@ -1,0 +1,127 @@
+#!/usr/bin/env python3
+"""Open the Token Meter dashboard signed in as the account that runs it.
+
+The server shows data only to a browser holding the owner's session cookie. This
+reads the 0600 API token and opens /auth, which trades it for that cookie. The
+token is never put in a process argument list that other accounts could read.
+Usage: open-dashboard [#panel or /path#panel]
+"""
+
+import importlib.util
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import time
+from urllib.parse import quote, urlsplit
+
+BASE_URL = os.environ.get("TOKEN_METER_URL", "http://127.0.0.1:8722").rstrip("/")
+TOKEN_PATH = os.path.expanduser(os.environ.get("TOKEN_METER_API_TOKEN", "~/.token-meter/api-token"))
+TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{32,128}$")
+TARGET_RE = re.compile(r"^(/(?![/\\])[^\s\\]{0,600}|#[A-Za-z0-9_-]{1,80})$")
+
+
+def read_token():
+    try:
+        with open(TOKEN_PATH, encoding="ascii") as handle:
+            token = handle.read(256).strip()
+    except (OSError, UnicodeDecodeError):
+        return None
+    return token if TOKEN_RE.fullmatch(token) else None
+
+
+def server_listener_owned():
+    """Send the token only to a listener on Token Meter's port that runs under this account."""
+    parts = urlsplit(BASE_URL)
+    if parts.hostname not in ("127.0.0.1", "localhost") or not parts.port:
+        return False
+    path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                        "token_meter", "platforms", "listener_owner.py")
+    try:
+        spec = importlib.util.spec_from_file_location("token_meter_listener_owner", path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+    except (OSError, ImportError, AttributeError):
+        return False
+    return module.listener_owned_by_current_user("127.0.0.1", parts.port) is True
+
+
+def open_macos(url):
+    # osascript reads the script from stdin, so the URL stays out of argv.
+    script = "open location " + json.dumps(url) + "\n"
+    subprocess.run(["/usr/bin/osascript", "-"], input=script.encode("utf-8"), check=True,
+                   stdout=subprocess.DEVNULL)
+
+
+def open_with_private_page(url, opener):
+    # A 0600 redirect page in a 0700 directory; the browser loads it, then it is removed.
+    # In the home folder, not /tmp or a dot-folder: snap and Flatpak browsers cannot read those.
+    try:
+        directory = tempfile.mkdtemp(prefix="token-meter-open-", dir=os.path.expanduser("~"))
+    except OSError:
+        directory = tempfile.mkdtemp(prefix="token-meter-open-")
+    page = os.path.join(directory, "open.html")
+    descriptor = os.open(page, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+        handle.write('<!doctype html><meta charset="utf-8"><meta name="referrer" content="no-referrer">'
+                     "<script>location.replace(" + json.dumps(url) + ")</script>")
+    def cleanup():
+        try:
+            os.unlink(page)
+            os.rmdir(directory)
+        except OSError:
+            pass
+
+    try:
+        opener("file://" + quote(page))
+    except BaseException:
+        cleanup()
+        raise
+    # Give a cold browser time to read the page, without holding up the caller.
+    if os.fork() == 0:
+        os.setsid()
+        # Release the caller's stdout and stderr so a capturing caller is not held for a minute.
+        devnull = os.open(os.devnull, os.O_RDWR)
+        for descriptor in (0, 1, 2):
+            os.dup2(devnull, descriptor)
+        time.sleep(60)
+        cleanup()
+        os._exit(0)
+
+
+def main(argv):
+    target = argv[1] if len(argv) > 1 else "#sessions"
+    if not TARGET_RE.fullmatch(target):
+        print("Usage: open-dashboard [#panel or /path#panel]", file=sys.stderr)
+        return 2
+    if target.startswith("#"):
+        target = "/" + target
+    token = read_token()
+    if not token:
+        print("Token Meter could not read its API token at " + TOKEN_PATH
+              + ". Start Token Meter once so it creates the token, then try again.", file=sys.stderr)
+        return 1
+    if not server_listener_owned():
+        print("Token Meter is not running under this account on " + BASE_URL
+              + ", so the token was not sent. Start Token Meter, then try again.", file=sys.stderr)
+        return 1
+    url = "{}/auth#t={}&next={}".format(BASE_URL, token, quote(target, safe=""))
+    try:
+        if sys.platform == "darwin":
+            open_macos(url)
+        elif os.name == "nt":
+            os.startfile(url)  # Another account cannot read this process's command line on Windows.
+        else:
+            open_with_private_page(url, lambda link: subprocess.run(
+                ["xdg-open", link], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+    except (OSError, subprocess.CalledProcessError):
+        print("Token Meter could not open a browser. Open the dashboard from the menu bar or tray icon.",
+              file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

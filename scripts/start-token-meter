@@ -19,7 +19,10 @@ if [[ ! "$READINESS_TIMEOUT_SECONDS" =~ ^[0-9]+$ || "$READINESS_TIMEOUT_SECONDS"
 fi
 
 page_body="$(curl -s --max-time 2 "$ROOT_URL" 2>/dev/null || true)"
-if [[ "$page_body" == *"page.html not found next to meter.py"* || "$page_body" == *"page.html is missing"* || "$page_body" == *"The dashboard files are missing"* ]]; then
+# Servers that require sign-in answer / with a locked page, so also ask the public
+# readiness route whether the running server can find its dashboard files.
+health_probe="$(curl -s --max-time 2 "$HEALTH_URL" 2>/dev/null || true)"
+if [[ "$page_body" == *"page.html not found next to meter.py"* || "$page_body" == *"page.html is missing"* || "$page_body" == *"The dashboard files are missing"* || "$health_probe" == *'"page_ready": false'* ]]; then
   echo "A stale Token Meter server is already running without its dashboard files." >&2
   echo "Stop the listener on port 8722, then rerun: $ROOT/scripts/start-token-meter" >&2
   echo "Find it with: lsof -nP -iTCP:8722 -sTCP:LISTEN" >&2
