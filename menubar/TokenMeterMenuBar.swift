@@ -2253,6 +2253,13 @@ final class TokenMeterMenuBar: NSObject, NSApplicationDelegate, NSMenuDelegate {
             button.attributedTitle = NSAttributedString(string: "")
             button.image = splunkChevronImage()
             button.imagePosition = .imageOnly
+            // The chevron has no text, so tint it only to flag an exceeded
+            // budget or a lost server; otherwise keep the system tint.
+            if budgetExceeded {
+                button.contentTintColor = .systemRed
+            } else if !snapshot.connected {
+                button.contentTintColor = .secondaryLabelColor
+            }
         case .automatic:
             break
         }

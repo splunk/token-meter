@@ -378,6 +378,14 @@ class MenubarSourceTests(unittest.TestCase):
         self.assertLess(update.index("button.contentTintColor = nil"), update.index("switch mode"))
         self.assertIn("button.image = splunkChevronImage()", update)
 
+    def test_icon_mode_still_flags_exceeded_budget_and_offline(self):
+        update = self.source[self.source.index("    private func updateStatusTitle()"):self.source.index("    private func effectiveStatusDisplayMode()")]
+        icon = update[update.index("        case .icon:"):update.index("        case .automatic:")]
+        self.assertIn("if budgetExceeded {\n                button.contentTintColor = .systemRed", icon)
+        self.assertIn("} else if !snapshot.connected {\n                button.contentTintColor = .secondaryLabelColor", icon)
+        text = update[update.index("        case .text:"):update.index("        case .icon:")]
+        self.assertNotIn("contentTintColor", text)
+
     def test_monthly_budget_status_is_native_and_alerts_come_from_the_server(self):
         for marker in (
             'struct MonthlyBudget',
