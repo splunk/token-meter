@@ -47,6 +47,32 @@ class RuntimeManifestTests(unittest.TestCase):
 
             self.assertEqual(errors, ("missing: token_meter/feature.py",))
 
+    def test_bytecode_written_into_a_tree_during_staging_is_not_runtime_source(self):
+        # A parallel import can write __pycache__ into a source tree after it was
+        # staged; parity must not report that bytecode as a missing runtime file.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "source"
+            staged = root / "staged"
+            (source / "menubar").mkdir(parents=True)
+            (staged / "menubar").mkdir(parents=True)
+            (source / "menubar" / "tray.py").write_text("VALUE = 1\n")
+            (staged / "menubar" / "tray.py").write_text("VALUE = 1\n")
+            manifest = self.write_manifest(source, "tree menubar\n")
+            cache = source / "menubar" / "__pycache__"
+            cache.mkdir()
+            (cache / "tray.cpython-312.pyc").write_bytes(b"\x00")
+            (source / "menubar" / "stray.pyc").write_bytes(b"\x00")
+
+            self.assertEqual(manifest_source_files(source, load_manifest(manifest)),
+                             ("menubar/tray.py",))
+            self.assertEqual(validate_staged_runtime(source, staged, manifest), ())
+
+            # A real source file in the same tree is still required.
+            (source / "menubar" / "new.py").write_text("NEW = 1\n")
+            self.assertEqual(validate_staged_runtime(source, staged, manifest),
+                             ("missing: menubar/new.py",))
+
     def test_matching_runtime_manifest_has_no_parity_errors(self):
         root = Path(__file__).resolve().parents[2]
 

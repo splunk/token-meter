@@ -7,6 +7,10 @@ from pathlib import Path, PurePosixPath
 
 
 MANIFEST_KINDS = ("required", "optional", "python-tree", "tree")
+# Python writes bytecode into source trees on import, including while another
+# process stages them, so it is a cache rather than runtime source.
+BYTECODE_DIR = "__pycache__"
+BYTECODE_SUFFIXES = (".pyc", ".pyo")
 
 
 @dataclass(frozen=True)
@@ -61,6 +65,8 @@ def _tree_files(root, suffix=None):
     files = []
     for path in root.rglob("*"):
         if not path.is_file():
+            continue
+        if BYTECODE_DIR in path.relative_to(root).parts or path.suffix in BYTECODE_SUFFIXES:
             continue
         if suffix is not None and path.suffix != suffix:
             continue
