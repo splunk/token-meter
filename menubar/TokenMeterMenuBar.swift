@@ -41,11 +41,6 @@ private let tokenMeterDefaults: UserDefaults = {
     return UserDefaults(suiteName: tokenMeterMenubarBundleIdentifier) ?? .standard
 }()
 
-// Token Meter accent blue (#00BCEB)
-extension NSColor {
-    static let tokenMeterBlue = NSColor(srgbRed: 0.0, green: 0.737, blue: 0.922, alpha: 1.0)
-}
-
 // Decoded status-bar marks, keyed by mark.
 private var markImages: [String: NSImage] = [:]
 
@@ -2253,8 +2248,7 @@ final class TokenMeterMenuBar: NSObject, NSApplicationDelegate, NSMenuDelegate {
             button.attributedTitle = NSAttributedString(string: "")
             button.image = splunkChevronImage()
             button.imagePosition = .imageOnly
-            // The chevron has no text, so tint it only to flag an exceeded
-            // budget or a lost server; otherwise keep the system tint.
+            // No text here: tint only to flag an exceeded budget or offline.
             if budgetExceeded {
                 button.contentTintColor = .systemRed
             } else if !snapshot.connected {

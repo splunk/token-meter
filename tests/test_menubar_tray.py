@@ -385,6 +385,7 @@ class MenubarSourceTests(unittest.TestCase):
         self.assertIn("} else if !snapshot.connected {\n                button.contentTintColor = .secondaryLabelColor", icon)
         text = update[update.index("        case .text:"):update.index("        case .icon:")]
         self.assertNotIn("contentTintColor", text)
+        self.assertNotIn("tokenMeterBlue", self.source)
 
     def test_monthly_budget_status_is_native_and_alerts_come_from_the_server(self):
         for marker in (
