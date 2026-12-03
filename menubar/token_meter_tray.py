@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Linux StatusNotifier/AppIndicator companion for Token Meter."""
 import json
+import math
 import os
 import re
 import subprocess
@@ -212,6 +213,38 @@ def money(value):
     if abs(value) >= 1:
         return f"${value:.2f}"
     return f"${value:.3f}"
+
+
+def cache_countdown_label(window, now=None):
+    if not isinstance(window, dict) or window.get("basis") not in ("recorded", "documented"):
+        return "Cache timer: unavailable"
+    try:
+        anchor, duration = float(window["anchor_ts"]), float(window["window_s"])
+        if not math.isfinite(anchor) or not math.isfinite(duration) or anchor <= 0 or duration <= 0:
+            raise ValueError
+        maximum = window.get("max_window_s")
+        maximum = float(maximum) if maximum is not None else None
+        if maximum is not None and (not math.isfinite(maximum) or maximum < duration):
+            maximum = None
+    except (KeyError, TypeError, ValueError):
+        return "Cache timer: unavailable"
+    elapsed = max(0, (time.time() if now is None else now) - anchor)
+    left = duration - elapsed
+    estimated = window["basis"] == "documented"
+    if left > 0:
+        seconds = math.ceil(left)
+        clock = f"{round(seconds / 60)}m" if seconds >= 600 else f"{seconds // 60}:{seconds % 60:02d}"
+        status = f"{'about ' if estimated else ''}{clock} left"
+    elif (maximum is not None and maximum > elapsed) or (estimated and maximum is None):
+        status = "may have expired"
+    else:
+        status = "likely expired" if estimated else "expired"
+    delta = window.get("cold_cost_delta")
+    if isinstance(delta, (int, float)) and not isinstance(delta, bool) and math.isfinite(delta) and delta >= 0:
+        cost = f"estimated extra cold cost {money(delta)}"
+    else:
+        cost = "cold cost unavailable"
+    return f"Cache timer: {status} · {cost}"
 
 
 GOAL_METRIC_LABELS = {
@@ -833,7 +866,7 @@ class TokenMeterTray:
             key: self._metric_item("")
             for key in (
                 "model", "cost", "context", "output_speed", "tokens",
-                "cache", "last_execution", "monthly_budget",
+                "cache", "cache_timer", "last_execution", "monthly_budget",
             )
         }
         self.sessions_separator = Gtk.SeparatorMenuItem()
@@ -977,6 +1010,13 @@ class TokenMeterTray:
         self._assemble_menu()
         self.indicator.set_menu(self.menu)
         self._poll_scheduled()
+        GLib.timeout_add_seconds(1, self._tick_cache_timer)
+
+    def _tick_cache_timer(self):
+        if not self.error and self.selected_tab == "run":
+            self._set_item_label(self.run_items["cache_timer"],
+                                 cache_countdown_label(self.snapshot.get("cache_window")))
+        return True
 
     def _poll_scheduled(self):
         self.poll()
@@ -1458,6 +1498,7 @@ class TokenMeterTray:
             "output_speed": f"Output speed:  {labels['output_speed_label']}",
             "tokens": f"Tokens:  {labels['tokens_label']} · {labels['turns']} execs",
             "cache": f"Cache:  {labels['cache_label']}",
+            "cache_timer": cache_countdown_label(state.get("cache_window")),
             "last_execution": (
                 f"Last execution:  {labels['last_turn_cost']}"
                 f"{' est' if labels['estimated_cost'] else ''}"

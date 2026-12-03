@@ -814,6 +814,16 @@ class TrayLogicTests(unittest.TestCase):
             tray._poll_scheduled()
             self.assertEqual(glib.timeout_add_seconds.call_args.args[0], 2)
 
+    def test_cache_countdown_states_and_missing_cost(self):
+        window = {"basis": "documented", "anchor_ts": 1000, "window_s": 300,
+                  "max_window_s": 600, "cold_cost_delta": 0.12}
+        self.assertIn("about 4:00", self.tray.cache_countdown_label(window, 1060))
+        self.assertIn("$0.120", self.tray.cache_countdown_label(window, 1060))
+        self.assertIn("may have expired", self.tray.cache_countdown_label(window, 1350))
+        self.assertIn("likely expired", self.tray.cache_countdown_label(window, 1650))
+        self.assertIn("cost unavailable", self.tray.cache_countdown_label({**window, "cold_cost_delta": None}, 1060))
+        self.assertEqual(self.tray.cache_countdown_label(None, 1060), "Cache timer: unavailable")
+
     def test_notification_feed_is_parsed_and_delivered_oldest_first(self):
         feed = self.tray.parse_notification_feed(self.feed())
         self.assertEqual(feed["quota_threshold"], 90)

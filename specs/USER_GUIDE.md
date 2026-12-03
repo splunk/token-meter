@@ -257,7 +257,7 @@ While a child run is active, it appears as part of its parent's current session:
 the parent's live cost and session cap include every child run, and a child run
 has no separate cap.
 
-Session cards and the menu bar show a **prompt-cache countdown**: how long the
+Session cards, the menu bar, and the Linux tray show a **prompt-cache countdown**: how long the
 latest request's cache stays warm, and the estimated extra cost if the next
 request arrives after it expires. That cost is discounted the same way as the
 session's own cost. See
