@@ -670,7 +670,11 @@ shows no notifications. A live hint that carries a dashboard session id stores
 tray queries the desktop notification service over D-Bus, uses an action when
 supported, and opens a validated session through its authenticated dashboard
 launcher. It sends a plain alert when actions are unavailable, or falls back to
-`notify-send` when the capability query fails. The macOS
+`notify-send` when the capability query or a remote notification call fails.
+An ambiguous timeout does not trigger a second alert. The KDE tooltip facade
+reuses the Ayatana menu; other desktops keep the original indicator. If the
+session bus cannot be opened at startup, the tray uses the `notify-send`
+action path with its plain-alert fallback. The macOS
 companion opens `http://127.0.0.1:8722/sessions/{id}` with `terminal-notifier`
 when that binary is installed at a Homebrew path and reports delivery (exit 0).
 Any other result posts the same text with `osascript`, which has no click

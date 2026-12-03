@@ -929,9 +929,19 @@ class DesktopNotifications:
     def __init__(self):
         self.connection = Gio.bus_get_sync(Gio.BusType.SESSION, None)
         self.actions = {}
+        self.generation = 0
         for signal, callback in (("ActionInvoked", self._action), ("NotificationClosed", self._closed)):
             self.connection.signal_subscribe(self.name, self.name, signal, self.path, None,
                                              Gio.DBusSignalFlags.NONE, callback)
+        self.connection.signal_subscribe("org.freedesktop.DBus", "org.freedesktop.DBus",
+            "NameOwnerChanged", "/org/freedesktop/DBus", self.name,
+            Gio.DBusSignalFlags.NONE, self._owner_changed)
+
+    def _owner_changed(self, _connection, _sender, _path, _interface, _signal, params):
+        _name, old_owner, _new_owner = params.unpack()
+        if old_owner:
+            self.generation += 1
+            self.actions.clear()
 
     def _action(self, _connection, _sender, _path, _interface, _signal, params):
         notification_id, action = params.unpack()
@@ -945,16 +955,20 @@ class DesktopNotifications:
         self.actions.pop(notification_id, None)
 
     def show(self, title, body, link, opener):
+        if os.environ.get("TOKEN_METER_TRAY_SMOKE") == "1":
+            return
         url = notification_session_url(link)
         if not url or not opener:
             deliver_notification(title, body)
             return
         self.connection.call(self.name, self.path, self.name, "GetCapabilities", None,
             GLib.VariantType.new("(as)"), Gio.DBusCallFlags.NONE, 3000, None,
-            self._capabilities, (title, body, url, opener))
+            self._capabilities, (title, body, url, opener, self.generation))
 
     def _capabilities(self, connection, result, context):
-        title, body, url, opener = context
+        title, body, url, opener, generation = context
+        if generation != self.generation:
+            return
         try:
             capabilities = connection.call_finish(result).unpack()[0]
         except GLib.Error:
@@ -965,10 +979,12 @@ class DesktopNotifications:
                               ("Token Meter", 0, "", title, body, actions, {}, -1))
         connection.call(self.name, self.path, self.name, "Notify", params,
             GLib.VariantType.new("(u)"), Gio.DBusCallFlags.NONE, 3000, None,
-            self._notified, (title, body, (url, opener) if actions else None))
+            self._notified, (title, body, (url, opener) if actions else None, generation))
 
     def _notified(self, connection, result, context):
-        title, body, target = context
+        title, body, target, generation = context
+        if generation != self.generation:
+            return
         try:
             notification_id = connection.call_finish(result).unpack()[0]
         except GLib.Error as exc:

@@ -902,18 +902,75 @@ class TrayLogicTests(unittest.TestCase):
         notifier._action(None, None, None, None, None, params)
         opener.assert_called_once()
 
+    def test_desktop_notification_clears_actions_on_server_restart(self):
+        notifier = object.__new__(self.tray.DesktopNotifications)
+        notifier.actions = {42: ("url", mock.Mock())}
+        notifier.generation = 0
+        params = mock.Mock()
+        params.unpack.return_value = (notifier.name, ":1.1", ":1.2")
+        notifier._owner_changed(None, None, None, None, None, params)
+        self.assertEqual(notifier.actions, {})
+        self.assertEqual(notifier.generation, 1)
+        params.unpack.return_value = (notifier.name, "", ":1.3")
+        notifier._owner_changed(None, None, None, None, None, params)
+        self.assertEqual(notifier.generation, 1)
+
+    def test_desktop_notification_close_removes_pending_action(self):
+        notifier = object.__new__(self.tray.DesktopNotifications)
+        notifier.actions = {42: ("url", mock.Mock())}
+        params = mock.Mock()
+        params.unpack.return_value = (42, 2)
+        notifier._closed(None, None, None, None, None, params)
+        self.assertEqual(notifier.actions, {})
+
+    def test_desktop_notifications_respect_smoke_mode(self):
+        notifier = object.__new__(self.tray.DesktopNotifications)
+        notifier.connection = mock.Mock()
+        with mock.patch.dict(os.environ, {"TOKEN_METER_TRAY_SMOKE": "1"}):
+            notifier.show("title", "body", "/sessions/abc", mock.Mock())
+        notifier.connection.call.assert_not_called()
+
+    def test_desktop_notification_fallback_and_stale_reply(self):
+        notifier = object.__new__(self.tray.DesktopNotifications)
+        notifier.actions = {}
+        notifier.generation = 2
+        connection = mock.Mock()
+        context = ("title", "body", "http://127.0.0.1:8722/sessions/abc", mock.Mock(), 2)
+        class BusError(Exception):
+            pass
+        with mock.patch.object(self.tray, "GLib") as glib, \
+                mock.patch.object(self.tray, "Gio") as gio, \
+                mock.patch.object(self.tray, "deliver_notification") as plain:
+            glib.Error = BusError
+            connection.call_finish.side_effect = BusError()
+            notifier._capabilities(connection, object(), context)
+            plain.assert_called_once_with("title", "body")
+            plain.reset_mock()
+            gio.DBusError.is_remote_error.return_value = True
+            notifier._notified(connection, object(), ("title", "body", context[2:4], 2))
+            plain.assert_called_once_with("title", "body")
+            plain.reset_mock()
+            gio.DBusError.is_remote_error.return_value = False
+            notifier._notified(connection, object(), ("title", "body", context[2:4], 2))
+            plain.assert_not_called()
+            connection.call_finish.reset_mock()
+            notifier._notified(connection, object(), ("title", "body", context[2:4], 1))
+            connection.call_finish.assert_not_called()
+
     def test_desktop_notification_uses_actions_only_when_supported(self):
         notifier = object.__new__(self.tray.DesktopNotifications)
         notifier.actions = {}
+        notifier.generation = 0
         connection = mock.Mock()
-        context = ("title", "body", "http://127.0.0.1:8722/sessions/abc", mock.Mock())
+        target = ("http://127.0.0.1:8722/sessions/abc", mock.Mock())
+        context = ("title", "body", *target, 0)
         with mock.patch.object(self.tray, "GLib") as glib, mock.patch.object(self.tray, "Gio"):
             connection.call_finish.return_value.unpack.return_value = (["actions"],)
             notifier._capabilities(connection, object(), context)
             self.assertEqual(glib.Variant.call_args.args[1][5], ["open", "Open session"])
             connection.call_finish.return_value.unpack.return_value = (42,)
-            notifier._notified(connection, object(), ("title", "body", context[2:]))
-            self.assertEqual(notifier.actions[42], context[2:])
+            notifier._notified(connection, object(), ("title", "body", target, 0))
+            self.assertEqual(notifier.actions[42], target)
             connection.call_finish.return_value.unpack.return_value = ([],)
             notifier._capabilities(connection, object(), context)
             self.assertEqual(glib.Variant.call_args.args[1][5], [])
