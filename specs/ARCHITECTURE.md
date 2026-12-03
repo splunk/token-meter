@@ -666,7 +666,10 @@ restarts. Quota alert preferences live in the `notifications` settings block
 budget alert thresholds and their switch stay in budget settings. The macOS and
 Linux companions contain no alert rules; the Windows notification-area client
 shows no notifications. A live hint that carries a dashboard session id stores
-`/sessions/{id}` in `link` (the trace filename stays out of the feed). The macOS
+`/sessions/{id}` in `link` (the trace filename stays out of the feed). The Linux
+tray uses a notification action when supported and opens a validated session
+through its authenticated dashboard launcher, falling back to a plain alert
+when the action command fails. The macOS
 companion opens `http://127.0.0.1:8722/sessions/{id}` with `terminal-notifier`
 when that binary is installed at a Homebrew path and reports delivery (exit 0).
 Any other result posts the same text with `osascript`, which has no click

@@ -740,6 +740,7 @@ def parse_notification_feed(value):
         created = row.get("created_at")
         events.append({
             "id": row["id"], "title": row["title"], "body": row["body"],
+            "link": row.get("link") if isinstance(row.get("link"), str) else "",
             "created_at": float(created) if isinstance(created, (int, float)) else 0.0,
             "claimable": row.get("claimable") is True,
         })
@@ -774,9 +775,30 @@ def post_json(path, body, token):
         return False, {}
 
 
-def deliver_notification(title, body):
-    if os.environ.get("TOKEN_METER_TRAY_SMOKE") == "1":
-        return
+def notification_session_url(link):
+    if not isinstance(link, str) or not link.startswith("/sessions/"):
+        return None
+    session = link[len("/sessions/"):]
+    if (not session or len(session) > 240 or session in (".", "..")
+            or session != session.strip() or any(ord(c) < 32 or c in "/\\?#%" for c in session)):
+        return None
+    return BASE_URL + "/sessions/" + quote(session, safe="")
+
+
+def _deliver_notification(title, body, link, opener):
+    url = notification_session_url(link)
+    if url:
+        try:
+            result = subprocess.run(["notify-send", "--action=open=Open session", "--", title, body],
+                                    capture_output=True, text=True, timeout=120, check=False)
+            if result.returncode == 0:
+                if result.stdout.strip() == "open":
+                    opener(url)
+                return
+        except subprocess.TimeoutExpired:
+            return  # The notification was sent; waiting for a click timed out.
+        except OSError:
+            pass
     try:
         subprocess.Popen(
             ["notify-send", title, body],
@@ -786,6 +808,13 @@ def deliver_notification(title, body):
         )
     except OSError:
         pass
+
+
+def deliver_notification(title, body, link="", opener=None):
+    if os.environ.get("TOKEN_METER_TRAY_SMOKE") == "1":
+        return
+    thread = threading.Thread(target=_deliver_notification, args=(title, body, link, opener), daemon=True)
+    thread.start()
 
 
 def dashboard_url(panel, pinned_session=None, include_pinned_session=True):
@@ -1207,7 +1236,8 @@ class TokenMeterTray:
             if not ok:
                 break
             if result.get("claimed") is True:
-                deliver_notification(event["title"], event["body"])
+                deliver_notification(event["title"], event["body"], event["link"],
+                                     lambda url: GLib.idle_add(self.open_dashboard_address, url))
 
     def _migrate_legacy_notification_prefs(self, feed):
         """Hand locally kept quota preferences to the server once, then drop every legacy key."""
@@ -1262,6 +1292,9 @@ class TokenMeterTray:
 
     def open_url(self, path="", include_pinned_session=True):
         url = dashboard_url(path, self.pinned_session, include_pinned_session)
+        self.open_dashboard_address(url)
+
+    def open_dashboard_address(self, url):
         signed_in = signed_in_url(url)
         if signed_in == url:
             self.open_external_url(url)

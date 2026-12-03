@@ -833,6 +833,23 @@ class TrayLogicTests(unittest.TestCase):
         self.assertIsNone(self.tray.parse_notification_feed(None))
         self.assertEqual(self.tray.parse_notification_feed(self.feed(quota_threshold=85))["quota_threshold"], 80)
 
+    def test_notification_action_opens_only_valid_session_links(self):
+        self.assertEqual(self.tray.notification_session_url("/sessions/abc"), self.tray.BASE_URL + "/sessions/abc")
+        for link in ("https://example.com", "/sessions/../other", "/sessions/a?x=1", "/sessions/%2f"):
+            self.assertIsNone(self.tray.notification_session_url(link))
+
+    def test_notification_action_falls_back_and_opens_on_selection(self):
+        opener = mock.Mock()
+        with mock.patch.object(self.tray.subprocess, "run") as run, \
+                mock.patch.object(self.tray.subprocess, "Popen") as plain:
+            run.return_value = mock.Mock(returncode=0, stdout="open\n")
+            self.tray._deliver_notification("title", "body", "/sessions/abc", opener)
+            opener.assert_called_once_with(self.tray.BASE_URL + "/sessions/abc")
+            plain.assert_not_called()
+            run.return_value = mock.Mock(returncode=1, stdout="")
+            self.tray._deliver_notification("title", "body", "/sessions/abc", opener)
+            plain.assert_called_once()
+
     def test_tray_shows_only_events_it_claimed(self):
         tray = self.tray_instance()
         claimed = {"e5", "e3"}
@@ -847,7 +864,7 @@ class TrayLogicTests(unittest.TestCase):
             tray._handle_notifications(self.tray.parse_notification_feed(self.feed()))
         self.assertEqual([c[1]["consumer"] for c in calls], ["token-meter-tray"] * 5)
         self.assertEqual({c[0] for c in calls}, {"/notifications/claim"})
-        self.assertEqual([c.args for c in deliver.call_args_list], [("t5", "b"), ("t3", "b")])
+        self.assertEqual([c.args[:3] for c in deliver.call_args_list], [("t5", "b", ""), ("t3", "b", "")])
         self.assertTrue(tray.quota_alerts_enabled)
         self.assertEqual(tray.quota_alert_threshold, 90)
 

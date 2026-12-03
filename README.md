@@ -89,6 +89,8 @@ On macOS, a session alert opens that session when
 [terminal-notifier](https://github.com/julienXX/terminal-notifier) is installed
 (`brew install terminal-notifier`) and allowed to notify; otherwise the alert
 still appears without a click target.
+On Linux, session alerts offer an **Open session** action when the desktop
+notification service supports actions; otherwise they appear as plain alerts.
 Updates install automatically by default.
 
 <p align="center">
