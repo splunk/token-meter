@@ -12,6 +12,9 @@ from token_meter.runtimes import codex as codex_runtime
 from token_meter.runtimes.codex import CodexRuntimeAdapter
 from tests.runtime_projection_privacy import assert_runtime_trace_privacy
 
+# An absolute folder outside the home folder on this platform (a drive root on Windows).
+OUTSIDE_HOME = os.path.abspath(os.path.join(os.sep, "Volumes", "External", "codex"))
+
 
 class CodexRuntimeAdapterTests(unittest.TestCase):
     def setUp(self):
@@ -95,23 +98,22 @@ class CodexRuntimeAdapterTests(unittest.TestCase):
         def resolve_codex_home(environ):
             return common.resolve_codex_home(environ, record_path=missing)
 
-        self.assertEqual(resolve_codex_home({}), os.path.expanduser("~/.codex"))
-        self.assertEqual(resolve_codex_home({"CODEX_HOME": "  "}),
-                         os.path.expanduser("~/.codex"))
+        default = os.path.abspath(os.path.expanduser("~/.codex"))
+        self.assertEqual(resolve_codex_home({}), default)
+        self.assertEqual(resolve_codex_home({"CODEX_HOME": "  "}), default)
         self.assertEqual(resolve_codex_home({"CODEX_HOME": str(self.root / "x" / "..")}),
                          str(self.root))
         self.assertEqual(resolve_codex_home({"CODEX_HOME": "~/alt-codex"}),
-                         os.path.expanduser("~/alt-codex"))
+                         os.path.abspath(os.path.expanduser("~/alt-codex")))
 
     def test_mcp_without_codex_home_uses_the_installer_record(self):
         from token_meter.app_helpers import common
         record = self.root / "CODEX_HOME"
-        record.write_text("/Volumes/External/codex\n")
-        self.assertEqual(common.resolve_codex_home({}, record_path=str(record)),
-                         "/Volumes/External/codex")
-        record.write_text("  /Volumes/External/codex \n")
-        self.assertEqual(common.resolve_codex_home({}, record_path=str(record)),
-                         "/Volumes/External/codex")
+        outside = OUTSIDE_HOME
+        record.write_text(outside + "\n")
+        self.assertEqual(common.resolve_codex_home({}, record_path=str(record)), outside)
+        record.write_text("  " + outside + " \n")
+        self.assertEqual(common.resolve_codex_home({}, record_path=str(record)), outside)
         # The launching app's own CODEX_HOME still wins over the record.
         self.assertEqual(common.resolve_codex_home({"CODEX_HOME": str(self.root)},
                                                    record_path=str(record)),
@@ -120,7 +122,7 @@ class CodexRuntimeAdapterTests(unittest.TestCase):
             with self.subTest(bad=bad[:20]):
                 record.write_text(bad)
                 self.assertEqual(common.resolve_codex_home({}, record_path=str(record)),
-                                 os.path.expanduser("~/.codex"))
+                                 os.path.abspath(os.path.expanduser("~/.codex")))
 
     def test_the_record_sits_at_the_staged_runtime_root(self):
         from token_meter.app_helpers import common
@@ -129,15 +131,19 @@ class CodexRuntimeAdapterTests(unittest.TestCase):
 
     def test_config_labels_hide_a_codex_home_outside_home_but_projects_keep_paths(self):
         from token_meter.app_helpers import common
-        outside = "/Volumes/External/codex"
+        outside = OUTSIDE_HOME
+        skill = os.path.join("skills", "a", "SKILL.md")
+        other = os.path.join(outside + "-other", "x")
+        repo = os.path.join(outside, "repo")
         with mock.patch.object(common, "CODEX_HOME", outside):
-            self.assertEqual(common.config_path_label(outside + "/skills/a/SKILL.md"),
-                             "$CODEX_HOME/skills/a/SKILL.md")
+            self.assertEqual(common.config_path_label(os.path.join(outside, skill)),
+                             "$CODEX_HOME" + os.sep + skill)
             self.assertEqual(common.config_path_label(outside), "$CODEX_HOME")
-            self.assertEqual(common.config_path_label(outside + "-other/x"), outside + "-other/x")
-            self.assertEqual(common.config_path_label(os.path.expanduser("~/p")), "~/p")
+            self.assertEqual(common.config_path_label(other), other)
+            self.assertEqual(common.config_path_label(os.path.join(os.path.expanduser("~"), "p")),
+                             "~" + os.sep + "p")
             # Project folders keep their real path so project filters still work.
-            self.assertEqual(common.home_shorten(outside + "/repo"), outside + "/repo")
+            self.assertEqual(common.home_shorten(repo), repo)
 
     def test_app_codex_paths_follow_codex_home_and_archive_sits_beside_sessions(self):
         home = meter.CODEX_HOME
@@ -155,12 +161,13 @@ class CodexRuntimeAdapterTests(unittest.TestCase):
 
     def test_skills_dialog_folder_is_shortened_and_omitted_for_custom_roots(self):
         from token_meter.app_helpers import common
-        outside = "/Volumes/External/codex"
-        roots = {"codex": outside + "/skills", meter.CLAUDE_CODE_CLIENT: meter.CLAUDE_USER_SKILLS}
+        outside = OUTSIDE_HOME
+        roots = {"codex": os.path.join(outside, "skills"),
+                 meter.CLAUDE_CODE_CLIENT: meter.CLAUDE_USER_SKILLS}
         with mock.patch.object(common, "CODEX_HOME", outside), \
                 mock.patch.object(meter, "AGENT_SKILL_ROOTS", roots):
             self.assertEqual(meter._agent_skill_folder("codex", None),
-                             {"folder": "$CODEX_HOME/skills"})
+                             {"folder": "$CODEX_HOME" + os.sep + "skills"})
             self.assertEqual(meter._agent_skill_folder("codex", roots), {})
 
     def test_worker_state_round_trip_skips_rereading_unchanged_trace_heads(self):
