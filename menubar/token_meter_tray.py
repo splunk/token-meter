@@ -180,6 +180,10 @@ def normalize_status_display_mode(value):
     return "automatic"
 
 
+def desktop_is_kde(value):
+    return "kde" in {part.strip().lower() for part in str(value or "").split(":")}
+
+
 def status_display_label(title, mode):
     # AppIndicator has no reliable screen-width signal; Automatic preserves
     # the existing Linux text label, while Icon only explicitly hides it.
@@ -233,9 +237,9 @@ def cache_countdown_label(window, now=None):
     estimated = window["basis"] == "documented"
     if left > 0:
         seconds = math.ceil(left)
-        clock = f"{round(seconds / 60)}m" if seconds >= 600 else f"{seconds // 60}:{seconds % 60:02d}"
+        clock = f"{(seconds + 30) // 60}m" if seconds >= 600 else f"{seconds // 60}:{seconds % 60:02d}"
         status = f"{'about ' if estimated else ''}{clock} left"
-    elif (maximum is not None and maximum > elapsed) or (estimated and maximum is None):
+    elif maximum is None or maximum > elapsed or (estimated and maximum > duration):
         status = "may have expired"
     else:
         status = "likely expired" if estimated else "expired"
@@ -917,6 +921,68 @@ class TooltipIndicator:
         self._signal("XAyatanaNewLabel", GLib.Variant("(ss)", (label, guide)))
 
 
+class DesktopNotifications:
+    """Deliver session actions over the desktop notification protocol."""
+    name = "org.freedesktop.Notifications"
+    path = "/org/freedesktop/Notifications"
+
+    def __init__(self):
+        self.connection = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+        self.actions = {}
+        for signal, callback in (("ActionInvoked", self._action), ("NotificationClosed", self._closed)):
+            self.connection.signal_subscribe(self.name, self.name, signal, self.path, None,
+                                             Gio.DBusSignalFlags.NONE, callback)
+
+    def _action(self, _connection, _sender, _path, _interface, _signal, params):
+        notification_id, action = params.unpack()
+        if action == "open":
+            target = self.actions.pop(notification_id, None)
+            if target:
+                target[1](target[0])
+
+    def _closed(self, _connection, _sender, _path, _interface, _signal, params):
+        notification_id, _reason = params.unpack()
+        self.actions.pop(notification_id, None)
+
+    def show(self, title, body, link, opener):
+        url = notification_session_url(link)
+        if not url or not opener:
+            deliver_notification(title, body)
+            return
+        self.connection.call(self.name, self.path, self.name, "GetCapabilities", None,
+            GLib.VariantType.new("(as)"), Gio.DBusCallFlags.NONE, 3000, None,
+            self._capabilities, (title, body, url, opener))
+
+    def _capabilities(self, connection, result, context):
+        title, body, url, opener = context
+        try:
+            capabilities = connection.call_finish(result).unpack()[0]
+        except GLib.Error:
+            deliver_notification(title, body)
+            return
+        actions = ["open", "Open session"] if "actions" in capabilities else []
+        params = GLib.Variant("(susssasa{sv}i)",
+                              ("Token Meter", 0, "", title, body, actions, {}, -1))
+        connection.call(self.name, self.path, self.name, "Notify", params,
+            GLib.VariantType.new("(u)"), Gio.DBusCallFlags.NONE, 3000, None,
+            self._notified, (title, body, (url, opener) if actions else None))
+
+    def _notified(self, connection, result, context):
+        title, body, target = context
+        try:
+            notification_id = connection.call_finish(result).unpack()[0]
+        except GLib.Error as exc:
+            if Gio.DBusError.is_remote_error(exc):
+                deliver_notification(title, body)
+            # A timed-out call may already have displayed the notification;
+            # do not risk showing a duplicate.
+            return
+        if target:
+            if len(self.actions) >= 128:
+                self.actions.pop(next(iter(self.actions)))
+            self.actions[notification_id] = target
+
+
 def gtk_requirements_message():
     return (
         "Token Meter's Linux tray needs GTK 3, PyGObject, and Ayatana AppIndicator.\n"
@@ -946,6 +1012,10 @@ class TokenMeterTray:
         self.error = "Waiting for Token Meter"
         self.menu_open = False
         self.pending_refresh = False
+        try:
+            self.desktop_notifications = DesktopNotifications()
+        except (GLib.Error, TypeError, AttributeError):
+            self.desktop_notifications = None
         self.indicator = AppIndicator.Indicator.new(
             "token-meter", "utilities-system-monitor",
             AppIndicator.IndicatorCategory.APPLICATION_STATUS,
@@ -1115,7 +1185,8 @@ class TokenMeterTray:
         self.quit_item = self._action_item("Quit Token Meter Tray", lambda *_: Gtk.main_quit())
         self._assemble_menu()
         self.indicator.set_menu(self.menu)
-        if AppIndicator.__name__.endswith("AyatanaAppIndicator3"):
+        if (AppIndicator.__name__.endswith("AyatanaAppIndicator3")
+                and desktop_is_kde(os.environ.get("XDG_CURRENT_DESKTOP"))):
             try:
                 self.indicator = TooltipIndicator(self.indicator)
             except (GLib.Error, TypeError, AttributeError) as exc:
@@ -1124,7 +1195,7 @@ class TokenMeterTray:
         GLib.timeout_add_seconds(1, self._tick_cache_timer)
 
     def _tick_cache_timer(self):
-        if not self.error and self.selected_tab == "run":
+        if self.menu_open and not self.error and self.selected_tab == "run":
             self._set_item_label(self.run_items["cache_timer"],
                                  cache_countdown_label(self.snapshot.get("cache_window")))
         return True
@@ -1318,8 +1389,12 @@ class TokenMeterTray:
             if not ok:
                 break
             if result.get("claimed") is True:
-                deliver_notification(event["title"], event["body"], event["link"],
-                                     lambda url: GLib.idle_add(self.open_dashboard_address, url))
+                opener = lambda url: GLib.idle_add(self.open_dashboard_address, url)
+                desktop = getattr(self, "desktop_notifications", None)
+                if desktop:
+                    desktop.show(event["title"], event["body"], event["link"], opener)
+                else:
+                    deliver_notification(event["title"], event["body"], event["link"], opener)
 
     def _migrate_legacy_notification_prefs(self, feed):
         """Hand locally kept quota preferences to the server once, then drop every legacy key."""
