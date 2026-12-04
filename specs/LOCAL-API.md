@@ -47,7 +47,7 @@ and limits. Add `/api/v1` before each path below.
 | GET path | Evidence |
 |---|---|
 | `/overview` | Current-session count, total spend and usage, runtime totals, coverage |
-| `/sessions` | Paginated discovered session summaries. Filter by runtime, client, model, state, or UTC activity time. |
+| `/sessions` | Paginated discovered session summaries; defaults to all observed sessions. Filter by runtime, client, model, state, or UTC activity time. |
 | `/sessions/{session_id}` | One session and context estimates. Use `view=executions`, `tools`, or `subagents` for paginated detail. |
 | `/sessions/compare?ids=…` | Compare two to four comma-separated API session IDs. |
 | `/sessions/changes?after=…` | Coalesced session upserts and removals. |
@@ -68,12 +68,15 @@ A `409 stale_cursor` means evidence moved and the caller should restart that
 collection. Most resources return an ETag. Send it with `If-None-Match` to get
 HTTP 304 when the selected data is unchanged. The session change feed uses a
 checkpoint instead. Collection pages default to 20 rows and are capped at 100
-rows and 60 KiB per response.
+rows and 60 KiB per response. The schema catalog is capped at 64 KiB; its
+`limits` reports both response caps.
 
 `GET /api/v1/schema` is the running server's contract. Its `operations` entries
 describe each supported API method and path, authentication, typed query and path
-parameters, response dataset references, conditional-read behavior, and request
-body contracts for budget and discount writes plus optional bodyless token rotation.
+parameters, view-specific parameter applicability, response dataset references,
+conditional-read behavior, and request body contracts for budget and discount writes
+plus optional bodyless token rotation. Detail paging parameters list the views where
+they apply; the summary view does not accept `limit` or `cursor`.
 `response_by_view`
 lists the datasets selected by a detail view. Each dataset declares its grain,
 stable key fields, dimensions, typed non-measure fields, measure names, parent
@@ -114,7 +117,11 @@ or reboot reconciles the sources that remain discoverable. If the checkpoint
 falls beyond the retained window (30 days or 10,000 latest change markers),
 or the feed state was reset, `410 cursor_expired` tells the caller to replace
 its local inventory from a fresh full snapshot. Expired history and edits that
-left no discoverable evidence during downtime cannot be recovered.
+left no discoverable evidence during downtime cannot be recovered. The feed's
+persisted secret also derives opaque session, model, repository, branch, and
+capability IDs. If the state store is reset or replaced after corruption, those
+IDs and the feed generation can change; rebuild affected snapshots and joins
+instead of joining records across feed generations.
 
 ## Discounts
 

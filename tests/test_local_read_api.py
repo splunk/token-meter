@@ -305,9 +305,15 @@ class ReadApiHttpTests(LocalApiHttpBase):
 
         sessions = operations[("GET", "/api/v1/sessions")]
         self.assertEqual(sessions["parameters"]["state"]["enum"], ["active", "inactive_unknown"])
+        self.assertNotIn("default", sessions["parameters"]["state"])
         self.assertEqual(sessions["parameters"]["limit"]["maximum"], 100)
         self.assertEqual(sessions["parameters"]["start"]["format"], "date-time")
         self.assertNotIn("project", sessions["parameters"])
+
+        detail = operations[("GET", "/api/v1/sessions/{session_id}")]
+        for parameter in ("limit", "cursor"):
+            self.assertEqual(detail["parameters"][parameter]["applies_to_views"],
+                             ["executions", "tools", "subagents"])
 
         usage = operations[("GET", "/api/v1/usage")]
         self.assertIn("pace", usage["parameters"]["view"]["enum"])
@@ -476,6 +482,7 @@ class ReadApiHttpTests(LocalApiHttpBase):
         self.assertEqual(self.request("GET", f"/api/v1/sessions/{sid}?profile=local_labels")[1]["session"]["branch"],
                          "feature/fixture")
         self.assertEqual(self.request("GET", "/api/v1/work?view=sessions")[1]["sessions"][0]["session_id"], sid)
+        self.assertEqual(self.request("GET", f"/api/v1/sessions/{sid}?limit=1")[0], 400)
         conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
         self.addCleanup(conn.close)
         conn.request("GET", path, headers={
@@ -490,18 +497,37 @@ class ReadApiHttpTests(LocalApiHttpBase):
         self.assertEqual(self.request("GET", path + "&cursor=" + cursor)[0], 409)
         self.assertEqual(self.request("GET", path + "&limit=3")[0], 400)
 
+    def test_unfiltered_sessions_include_active_and_inactive_inventory(self):
+        active = observed("active")
+        active["mtime"] = 1700000200
+        inactive = observed("inactive")
+        self.feed.reconcile([active, inactive], now=1700000200)
+
+        status, payload, _ = self.request("GET", "/api/v1/sessions")
+
+        self.assertEqual(status, 200)
+        self.assertCountEqual([row["state"] for row in payload["sessions"]],
+                              ["active", "inactive_unknown"])
+
     def test_redacted_models_keep_distinct_keys(self):
+        models = (
+            "arn:aws:bedrock:region:123456789012:profile/one",
+            "arn:aws:bedrock:region:123456789012:profile/two",
+            "tenant-prod-123456789012",
+            "azure-subscription-123e4567-e89b-12d3-a456-426614174000",
+        )
         self.cross["model_stats"]["models"] = [
-            {"model": f"arn:aws:bedrock:region:123456789012:profile/{name}",
-             "runtime": "OpenCode", "output_tokens": i}
-            for i, name in enumerate(("one", "two"), 1)
+            {"model": name, "runtime": "OpenCode", "output_tokens": index}
+            for index, name in enumerate(models, 1)
         ]
         status, payload, text = self.request("GET", "/api/v1/models")
         self.assertEqual(status, 200)
         rows = payload["rows"]
-        self.assertEqual([row["model"] for row in rows], [None, None])
-        self.assertEqual(len({row["record_key"] for row in rows}), 2)
+        self.assertEqual([row["model"] for row in rows], [None] * len(models))
+        self.assertEqual(len({row["record_key"] for row in rows}), len(models))
+        self.assertEqual(len({row["model_id"] for row in rows}), len(models))
         self.assertNotIn("123456789012", text)
+        self.assertNotIn("123e4567-e89b-12d3-a456-426614174000", text)
 
     def test_all_resources_are_served(self):
         for path in ("/schema", "/overview", "/usage", "/models", "/spend", "/capabilities",

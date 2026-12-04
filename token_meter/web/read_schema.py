@@ -214,6 +214,14 @@ def _paging(default=20):
     }
 
 
+_SESSION_DETAIL_PAGING = {
+    "limit": _parameter("integer", minimum=1, maximum=100, default=20,
+                        applies_to_views=["executions", "tools", "subagents"]),
+    "cursor": _parameter("string", maxLength=2048,
+                         applies_to_views=["executions", "tools", "subagents"]),
+}
+
+
 def _params(*groups):
     return {key: value for group in groups for key, value in group.items()}
 
@@ -298,13 +306,13 @@ OPERATIONS = [
      "parameters": {}, "response_datasets": ["overview:snapshot"], "conditional": "etag"},
     {"method": "GET", "path": "/api/v1/sessions", "route_name": "sessions", "auth": "bearer",
      "parameters": _params({"runtime": _parameter(), "client": _parameter(), "model": _parameter(),
-                             "state": _parameter(enum=["active", "inactive_unknown"], default="active")},
+                             "state": _parameter(enum=["active", "inactive_unknown"])},
                             _DATE_START, _DATE_END, _PROFILE, _paging()),
      "response_datasets": ["sessions:sessions"], "conditional": "etag", "update": "snapshot"},
     {"method": "GET", "path": "/api/v1/sessions/{session_id}", "route_name": "sessions/{id}", "auth": "bearer",
      "path_parameters": {"session_id": {"type": "string", "required": True, "pattern": "^tm_s_[0-9a-f]{40}$"}},
      "parameters": _params({"view": _parameter(enum=["summary", "executions", "tools", "subagents"], default="summary")},
-                            _PROFILE, _paging()),
+                            _PROFILE, _SESSION_DETAIL_PAGING),
      "response_by_view": {"summary": ["sessions:sessions"], "executions": ["sessions:executions"],
                            "tools": ["sessions:tools"], "subagents": ["sessions:subagents"]},
      "conditional": "etag"},

@@ -16,6 +16,7 @@ from token_meter.web import read_projections as public, read_schema
 from token_meter.web.session_feed import ACTIVE_SECONDS, ApiError, PAGE_BYTES, encode
 
 PREFIX = "/api/v1/"
+SCHEMA_BYTES = 64 * 1024
 CURSOR_PARAMETER = "cursor"
 PARAMETERS = read_schema.read_parameters()
 SESSION_ID = re.compile(r"tm_s_[0-9a-f]{40}")
@@ -181,7 +182,8 @@ class ReadAPI:
                     return 304, b"", headers
             body = encode({"api_version": "1.0", "data_scope": name, "dataset": name, "as_of": as_of,
                            "revision": revision, "coverage": {}, **payload})
-            if len(body) > PAGE_BYTES:
+            max_response_bytes = SCHEMA_BYTES if name == "schema" else PAGE_BYTES
+            if len(body) > max_response_bytes:
                 raise ApiError(413, "response_too_large")
             return 200, body, headers
         except MCPQueryError as error:
@@ -201,10 +203,8 @@ class ReadAPI:
 
     def _resource(self, name, path, query):
         if name == "schema":
-            endpoints = {PREFIX + route: params.split() for route, params in PARAMETERS.items()}
-            return {"endpoints": endpoints,
-                    "existing_endpoints": [PREFIX + "budgets", PREFIX + "cost-discounts"],
-                    "limits": {"max_page_items": 100, "max_response_bytes": PAGE_BYTES,
+            return {"limits": {"max_page_items": 100, "max_response_bytes": SCHEMA_BYTES,
+                               "max_page_response_bytes": PAGE_BYTES,
                                "session_change_max_entries": self.feed.max_changes,
                                "session_change_retention_seconds": self.feed.retention},
                     "operations": read_schema.operation_catalog(),
