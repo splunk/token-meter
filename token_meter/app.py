@@ -763,7 +763,11 @@ from token_meter.services.runtime_catalog import (
     runtime_catalog as _runtime_catalog,
 )
 from token_meter.services.updates import UpdateService
-from token_meter.web import read_api as _read_api, read_projections as _read_projections
+from token_meter.web import (
+    read_api as _read_api,
+    read_api_runtime as _read_api_runtime,
+    read_projections as _read_projections,
+)
 from token_meter.web.session_feed import ApiError as _ReadApiError, FeedWorker, SessionFeed
 from token_meter.web.server import serve_local
 
@@ -11851,68 +11855,26 @@ def _read_api_filesystem_available(runtime):
         "agy": ((AGY_BRAIN_DIR, 3),),
         "grok": ((GROK_SESSIONS_DIR, 2),),
     }
-    if runtime not in scopes:
-        return False
-    deadline = time.monotonic() + 0.25
-    visited = 0
-
-    def unreadable(error):
-        raise error
-
-    for root, depth in scopes[runtime]:
-        if not root:
-            continue
-        try:
-            os.stat(root)
-        except FileNotFoundError:
-            continue
-        except OSError:
-            return False
-        try:
-            for directory, children, _files in os.walk(root, onerror=unreadable):
-                visited += 1
-                if visited > 4096 or time.monotonic() > deadline:
-                    return False
-                if depth is not None and os.path.relpath(directory, root).count(os.sep) + (directory != root) >= depth:
-                    children.clear()
-        except OSError:
-            return False
-    return True
+    return _read_api_runtime.filesystem_available(runtime, scopes)
 
 
 def _read_api_confirm_absence(runtime, missing_ids):
     # These adapters can return an empty inventory on SQLite read errors.
     # Verify absence only when the watcher observed a candidate removal.
-    if runtime not in ("opencode", "hermes"):
-        if not _read_api_filesystem_available(runtime):
-            return False
-        try:
-            adapter = runtime_registry().require(runtime)
-            _recursive_path_cache.clear()
-            sources = adapter.discover_legacy(DiscoveryContext(home=os.path.expanduser("~")))
-            return not any(_local_read_feed.session_id(source) in missing_ids for source in sources)
-        except (KeyError, OSError, sqlite3.Error):
-            return False
-    adapter = _opencode_native_adapter() if runtime == "opencode" else _hermes_native_adapter()
-    try:
-        adapter.database_path.stat()
-        if runtime == "opencode":
-            records = adapter._query_source_records()
-            if records is None:
-                return False
-            ids = (row["id"] for row in records)
-        else:
-            with contextlib.closing(adapter._connection(timeout=0.1)) as db:
-                order = " ORDER BY last_activity_at DESC" if "last_activity_at" in {
-                    row[1] for row in db.execute("PRAGMA table_info(sessions)")
-                } else " ORDER BY id"
-                ids = [row[0] for row in db.execute("SELECT id FROM sessions" + order + " LIMIT 2000")]
-        return not any(_local_read_feed.opaque_id("tm_s", runtime, str(raw_id or "").strip()) in missing_ids
-                       for raw_id in ids)
-    except FileNotFoundError:
-        return True
-    except (OSError, sqlite3.Error):
-        return False
+    def legacy_discover(provider):
+        adapter = runtime_registry().require(provider)
+        _recursive_path_cache.clear()
+        return adapter.discover_legacy(DiscoveryContext(home=os.path.expanduser("~")))
+
+    return _read_api_runtime.confirm_absence(
+        runtime, missing_ids,
+        filesystem_available=_read_api_filesystem_available,
+        legacy_discover=legacy_discover,
+        session_id=_local_read_feed.session_id,
+        opaque_id=_local_read_feed.opaque_id,
+        opencode_adapter=_opencode_native_adapter,
+        hermes_adapter=_hermes_native_adapter,
+    )
 
 
 def _read_api_session_state(source):

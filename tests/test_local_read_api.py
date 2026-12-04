@@ -241,20 +241,31 @@ class ReadApiHttpTests(LocalApiHttpBase):
         self.assertEqual(self.request("GET", "/api/v1/models")[1]["rows"][0]["input_tokens"], 42)
 
     def test_unexpected_source_errors_return_sanitized_internal_error(self):
-        self.api.session_state = mock.Mock(side_effect=RuntimeError(
-            "RAW_EXCEPTION_SENTINEL sk-test-1234567890abcdef /private/tmp/TRACE_PATH_SENTINEL.jsonl"
-        ))
         sid = next(iter(self.feed.snapshot().sources))
-
-        status, payload, text = self.request("GET", f"/api/v1/sessions/{sid}")
-
-        self.assertEqual(status, 500)
-        self.assertEqual(payload["error"]["code"], "internal_error")
-        self.assertEqual(payload["error"]["message"], "Token Meter could not complete this API request.")
-        for private_value in ("RAW_EXCEPTION_SENTINEL", "sk-test-1234567890abcdef", "/private/tmp/"):
-            self.assertNotIn(private_value, text)
+        for error_type in (RuntimeError, ValueError, OverflowError):
+            with self.subTest(error_type=error_type.__name__):
+                self.api.session_state = mock.Mock(side_effect=error_type(
+                    "RAW_EXCEPTION_SENTINEL sk-test-1234567890abcdef /private/tmp/TRACE_PATH_SENTINEL.jsonl"
+                ))
+                status, payload, text = self.request("GET", f"/api/v1/sessions/{sid}")
+                self.assertEqual(status, 500)
+                self.assertEqual(payload["error"]["code"], "internal_error")
+                self.assertEqual(payload["error"]["message"], "Token Meter could not complete this API request.")
+                for private_value in ("RAW_EXCEPTION_SENTINEL", "sk-test-1234567890abcdef", "/private/tmp/"):
+                    self.assertNotIn(private_value, text)
         schema = self.request("GET", "/api/v1/schema")[1]
         self.assertEqual(schema["errors"]["500"], "internal_error")
+
+    def test_invalid_calendar_dates_remain_client_errors(self):
+        for path in (
+            "/api/v1/usage?start=2026-02-30",
+            "/api/v1/usage?start=2026-02-30T12:00:00Z",
+            "/api/v1/goals?goal=goal-1&period_start=2026-02-30",
+        ):
+            with self.subTest(path=path):
+                status, payload, _ = self.request("GET", path)
+                self.assertEqual(status, 400)
+                self.assertEqual(payload["error"]["code"], "invalid_argument")
 
     def test_model_workload_metrics_are_visible_and_described(self):
         model = self.cross["model_stats"]["models"][0]
@@ -555,6 +566,81 @@ class ReadApiHttpTests(LocalApiHttpBase):
         self.assertNotIn("model_123e4567-e89b-12d3-a456-426614174000", text)
         self.assertNotIn("azureTenant123456789012", text)
         self.assertNotIn("model123e4567-e89b-12d3-a456-426614174000", text)
+
+    def test_git_and_local_labels_redact_resource_ids(self):
+        account_id = "acct-123456789012"
+        branch_id = "feature/123e4567-e89b-12d3-a456-426614174000"
+        self.api.git = lambda *_: {
+            "ok": True, "overall": {}, "coverage": {"measured_repositories": 1},
+            "days": [], "model_rows": [],
+            "project_rows": [{"project": "/private/" + account_id, "changed_lines": 1}],
+            "branches": {"rows": [{"project": "/private/repo", "branch": branch_id}], "available": True},
+        }
+        status, repositories, text = self.request("GET", "/api/v1/git?view=repositories")
+        self.assertEqual(status, 200)
+        self.assertIsNone(repositories["repositories"][0]["project"])
+        status, branches, branch_text = self.request("GET", "/api/v1/git?view=branches")
+        self.assertEqual(status, 200)
+        self.assertIsNone(branches["branches"][0]["branch"])
+        self.assertNotIn(account_id, text)
+        self.assertNotIn("123456789012", text)
+        self.assertNotIn("123e4567-e89b-12d3-a456-426614174000", branch_text)
+
+        self.cross["agent_usage"] = {"inventory": [{
+            "id": "private-id", "runtime": "codex", "project": "/private/" + account_id,
+        }]}
+        status, inventory, local_text = self.request(
+            "GET", "/api/v1/subagents?view=inventory&profile=local_labels",
+        )
+        self.assertEqual(status, 200)
+        self.assertIsNone(inventory["items"][0]["project"])
+        self.assertNotIn(account_id, local_text)
+
+    def test_subagent_model_views_use_distinct_opaque_model_joins(self):
+        model_a = "azure_tenant_123456789012:model-a"
+        model_b = "azure_tenant_123456789012:model-b"
+        self.cross["agent_usage"] = {
+            "models": [
+                {"model": model_a, "runtime": "codex", "kind": "worker", "agents": 1},
+                {"model": model_b, "runtime": "codex", "kind": "worker", "agents": 2},
+            ],
+            "model_runtimes": [
+                {"model": model_a, "runtime": "codex", "agents": 1},
+                {"model": model_b, "runtime": "codex", "agents": 2},
+            ],
+            "model_days": [
+                {"day": "2026-12-01", "model": model_a, "runtime": "codex", "agents": 1},
+                {"day": "2026-12-01", "model": model_b, "runtime": "codex", "agents": 2},
+            ],
+        }
+        schema = self.request("GET", "/api/v1/schema")[1]
+        for view, path in (
+            ("models", "/api/v1/subagents?view=models"),
+            ("model_runtimes", "/api/v1/subagents?view=model_runtimes"),
+            ("model_days", "/api/v1/subagents?view=model_days"),
+        ):
+            with self.subTest(view=view):
+                status, payload, text = self.request("GET", path)
+                self.assertEqual(status, 200)
+                rows = payload["items"]
+                self.assertEqual(len(rows), 2)
+                self.assertEqual(len({row["record_key"] for row in rows}), 2)
+                self.assertEqual(len({row["model_id"] for row in rows}), 2)
+                self.assertTrue(all(row["model"] is None for row in rows))
+                self.assertNotIn("123456789012", text)
+                dataset = schema["datasets"]["subagents:" + view]
+                self.assertIn("model_id", dataset["dimensions"])
+                self.assertIn("model", dataset["dimensions"] | dataset["fields"])
+
+    def test_runtime_status_source_count_schema_matches_payload(self):
+        self.api.health = lambda: {"sources": 7, "runtime_ids": ["codex"]}
+        status, payload, _ = self.request("GET", "/api/v1/runtime-status")
+        self.assertEqual(status, 200)
+        self.assertEqual(payload["sources"], 7)
+        schema = self.request("GET", "/api/v1/schema")[1]
+        fields = next(op["response_fields"] for op in schema["operations"]
+                      if op["path"] == "/api/v1/runtime-status")
+        self.assertEqual(fields["sources"], {"type": "integer", "nullable": True})
 
     def test_all_resources_are_served(self):
         for path in ("/schema", "/overview", "/usage", "/models", "/spend", "/capabilities",

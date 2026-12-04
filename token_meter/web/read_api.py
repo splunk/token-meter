@@ -111,11 +111,17 @@ def _time_range(query, day=False):
             bounds.append(None)
             continue
         if day:
-            bounds.append(datetime.date.fromisoformat(value).isoformat())
+            try:
+                bounds.append(datetime.date.fromisoformat(value).isoformat())
+            except (ValueError, OverflowError):
+                raise ApiError(400, "invalid_argument") from None
             continue
         if not re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,6})?Z", value):
             raise ApiError(400, "invalid_argument")
-        parsed = datetime.datetime.fromisoformat(value[:-1] + "+00:00")
+        try:
+            parsed = datetime.datetime.fromisoformat(value[:-1] + "+00:00")
+        except (ValueError, OverflowError):
+            raise ApiError(400, "invalid_argument") from None
         bounds.append(public.timestamp(parsed.timestamp()))
     if all(bounds) and bounds[0] > bounds[1]:
         raise ApiError(400, "invalid_argument")
@@ -198,8 +204,6 @@ class ReadAPI:
             status, code = error.status, error.code
         except (OSError, sqlite3.Error):
             status, code = 503, "source_unavailable"
-        except (ValueError, OverflowError):
-            status, code = 400, "invalid_argument"
         except Exception:
             status, code = 500, "internal_error"
         return status, encode(error_body(code)), {"Retry-After": "3"} if status == 503 else {}
@@ -603,6 +607,8 @@ class ReadAPI:
                                     " complete_agents incomplete_agents working_agents depth cost tokens"),
                     **public.fields(row, "day model runtime client kind role activity_state", public.identity),
                 }
+                if view in ("models", "model_runtimes", "model_days"):
+                    item["model_id"] = self._model_id(row.get("model"))
             if labels and view in ("inventory", "role_days", "model_days"):
                 item["project"] = public.project_label(row.get("project"))
             if view in ("role_days", "model_days"):
@@ -624,7 +630,10 @@ class ReadAPI:
         if "period_start" in query:
             if "goal" not in query:
                 raise ApiError(400, "invalid_argument")
-            datetime.date.fromisoformat(query["period_start"])
+            try:
+                datetime.date.fromisoformat(query["period_start"])
+            except (ValueError, OverflowError):
+                raise ApiError(400, "invalid_argument") from None
         result = self.goals({key: value for key, value in query.items() if key in ("goal", "period_start")}, cross)
         if not result.get("ok"):
             raise ApiError(404, "resource_not_found")

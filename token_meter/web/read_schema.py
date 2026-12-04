@@ -26,8 +26,8 @@ ROW_KEYS = {
     "subagents:inventory": ("child_run", ("agent_id",)),
     "subagents:roles": ("subagent_runtime_role", ("runtime", "kind", "role")),
     "subagents:runtimes": ("subagent_runtime", ("runtime",)),
-    "subagents:models": ("subagent_runtime_model_kind", ("runtime", "model", "kind")),
-    "subagents:model_runtimes": ("subagent_model_runtime", ("model", "runtime")),
+    "subagents:models": ("subagent_runtime_model_kind", ("runtime", "model_id", "kind")),
+    "subagents:model_runtimes": ("subagent_model_runtime", ("model_id", "runtime")),
     "subagents:depths": ("subagent_runtime_depth_kind", ("runtime", "depth", "kind")),
     "subagents:kinds": ("subagent_runtime_kind", ("runtime", "kind")),
     "subagents:role_days": ("subagent_role_day", ("record_key",)),
@@ -382,7 +382,8 @@ OPERATIONS = [
     {"method": "GET", "path": "/api/v1/runtime-status", "route_name": "runtime-status", "auth": "bearer",
      "parameters": {}, "response_datasets": ["runtime-status:quotas"],
      "response_fields": {"page_ready": "boolean", "state_ready": "boolean", "inventory_ready": "boolean",
-                         "sources": "object", "port": "integer", "pricing_recalculating": "boolean",
+                         "sources": {"type": "integer", "nullable": True}, "port": "integer",
+                         "pricing_recalculating": "boolean",
                          "pricing_revision": "string", "runtime_ids": "array", "coverage": "object"},
      "conditional": "etag"},
     {"method": "GET", "path": "/api/v1/budgets", "auth": "bearer_or_action_token", "parameters": {},
@@ -511,7 +512,8 @@ def datasets():
         for key, kind in DATASET_ATTRIBUTES.get(name, {}).items():
             if key not in dimensions:
                 fields.setdefault(key, {"type": kind, "nullable": True})
-        if name in ("usage:models", "usage:model_days", "git:models", "pricing:models"):
+        if name in ("usage:models", "usage:model_days", "git:models", "pricing:models",
+                    "subagents:models", "subagents:model_runtimes", "subagents:model_days"):
             dimensions["model"] = {"type": "string", "nullable": True,
                                     "meaning": "Sanitized display name. Use model_id for joins."}
         dataset = {
@@ -649,8 +651,11 @@ DATASET_ATTRIBUTES = {
                              "last_activity_at": "string", "root_session_id": "string", "attention": "array"},
     "subagents:roles": {"complete_agents": "integer", "incomplete_agents": "integer", "working_agents": "integer", "attention_agents": "integer"},
     "subagents:runtimes": {},
-    "subagents:models": {"kind": "string"},
-    "subagents:model_runtimes": {"complete_agents": "integer", "incomplete_agents": "integer", "working_agents": "integer"},
+    "subagents:models": {"kind": "string", "model": "string"},
+    "subagents:model_runtimes": {
+        "complete_agents": "integer", "incomplete_agents": "integer",
+        "working_agents": "integer", "model": "string",
+    },
     "subagents:depths": {"kind": "string"},
     "subagents:kinds": {},
     "subagents:role_days": {"day": "string", "runtime": "string", "kind": "string", "role": "string", "project": "string",
@@ -670,5 +675,5 @@ for _dataset_name in DATASET_MEASURE_SETS:
 
 DATASET_DIMENSIONS = {
     "subagents:role_days": ("day", "runtime", "kind", "role"),
-    "subagents:model_days": ("day", "model", "runtime"),
+    "subagents:model_days": ("day", "model_id", "runtime"),
 }

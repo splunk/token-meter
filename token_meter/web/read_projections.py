@@ -24,6 +24,11 @@ _RESOURCE_IDENTITY_SHAPE = re.compile(
     r"(?i)(?:\d{12}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|"
     r"(?<![A-Za-z0-9])(?:account|acct|tenant|subscription|project|organization|resource)[-:_=/][A-Za-z0-9_.-]+)"
 )
+_RESOURCE_LABEL_IDENTITY_SHAPE = re.compile(
+    r"(?i)(?:\d{12}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|"
+    r"(?<![A-Za-z0-9])(?:account|acct|tenant|subscription|project|organization|resource)[-:_=/]"
+    r"(?:\d{4,}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}))"
+)
 
 
 def identity(value):
@@ -33,7 +38,9 @@ def identity(value):
 
 
 def label(value):
-    return value if isinstance(value, str) and _LABEL.fullmatch(value) and not _SECRET_SHAPE.search(value) else None
+    return value if isinstance(value, str) and _LABEL.fullmatch(value) and not (
+        _SECRET_SHAPE.search(value) or _RESOURCE_LABEL_IDENTITY_SHAPE.search(value)
+    ) else None
 
 
 def scalar(value):

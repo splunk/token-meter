@@ -90,7 +90,9 @@ model and model-day numerators, denominators, availability, and coverage. The
 dimensions. `repository_id` and `branch_id` remain opaque join keys; source
 filesystem paths and commit identifiers are not returned. Model views keep an
 opaque `model_id` when the display name contains resource or account
-information. The schema also lists the
+information. Subagent model, runtime, and daily views use that opaque ID in
+their row keys, so redacted model labels remain distinct and can be joined.
+The schema also lists the
 allowlisted subagent attention codes. Time filters on session lists use UTC. Spend
 and model-day buckets follow the local calendar used by the dashboard.
 `profile=local_labels` opts into labels on supported non-Git resources. Git
