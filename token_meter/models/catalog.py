@@ -276,7 +276,7 @@ GOOGLE_PRICE = {
     "gemini-3.8-flash": {
         "input": 1.50, "output": 7.50, "cache_write": 0.0, "cache_read": 0.15,
     },
-    # gemini-3.7-flash left the live pricing page around 2026-10-08. Its endpoint
+    # gemini-3.7-flash left the live pricing page on 2026-10-08 or 09. Its endpoint
     # was not shut down: API requests now route to gemini-3.8-flash, which has the
     # same schedule, and Antigravity still offers it. Rates and the 2027-01-01
     # change are from the page as archived at

@@ -86,8 +86,9 @@ class ModelPricingBoundaryTests(unittest.TestCase):
                 self.assertEqual(model_tier(model_id), tier)
 
     def test_gemini_tiers_follow_google_model_positioning(self):
-        # Google model descriptions, reviewed 2026-11-24: Gemini 4 and Pro are
-        # frontier reasoning models, Flash is mid-range, Flash-Lite is efficient.
+        # Google model descriptions, reviewed 2026-11-24 (Hydrogen 2026-12-03):
+        # Gemini 4 Carbon, Argon, and Neon and the Pro models are frontier,
+        # Gemini 4 Hydrogen and Flash are mid-range, Flash-Lite is efficient.
         cases = {
             "gemini-4-carbon": "frontier",
             "gemini-4-argon": "frontier",
@@ -105,7 +106,7 @@ class ModelPricingBoundaryTests(unittest.TestCase):
         for model_id, tier in cases.items():
             with self.subTest(model_id=model_id):
                 self.assertEqual(model_tier(model_id), tier)
-        for model_id in ("gemini-4-hydrogenish", "gemini-4-neonish"):
+        for model_id in ("gemini-3.9-flash", "gemini-4-hydrogenish", "gemini-4-neonish"):
             with self.subTest(model_id=model_id):
                 self.assertIsNone(model_tier(model_id))
 
