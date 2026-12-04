@@ -86,8 +86,9 @@ measure's type, unit, nullability, meaning, and aggregation rule. Do not sum
 non-additive medians or rates. `derived_measures.efficiency` describes how to
 recreate Output / $, Reasoning ratio, Context load, and Cache hit ratio from
 model and model-day numerators, denominators, availability, and coverage. The
-`/git` repository and branch views always return readable `project` and `branch`
-dimensions. `repository_id` and `branch_id` remain opaque join keys; source
+`/git` repository and branch views return readable `project` and `branch` labels
+when safe; a label that contains a recognized secret, account ID, or resource ID
+is `null`. `repository_id` and `branch_id` remain opaque join keys; source
 filesystem paths and commit identifiers are not returned. Model views keep an
 opaque `model_id` when the display name contains resource or account
 information. Subagent model, runtime, and daily views use that opaque ID in
