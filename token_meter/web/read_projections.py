@@ -21,9 +21,8 @@ _IDENTITY = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.:@+ ()\[\]-]{0,159}")
 _LABEL = re.compile(r"[\w][\w .@/+~·-]{0,159}")
 _SECRET_SHAPE = re.compile(r"(?i)(?:\bsk-[\w-]{12,}|\bgh[pousr]_[\w]{12,}|\barn:)")
 _RESOURCE_IDENTITY_SHAPE = re.compile(
-    r"(?i)(?:(?<![A-Za-z0-9])\d{12}(?![A-Za-z0-9])|"
-    r"(?<![A-Za-z0-9])[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}(?![A-Za-z0-9])|"
-    r"(?<![A-Za-z0-9])(?:account|acct|tenant|subscription|project|organization|resource)[-:_=/][A-Za-z0-9_.-]+)"
+    r"(?i)(?:\d{12}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|"
+    r"(?:account|acct|tenant|subscription|project|organization|resource)[-:_=/][A-Za-z0-9_.-]+)"
 )
 
 

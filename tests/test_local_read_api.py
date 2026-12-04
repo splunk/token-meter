@@ -517,6 +517,8 @@ class ReadApiHttpTests(LocalApiHttpBase):
             "azure-subscription-123e4567-e89b-12d3-a456-426614174000",
             "azure_tenant_123456789012",
             "model_123e4567-e89b-12d3-a456-426614174000",
+            "azureTenant123456789012",
+            "model123e4567-e89b-12d3-a456-426614174000",
         )
         self.cross["model_stats"]["models"] = [
             {"model": name, "runtime": "OpenCode", "output_tokens": index}
@@ -532,6 +534,8 @@ class ReadApiHttpTests(LocalApiHttpBase):
         self.assertNotIn("123e4567-e89b-12d3-a456-426614174000", text)
         self.assertNotIn("azure_tenant_123456789012", text)
         self.assertNotIn("model_123e4567-e89b-12d3-a456-426614174000", text)
+        self.assertNotIn("azureTenant123456789012", text)
+        self.assertNotIn("model123e4567-e89b-12d3-a456-426614174000", text)
 
     def test_all_resources_are_served(self):
         for path in ("/schema", "/overview", "/usage", "/models", "/spend", "/capabilities",
