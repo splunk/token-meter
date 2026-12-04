@@ -258,6 +258,11 @@ GOOGLE_PRICE = {
     "gemini-4-neon": {
         "input": 3.0, "output": 15.0, "cache_write": 0.0, "cache_read": 0.15,
     },
+    # gemini-4-hydrogen from the Gemini API pricing page, read 2026-12-03. One
+    # rate at every prompt length; explicit caching is not offered.
+    "gemini-4-hydrogen": {
+        "input": 1.50, "output": 7.50, "cache_write": 0.0, "cache_read": 0.075,
+    },
     "gemini-3.1-pro": {
         "input": 2.0, "output": 12.0, "cache_write": 0.0, "cache_read": 0.20,
     },
@@ -269,6 +274,14 @@ GOOGLE_PRICE = {
     },
     # Published increase from 2027-01-01; earlier rates live in BUILTIN_MODEL_PRICE_HISTORY.
     "gemini-3.8-flash": {
+        "input": 1.50, "output": 7.50, "cache_write": 0.0, "cache_read": 0.15,
+    },
+    # gemini-3.7-flash left the live pricing page on 2026-10-08 or 09. Its endpoint
+    # was not shut down: API requests now route to gemini-3.8-flash, which has the
+    # same schedule, and Antigravity still offers it. Rates and the 2027-01-01
+    # change are from the page as archived at
+    # https://web.archive.org/web/20261001232750/https://ai.google.dev/gemini-api/docs/pricing
+    "gemini-3.7-flash": {
         "input": 1.50, "output": 7.50, "cache_write": 0.0, "cache_read": 0.15,
     },
     "gemini-3.6-flash": {
@@ -361,6 +374,10 @@ BUILTIN_MODEL_PRICE_HISTORY = {
         "gemini-3.8-flash": (
             (None, _GEMINI_FLASH_PRE_UPDATE_PRICE),
             (GEMINI_FLASH_PRICE_UPDATE_AT, GOOGLE_PRICE["gemini-3.8-flash"]),
+        ),
+        "gemini-3.7-flash": (
+            (None, _GEMINI_FLASH_PRE_UPDATE_PRICE),
+            (GEMINI_FLASH_PRICE_UPDATE_AT, GOOGLE_PRICE["gemini-3.7-flash"]),
         ),
         "gemini-3.6-flash": (
             (None, _GEMINI_FLASH_PRE_UPDATE_PRICE),

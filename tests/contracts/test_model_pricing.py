@@ -86,15 +86,18 @@ class ModelPricingBoundaryTests(unittest.TestCase):
                 self.assertEqual(model_tier(model_id), tier)
 
     def test_gemini_tiers_follow_google_model_positioning(self):
-        # Google model descriptions, reviewed 2026-11-24: Gemini 4 and Pro are
-        # frontier reasoning models, Flash is mid-range, Flash-Lite is efficient.
+        # Google model descriptions, reviewed 2026-11-24 (Hydrogen 2026-12-03):
+        # Gemini 4 Carbon, Argon, and Neon and the Pro models are frontier,
+        # Gemini 4 Hydrogen and Flash are mid-range, Flash-Lite is efficient.
         cases = {
             "gemini-4-carbon": "frontier",
             "gemini-4-argon": "frontier",
             "gemini-4-neon": "frontier",
             "gemini-3.1-pro-preview": "frontier",
             "gemini-2.5-pro": "frontier",
+            "gemini-4-hydrogen": "mid_range",
             "gemini-3.8-flash": "mid_range",
+            "gemini-3.7-flash": "mid_range",
             "gemini-3-flash-preview": "mid_range",
             "gemini-2.5-flash": "mid_range",
             "gemini-3.5-flash-lite": "efficient",
@@ -103,7 +106,7 @@ class ModelPricingBoundaryTests(unittest.TestCase):
         for model_id, tier in cases.items():
             with self.subTest(model_id=model_id):
                 self.assertEqual(model_tier(model_id), tier)
-        for model_id in ("gemini-4-hydrogen", "gemini-3.7-flash", "gemini-4-neonish"):
+        for model_id in ("gemini-3.9-flash", "gemini-4-hydrogenish", "gemini-4-neonish"):
             with self.subTest(model_id=model_id):
                 self.assertIsNone(model_tier(model_id))
 
@@ -265,6 +268,7 @@ class ModelPricingBoundaryTests(unittest.TestCase):
             "gemini-2.5-pro": (1.25, 0.125, 0.0, 10.0),
             "gemini-3.8-flash": (0.75, 0.075, 0.0, 3.75),
             "gemini-3.6-flash": (0.75, 0.075, 0.0, 3.75),
+            "gemini-3.7-flash": (0.75, 0.075, 0.0, 3.75),
             "gemini-3-flash": (0.50, 0.05, 0.0, 3.0),
             "gemini-3-flash-preview": (0.50, 0.05, 0.0, 3.0),
             "gemini-3.5-flash-lite": (0.30, 0.03, 0.0, 2.50),
@@ -307,9 +311,30 @@ class ModelPricingBoundaryTests(unittest.TestCase):
                 )
                 self.assertEqual(long_context_multipliers(quote, 900_000), (1.0, 1.0))
         self.assertNotIn("gemini-4-neon", BUILTIN_MODEL_PRICE_HISTORY["google"])
-        for model_id in ("gemini-4-neonish", "gemini-4-hydrogen"):
+        for model_id in ("gemini-4-neonish", "gemini-4-hydrogenish"):
             with self.subTest(model_id=model_id):
                 self.assertFalse(quote_for(PriceQuery(ModelRef("google", model_id))).available)
+
+    def test_gemini_4_hydrogen_uses_one_undated_rate_without_long_context_premium(self):
+        # aistudio.google.com/docs/pricing (ai.google.dev redirect), read 2026-12-03:
+        # Standard $1.50 input, $7.50 output incl. thinking, $0.075 implicit cache.
+        model = ModelRef("google", "gemini-4-hydrogen")
+        for observed_at in (
+            datetime(2026, 11, 12, tzinfo=timezone.utc),
+            datetime(2026, 12, 3, tzinfo=timezone.utc),
+            datetime.fromtimestamp(GEMINI_FLASH_PRICE_UPDATE_AT, timezone.utc),
+        ):
+            with self.subTest(observed_at=observed_at):
+                quote = quote_for(PriceQuery(model, observed_at))
+                self.assertTrue(quote.available)
+                self.assertEqual(quote.matched_rule, "gemini-4-hydrogen")
+                self.assertEqual(
+                    (quote.input_per_million, quote.cache_read_per_million,
+                     quote.cache_write_per_million, quote.output_per_million),
+                    (1.50, 0.075, 0.0, 7.50),
+                )
+                self.assertEqual(long_context_multipliers(quote, 900_000), (1.0, 1.0))
+        self.assertNotIn("gemini-4-hydrogen", BUILTIN_MODEL_PRICE_HISTORY["google"])
 
     def test_undated_base_table_holds_each_scheduled_models_latest_price(self):
         for provider_id, models in BUILTIN_MODEL_PRICE_HISTORY.items():
@@ -326,6 +351,8 @@ class ModelPricingBoundaryTests(unittest.TestCase):
             ("gemini-3.8-flash", GEMINI_FLASH_PRICE_UPDATE_AT,
              (0.75, 0.075, 3.75), (1.50, 0.15, 7.50)),
             ("gemini-3.6-flash", GEMINI_FLASH_PRICE_UPDATE_AT,
+             (0.75, 0.075, 3.75), (1.50, 0.15, 7.50)),
+            ("gemini-3.7-flash", GEMINI_FLASH_PRICE_UPDATE_AT,
              (0.75, 0.075, 3.75), (1.50, 0.15, 7.50)),
         ):
             with self.subTest(model_id=model_id):
@@ -348,7 +375,7 @@ class ModelPricingBoundaryTests(unittest.TestCase):
         self.assertEqual(lite.matched_rule, "gemini-2.5-flash-lite")
         self.assertEqual(lite.input_per_million, 0.10)
 
-        for model_id in ("gemini-3.7-flash", "gemini-1.5-pro", "gemini-3.1-pro-ish"):
+        for model_id in ("gemini-3.9-flash", "gemini-1.5-pro", "gemini-3.1-pro-ish"):
             with self.subTest(model_id=model_id):
                 quote = quote_for(PriceQuery(ModelRef("google", model_id)))
                 self.assertFalse(quote.available)
