@@ -67,7 +67,7 @@ from token_meter.app_helpers.agents import (
     agent_usage_day_keys,
     agent_usage_tool_categories,
 )
-from token_meter.app_helpers import local_auth as _local_auth
+from token_meter.app_helpers import local_auth as _local_auth, read_api_runtime as _read_api_runtime
 from token_meter.app_helpers.capabilities import (
     SKILL_PATH_RE,
     _ACTION_TOKEN,
@@ -765,7 +765,6 @@ from token_meter.services.runtime_catalog import (
 from token_meter.services.updates import UpdateService
 from token_meter.web import (
     read_api as _read_api,
-    read_api_runtime as _read_api_runtime,
     read_projections as _read_projections,
 )
 from token_meter.web.session_feed import ApiError as _ReadApiError, FeedWorker, SessionFeed
