@@ -46,6 +46,7 @@ class AgyRuntimeAdapterTests(unittest.TestCase):
         workspace="/repo/token-meter",
         child_id=None,
         cache_write_tokens=100,
+        row_model=None,
     ):
         conv_dir = root / "brain" / conv_id
         log_dir = conv_dir / ".system_generated" / "logs"
@@ -102,6 +103,8 @@ class AgyRuntimeAdapterTests(unittest.TestCase):
         ]
         if cache_write_tokens is None:
             del rows[1]["cache_write_tokens"]
+        if row_model is not None:
+            rows[1]["model"] = row_model
         if child_id:
             subagents_dir = conv_dir / ".system_generated" / "subagents"
             subagents_dir.mkdir(parents=True, exist_ok=True)
@@ -730,6 +733,63 @@ class AgyRuntimeAdapterTests(unittest.TestCase):
         self.assertEqual(agy_runtime._extract_model_and_effort(neon), ("gemini-4-neon", "high"))
         carbon = neon.replace("Gemini 4 Neon (High)", "Gemini 4 Carbon")
         self.assertEqual(agy_runtime._extract_model_and_effort(carbon), ("gemini-4-carbon", ""))
+
+    def test_gemini_4_hydrogen_and_extra_thinking_selections_resolve(self):
+        selection = (
+            "<USER_SETTINGS_CHANGE>\nThe user changed setting `Model Selection` from "
+            "Gemini 4 Argon to {label}.\n</USER_SETTINGS_CHANGE>"
+        )
+        for label, expected in (
+            ("Gemini 4 Hydrogen (Medium)", ("gemini-4-hydrogen", "medium")),
+            ("Gemini 4 Neon (XHigh)", ("gemini-4-neon", "xhigh")),
+            ("Gemini 3.7 Flash (High)", ("gemini-3.7-flash", "high")),
+            # Orchestrator runs a planner and an executor, so no one model is billed.
+            ("Orchestrator (Neon)", ("unknown-model", "")),
+        ):
+            with self.subTest(label=label):
+                self.assertEqual(
+                    agy_runtime._extract_model_and_effort(selection.format(label=label)), expected,
+                )
+
+    def test_request_row_model_ids_drop_the_thinking_level_and_tiered_qualifier(self):
+        for raw, expected in (
+            ("gemini-4-neon-high", ("gemini-4-neon", "high")),
+            ("gemini-4-neon-xhigh", ("gemini-4-neon", "xhigh")),
+            ("gemini-4-hydrogen-medium", ("gemini-4-hydrogen", "medium")),
+            ("gemini-4-hydrogen-tiered-high", ("gemini-4-hydrogen", "high")),
+            ("gemini-3.8-flash", ("gemini-3.8-flash", "")),
+            # Unrecognized ids are kept whole instead of being guessed at.
+            ("foo-high", ("foo-high", "")),
+            ("gemini-4-neonish-high", ("gemini-4-neonish-high", "")),
+            ("gemini-4-neon-tiered", ("gemini-4-neon-tiered", "")),
+        ):
+            with self.subTest(raw=raw):
+                self.assertEqual(agy_runtime._row_model(raw), expected)
+
+    def test_request_row_model_with_thinking_level_is_priced_at_the_base_rate(self):
+        for row_model, model_id in (
+            ("gemini-4-neon-high", "gemini-4-neon"),
+            ("gemini-4-hydrogen-tiered-high", "gemini-4-hydrogen"),
+        ):
+            with self.subTest(row_model=row_model), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                self._write_transcript(
+                    root, conv_id="row-model", model_label="Gemini 4 Argon", row_model=row_model,
+                )
+                adapter = AgyRuntimeAdapter(
+                    root / "brain",
+                    project_resolver=lambda value: value,
+                    quote_resolver=meter.price_quote,
+                )
+                record = adapter.discover_legacy(DiscoveryContext(str(root)))[0]
+                source = adapter.discover(DiscoveryContext(str(root)))[0]
+                loaded = adapter.load(source, DetailLevel.SUMMARY)
+
+                self.assertEqual(record["reasoning_effort"], "high")
+                self.assertEqual(source.model_ref.provider_id, "google")
+                self.assertEqual(source.model_ref.model_id, model_id)
+                self.assertEqual(loaded.usage.cost_usd.basis, EvidenceBasis.ESTIMATED)
+                self.assertGreater(loaded.usage.cost_usd.value, 0.0)
 
     def test_capped_summary_rows_keep_the_newest_workspaces(self):
         with tempfile.TemporaryDirectory() as tmp:

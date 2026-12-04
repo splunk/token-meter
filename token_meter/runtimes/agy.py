@@ -71,7 +71,7 @@ _SELECTED_MODEL_RE = re.compile(
     r"(?:gemini-\d+(?:\.\d+)?|gpt-\d+(?:\.\d+)?|gpt-oss-\d+b"
     r"|claude-(?:opus|sonnet|haiku|fable|mythos)-\d+(?:-\d+)?"
     r"|claude-\d+(?:-\d+)?-(?:opus|sonnet|haiku)|o\d)"
-    r"(?:-(?:pro|flash|lite|preview|mini|nano|codex|max|argon|carbon|neon|sol|terra|luna|thinking|exp))*"
+    r"(?:-(?:pro|flash|lite|preview|mini|nano|codex|max|argon|carbon|neon|hydrogen|sol|terra|luna|thinking|exp))*"
 )
 _SUMMARY_TABLE = "conversation_summaries"
 _SUMMARY_COLUMNS = frozenset(("conversation_id", "workspace_uris", "last_modified_time"))
@@ -295,7 +295,7 @@ def _selected_model(raw_label):
     qualifier_match = _QUALIFIER_SUFFIX_RE.search(raw_label)
     if qualifier_match:
         qual = qualifier_match.group(1).strip().lower()
-        if qual in ("low", "medium", "high", "thinking"):
+        if qual in ("low", "medium", "high", "xhigh", "thinking"):
             effort = qual
     model = _normalize_model(raw_label)
     if not _SELECTED_MODEL_RE.fullmatch(model):
@@ -303,6 +303,22 @@ def _selected_model(raw_label):
         # model is unknown from here on, not the previously selected one.
         return "unknown-model", ""
     return model, effort
+
+
+# Request rows name the model with its thinking level appended, such as
+# "gemini-4-neon-high". Some also carry "-tiered" before the level; Google does
+# not document it, so it is read as a serving qualifier and the request is priced
+# at the base model's published rate.
+_ROW_MODEL_EFFORT_RE = re.compile(r"(.+?)(?:-tiered)?-(low|medium|high|xhigh)")
+
+
+def _row_model(raw_model):
+    """Return (model, effort) for a request row's raw model id."""
+    model = _normalize_model(raw_model)
+    match = _ROW_MODEL_EFFORT_RE.fullmatch(model)
+    if match and _SELECTED_MODEL_RE.fullmatch(match.group(1)):
+        return match.group(1), match.group(2)
+    return model, ""
 
 
 def _initial_selected_model(rows):
@@ -683,7 +699,9 @@ class AgyRuntimeAdapter:
                             has_measured_tokens = True
                         raw_model = row.get("model") or row.get("modelId")
                         if raw_model:
-                            model = _normalize_model(raw_model)
+                            model, row_effort = _row_model(raw_model)
+                            if row_effort and not effort:
+                                effort = row_effort
                         raw_provider = row.get("provider")
                         if raw_provider:
                             provider = str(raw_provider).strip().lower()
@@ -946,7 +964,7 @@ class AgyRuntimeAdapter:
             if kind == "PLANNER_RESPONSE" and len(turns) < MAX_TURNS:
                 raw_model = row.get("model") or row.get("modelId")
                 if raw_model:
-                    model = _normalize_model(raw_model)
+                    model = _row_model(raw_model)[0]
                 raw_provider = row.get("provider")
                 if raw_provider:
                     provider = str(raw_provider).strip().lower()
