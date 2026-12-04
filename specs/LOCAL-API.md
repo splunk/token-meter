@@ -54,7 +54,7 @@ and limits. Add `/api/v1` before each path below.
 | `/usage`, `/models` | Aggregate runtime, model, or model-day evidence, including model workload medians and coverage counters for Efficiency metrics. Use `view=model_days` for daily trends and `view=pace` for matched workload comparisons. |
 | `/spend` | Day or month aggregates, or sessions contributing cost between the requested dates. |
 | `/capabilities` | Skills, plugin packs with observed member evidence, MCP servers, and tools. Configured, advertised, and observed use are distinct. |
-| `/git` | Totals, days, repositories, branches, or model attribution from locally observed pushes. Repository and branch labels are included by default; repository labels are basenames, not filesystem paths. |
+| `/git` | Totals, days, repositories, branches, or model attribution from locally observed pushes. Repository and branch label fields are included by default; unsafe values are `null`. Repository labels are basenames, not filesystem paths. |
 | `/subagents` | Child-run inventory and role, model, or runtime aggregates where adapters report them. Inventory rows include token/cost availability, work time, attempts, retries, tool calls, activity time, and bounded attention codes; `inventory_count` and `inventory_truncated` describe source coverage. |
 | `/work` | Summary, model, right-sizing, suggestion, trend, or bounded session evidence from Work insights. |
 | `/goals` | Goal measurements and progress. Use `goal` and optional `period_start` to read a trend and check-in. |
@@ -97,8 +97,9 @@ The schema also lists the
 allowlisted subagent attention codes. Time filters on session lists use UTC. Spend
 and model-day buckets follow the local calendar used by the dashboard.
 `profile=local_labels` opts into labels on supported non-Git resources. Git
-repository and branch labels are available by default because they are core
-dimensions of the local Git dashboard. Labels belong on the local client.
+`project` and `branch` label fields are included by default because they are
+core dimensions of the local Git dashboard; unsafe values are `null`. Labels
+belong on the local client.
 
 Start synchronization by consuming every page of the unfiltered
 `GET /api/v1/sessions` snapshot. The last page supplies `checkpoint` once
