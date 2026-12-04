@@ -699,9 +699,15 @@ class AgyRuntimeAdapter:
                             has_measured_tokens = True
                         raw_model = row.get("model") or row.get("modelId")
                         if raw_model:
-                            model, row_effort = _row_model(raw_model)
-                            if row_effort and not effort:
+                            row_model, row_effort = _row_model(raw_model)
+                            # The latest evidence wins: a request's own level replaces
+                            # an earlier one, and a switch to another model without a
+                            # level does not keep the previous model's level.
+                            if row_effort:
                                 effort = row_effort
+                            elif row_model != model:
+                                effort = ""
+                            model = row_model
                         raw_provider = row.get("provider")
                         if raw_provider:
                             provider = str(raw_provider).strip().lower()

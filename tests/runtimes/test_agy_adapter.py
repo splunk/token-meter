@@ -766,6 +766,35 @@ class AgyRuntimeAdapterTests(unittest.TestCase):
             with self.subTest(raw=raw):
                 self.assertEqual(agy_runtime._row_model(raw), expected)
 
+    def test_request_row_effort_follows_the_latest_request_model(self):
+        for row_models, expected in (
+            (("gemini-4-neon-high", "gemini-4-hydrogen-medium"), ("gemini-4-hydrogen", "medium")),
+            (("gemini-4-neon-high", "gemini-3.8-flash"), ("gemini-3.8-flash", "")),
+            (("gemini-4-neon-high", "gemini-4-neon"), ("gemini-4-neon", "high")),
+        ):
+            with self.subTest(row_models=row_models), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                log_dir = root / "brain" / "row-effort" / ".system_generated" / "logs"
+                log_dir.mkdir(parents=True)
+                rows = [{
+                    "step_index": 1, "source": "USER_EXPLICIT", "type": "USER_INPUT",
+                    "status": "DONE", "created_at": "2026-12-03T20:00:00Z",
+                    "content": "<USER_REQUEST>\nhello\n</USER_REQUEST>",
+                }]
+                for index, row_model in enumerate(row_models, start=2):
+                    rows.append({
+                        "step_index": index, "source": "MODEL", "type": "PLANNER_RESPONSE",
+                        "status": "DONE", "created_at": f"2026-12-03T20:00:0{index}Z",
+                        "model": row_model, "input_tokens": 100, "output_tokens": 10,
+                    })
+                text = "\n".join(json.dumps(row) for row in rows) + "\n"
+                (log_dir / "transcript.jsonl").write_text(text)
+                (log_dir / "transcript_full.jsonl").write_text(text)
+                adapter = AgyRuntimeAdapter(root / "brain", project_resolver=lambda value: value)
+                record = adapter.discover_legacy(DiscoveryContext(str(root)))[0]
+
+                self.assertEqual((record["model"], record["reasoning_effort"]), expected)
+
     def test_request_row_model_with_thinking_level_is_priced_at_the_base_rate(self):
         for row_model, model_id in (
             ("gemini-4-neon-high", "gemini-4-neon"),
