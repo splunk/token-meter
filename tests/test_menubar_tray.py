@@ -613,6 +613,35 @@ class TrayLogicTests(unittest.TestCase):
             "Today's spend across sessions: $2.75 est",
         )
 
+    def test_status_notifier_tooltip_exposes_selected_text(self):
+        indicator = object.__new__(self.tray.TooltipIndicator)
+        indicator.title = "Current session cost: $1.25\nOutput speed: unavailable"
+        indicator.label = "$1"
+        indicator.guide = "$999"
+        with mock.patch.object(self.tray, "GLib") as glib:
+            indicator._property(None, None, None, None, "ToolTip")
+        glib.Variant.assert_called_once_with(
+            "(sa(iiay)ss)", ("utilities-system-monitor", [], "Token Meter", indicator.title))
+
+    def test_tooltip_facade_is_limited_to_kde_desktops(self):
+        self.assertTrue(self.tray.desktop_is_kde("KDE"))
+        self.assertTrue(self.tray.desktop_is_kde("vendor:KDE"))
+        self.assertFalse(self.tray.desktop_is_kde("GNOME"))
+        self.assertFalse(self.tray.desktop_is_kde(None))
+
+    def test_status_notifier_reuses_menu_and_announces_tooltip_changes(self):
+        indicator = object.__new__(self.tray.TooltipIndicator)
+        indicator.title, indicator.label, indicator.guide = "", "", ""
+        indicator.indicator = mock.Mock()
+        indicator.connection = mock.Mock()
+        with mock.patch.object(self.tray, "GLib") as glib:
+            indicator._property(None, None, None, None, "Menu")
+            glib.Variant.assert_called_with("o", indicator.menu_path)
+            indicator.set_title("Server offline")
+        indicator.indicator.set_title.assert_called_once_with("Server offline")
+        indicator.connection.emit_signal.assert_called_once_with(
+            None, indicator.path, indicator.interface, "NewToolTip", None)
+
     def test_update_tray_label_explains_offline_status_in_tooltip(self):
         tray = object.__new__(self.tray.TokenMeterTray)
         tray.error = "server unavailable"
@@ -795,6 +824,47 @@ class TrayLogicTests(unittest.TestCase):
         tray.status_display_mode = "automatic"
         return tray
 
+    def test_poll_schedule_follows_low_power_and_recovers_after_failure(self):
+        tray = self.tray_instance()
+        tray.snapshot = {}
+        glib = mock.Mock()
+        def poll_with(snapshot):
+            tray.snapshot = snapshot
+        with mock.patch.object(self.tray, "GLib", glib), \
+                mock.patch.object(tray, "poll") as poll:
+            # Exercise the scheduling callback with successive server states.
+            poll.side_effect = lambda: poll_with({"power": {"active": True}})
+            self.assertFalse(tray._poll_scheduled())
+            self.assertEqual(glib.timeout_add_seconds.call_args.args[0], 10)
+            poll.side_effect = lambda: poll_with({"power": {"active": False}})
+            tray._poll_scheduled()
+            self.assertEqual(glib.timeout_add_seconds.call_args.args[0], 2)
+            poll.side_effect = lambda: poll_with({})
+            tray._poll_scheduled()
+            self.assertEqual(glib.timeout_add_seconds.call_args.args[0], 2)
+
+    def test_cache_countdown_states_and_missing_cost(self):
+        window = {"basis": "documented", "anchor_ts": 1000, "window_s": 300,
+                  "max_window_s": 600, "cold_cost_delta": 0.12}
+        self.assertIn("about 4:00", self.tray.cache_countdown_label(window, 1060))
+        self.assertIn("$0.120", self.tray.cache_countdown_label(window, 1060))
+        self.assertIn("may have expired", self.tray.cache_countdown_label(window, 1350))
+        self.assertIn("may have expired", self.tray.cache_countdown_label(window, 1650))
+        self.assertIn("cost unavailable", self.tray.cache_countdown_label({**window, "cold_cost_delta": None}, 1060))
+        self.assertEqual(self.tray.cache_countdown_label(None, 1060), "Cache timer: unavailable")
+
+    def test_cache_countdown_rounding_and_closed_menu_tick(self):
+        window = {"basis": "recorded", "anchor_ts": 1000, "window_s": 1000,
+                  "max_window_s": 1000}
+        self.assertIn("11m", self.tray.cache_countdown_label(window, 1370))
+        tray = self.tray_instance()
+        tray.menu_open = False
+        tray.error = ""
+        tray.snapshot = {"cache_window": window}
+        tray.run_items = {"cache_timer": mock.Mock()}
+        tray._tick_cache_timer()
+        tray.run_items["cache_timer"].set_label.assert_not_called()
+
     def test_notification_feed_is_parsed_and_delivered_oldest_first(self):
         feed = self.tray.parse_notification_feed(self.feed())
         self.assertEqual(feed["quota_threshold"], 90)
@@ -803,6 +873,126 @@ class TrayLogicTests(unittest.TestCase):
         self.assertIsNone(self.tray.parse_notification_feed({"schema_version": 2}))
         self.assertIsNone(self.tray.parse_notification_feed(None))
         self.assertEqual(self.tray.parse_notification_feed(self.feed(quota_threshold=85))["quota_threshold"], 80)
+
+    def test_notification_action_opens_only_valid_session_links(self):
+        self.assertEqual(self.tray.notification_session_url("/sessions/abc"), self.tray.BASE_URL + "/sessions/abc")
+        for link in ("https://example.com", "/sessions/../other", "/sessions/a?x=1", "/sessions/%2f"):
+            self.assertIsNone(self.tray.notification_session_url(link))
+
+    def test_notification_action_falls_back_and_opens_on_selection(self):
+        opener = mock.Mock()
+        with mock.patch.object(self.tray.subprocess, "run") as run, \
+                mock.patch.object(self.tray.subprocess, "Popen") as plain:
+            run.return_value = mock.Mock(returncode=0, stdout="open\n")
+            self.tray._deliver_notification("title", "body", "/sessions/abc", opener)
+            opener.assert_called_once_with(self.tray.BASE_URL + "/sessions/abc")
+            plain.assert_not_called()
+            run.return_value = mock.Mock(returncode=1, stdout="")
+            self.tray._deliver_notification("title", "body", "/sessions/abc", opener)
+            plain.assert_called_once()
+
+    def test_desktop_notification_action_opens_only_matching_id(self):
+        notifier = object.__new__(self.tray.DesktopNotifications)
+        notifier.actions = {42: ("http://127.0.0.1:8722/sessions/abc", mock.Mock())}
+        opener = notifier.actions[42][1]
+        params = mock.Mock()
+        params.unpack.return_value = (42, "open")
+        notifier._action(None, None, None, None, None, params)
+        opener.assert_called_once_with("http://127.0.0.1:8722/sessions/abc")
+        notifier._action(None, None, None, None, None, params)
+        opener.assert_called_once()
+
+    def test_desktop_notification_clears_actions_on_server_restart(self):
+        notifier = object.__new__(self.tray.DesktopNotifications)
+        notifier.actions = {42: ("url", mock.Mock())}
+        notifier.generation = 0
+        params = mock.Mock()
+        params.unpack.return_value = (notifier.name, ":1.1", ":1.2")
+        notifier._owner_changed(None, None, None, None, None, params)
+        self.assertEqual(notifier.actions, {})
+        self.assertEqual(notifier.generation, 1)
+        params.unpack.return_value = (notifier.name, "", ":1.3")
+        notifier._owner_changed(None, None, None, None, None, params)
+        self.assertEqual(notifier.generation, 1)
+
+    def test_desktop_notification_close_removes_pending_action(self):
+        notifier = object.__new__(self.tray.DesktopNotifications)
+        notifier.actions = {42: ("url", mock.Mock())}
+        params = mock.Mock()
+        params.unpack.return_value = (42, 2)
+        notifier._closed(None, None, None, None, None, params)
+        self.assertEqual(notifier.actions, {})
+
+    def test_desktop_notifications_respect_smoke_mode(self):
+        notifier = object.__new__(self.tray.DesktopNotifications)
+        notifier.connection = mock.Mock()
+        with mock.patch.dict(os.environ, {"TOKEN_METER_TRAY_SMOKE": "1"}):
+            notifier.show("title", "body", "/sessions/abc", mock.Mock())
+        notifier.connection.call.assert_not_called()
+
+    def test_desktop_notification_fallback_and_stale_reply(self):
+        notifier = object.__new__(self.tray.DesktopNotifications)
+        notifier.actions = {}
+        notifier.generation = 2
+        connection = mock.Mock()
+        context = ("title", "body", "http://127.0.0.1:8722/sessions/abc", mock.Mock(), 2)
+        class BusError(Exception):
+            pass
+        with mock.patch.object(self.tray, "GLib") as glib, \
+                mock.patch.object(self.tray, "Gio") as gio, \
+                mock.patch.object(self.tray, "deliver_notification") as plain:
+            glib.Error = BusError
+            connection.call_finish.side_effect = BusError()
+            notifier._capabilities(connection, object(), context)
+            plain.assert_called_once_with("title", "body")
+            plain.reset_mock()
+            gio.DBusError.is_remote_error.return_value = True
+            notifier._notified(connection, object(), ("title", "body", context[2:4], 2))
+            plain.assert_called_once_with("title", "body")
+            plain.reset_mock()
+            gio.DBusError.is_remote_error.return_value = False
+            notifier._notified(connection, object(), ("title", "body", context[2:4], 2))
+            plain.assert_not_called()
+            notifier._capabilities(connection, object(), (*context[:4], 1))
+            plain.assert_called_once_with("title", "body")
+            plain.reset_mock()
+            gio.DBusError.is_remote_error.return_value = True
+            notifier._notified(connection, object(), ("title", "body", context[2:4], 1))
+            plain.assert_called_once_with("title", "body")
+            connection.call_finish.reset_mock()
+            connection.call_finish.side_effect = None
+            connection.call_finish.return_value.unpack.return_value = (42,)
+            notifier._notified(connection, object(), ("title", "body", context[2:4], 1))
+            self.assertEqual(notifier.actions, {})
+
+    def test_desktop_notification_uses_actions_only_when_supported(self):
+        notifier = object.__new__(self.tray.DesktopNotifications)
+        notifier.actions = {}
+        notifier.generation = 0
+        connection = mock.Mock()
+        target = ("http://127.0.0.1:8722/sessions/abc", mock.Mock())
+        context = ("title", "body", *target, 0)
+        with mock.patch.object(self.tray, "GLib") as glib, mock.patch.object(self.tray, "Gio"):
+            connection.call_finish.return_value.unpack.return_value = (["actions"],)
+            notifier._capabilities(connection, object(), context)
+            self.assertEqual(glib.Variant.call_args.args[1][5], ["open", "Open session"])
+            connection.call_finish.return_value.unpack.return_value = (42,)
+            notifier._notified(connection, object(), ("title", "body", target, 0))
+            self.assertEqual(notifier.actions[42], target)
+            connection.call_finish.return_value.unpack.return_value = ([],)
+            notifier._capabilities(connection, object(), context)
+            self.assertEqual(glib.Variant.call_args.args[1][5], [])
+
+    def test_actionable_alert_uses_desktop_notification(self):
+        tray = self.tray_instance()
+        tray.desktop_notifications = mock.Mock()
+        with mock.patch.object(self.tray, "post_json", return_value=(True, {"claimed": True})):
+            feed = self.feed()
+            feed["events"] = [{"id": "a", "title": "title", "body": "body",
+                               "link": "/sessions/abc", "claimable": True}]
+            tray._handle_notifications(self.tray.parse_notification_feed(feed))
+        self.assertEqual(tray.desktop_notifications.show.call_args.args[:3],
+                         ("title", "body", "/sessions/abc"))
 
     def test_tray_shows_only_events_it_claimed(self):
         tray = self.tray_instance()
@@ -818,7 +1008,7 @@ class TrayLogicTests(unittest.TestCase):
             tray._handle_notifications(self.tray.parse_notification_feed(self.feed()))
         self.assertEqual([c[1]["consumer"] for c in calls], ["token-meter-tray"] * 5)
         self.assertEqual({c[0] for c in calls}, {"/notifications/claim"})
-        self.assertEqual([c.args for c in deliver.call_args_list], [("t5", "b"), ("t3", "b")])
+        self.assertEqual([c.args[:3] for c in deliver.call_args_list], [("t5", "b", ""), ("t3", "b", "")])
         self.assertTrue(tray.quota_alerts_enabled)
         self.assertEqual(tray.quota_alert_threshold, 90)
 

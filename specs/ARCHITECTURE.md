@@ -476,7 +476,7 @@ discovery stay immediate. `/state` and `/menubar` carry the public
 `power` status (`mode`, `active`, `reason`, `power_source`). The dashboard then
 freezes ambient motion (the ambient clock stops, so CSS animations and shaders hold their frame) and polls
 `/state` every 5 seconds and the selected session every 6; the macOS menu bar
-polls every 10 seconds (the Linux and Windows tray keeps its cadence).
+polls every 10 seconds, as does the Linux tray (the Windows tray keeps its cadence).
 Independent of low power, a hidden dashboard tab polls `/state` once a minute,
 which keeps browser budget alerts arriving, and stops the selected-session
 poll; ambient motion freezes after the window has been in the background for
@@ -666,7 +666,15 @@ restarts. Quota alert preferences live in the `notifications` settings block
 budget alert thresholds and their switch stay in budget settings. The macOS and
 Linux companions contain no alert rules; the Windows notification-area client
 shows no notifications. A live hint that carries a dashboard session id stores
-`/sessions/{id}` in `link` (the trace filename stays out of the feed). The macOS
+`/sessions/{id}` in `link` (the trace filename stays out of the feed). The Linux
+tray queries the desktop notification service over D-Bus, uses an action when
+supported, and opens a validated session through its authenticated dashboard
+launcher. It sends a plain alert when actions are unavailable, or falls back to
+`notify-send` when the capability query or a remote notification call fails.
+An ambiguous timeout does not trigger a second alert. The KDE tooltip facade
+reuses the Ayatana menu; other desktops keep the original indicator. If the
+session bus cannot be opened at startup, the tray uses the `notify-send`
+action path with its plain-alert fallback. The macOS
 companion opens `http://127.0.0.1:8722/sessions/{id}` with `terminal-notifier`
 when that binary is installed at a Homebrew path and reports delivery (exit 0).
 Any other result posts the same text with `osascript`, which has no click

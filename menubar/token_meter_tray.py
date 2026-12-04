@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Linux StatusNotifier/AppIndicator companion for Token Meter."""
 import json
+import math
 import os
 import re
 import subprocess
@@ -179,6 +180,10 @@ def normalize_status_display_mode(value):
     return "automatic"
 
 
+def desktop_is_kde(value):
+    return "kde" in {part.strip().lower() for part in str(value or "").split(":")}
+
+
 def status_display_label(title, mode):
     # AppIndicator has no reliable screen-width signal; Automatic preserves
     # the existing Linux text label, while Icon only explicitly hides it.
@@ -212,6 +217,38 @@ def money(value):
     if abs(value) >= 1:
         return f"${value:.2f}"
     return f"${value:.3f}"
+
+
+def cache_countdown_label(window, now=None):
+    if not isinstance(window, dict) or window.get("basis") not in ("recorded", "documented"):
+        return "Cache timer: unavailable"
+    try:
+        anchor, duration = float(window["anchor_ts"]), float(window["window_s"])
+        if not math.isfinite(anchor) or not math.isfinite(duration) or anchor <= 0 or duration <= 0:
+            raise ValueError
+        maximum = window.get("max_window_s")
+        maximum = float(maximum) if maximum is not None else None
+        if maximum is not None and (not math.isfinite(maximum) or maximum < duration):
+            maximum = None
+    except (KeyError, TypeError, ValueError):
+        return "Cache timer: unavailable"
+    elapsed = max(0, (time.time() if now is None else now) - anchor)
+    left = duration - elapsed
+    estimated = window["basis"] == "documented"
+    if left > 0:
+        seconds = math.ceil(left)
+        clock = f"{(seconds + 30) // 60}m" if seconds >= 600 else f"{seconds // 60}:{seconds % 60:02d}"
+        status = f"{'about ' if estimated else ''}{clock} left"
+    elif maximum is None or maximum > elapsed or (estimated and maximum > duration):
+        status = "may have expired"
+    else:
+        status = "likely expired" if estimated else "expired"
+    delta = window.get("cold_cost_delta")
+    if isinstance(delta, (int, float)) and not isinstance(delta, bool) and math.isfinite(delta) and delta >= 0:
+        cost = f"estimated extra cold cost {money(delta)}"
+    else:
+        cost = "cold cost unavailable"
+    return f"Cache timer: {status} · {cost}"
 
 
 GOAL_METRIC_LABELS = {
@@ -707,6 +744,7 @@ def parse_notification_feed(value):
         created = row.get("created_at")
         events.append({
             "id": row["id"], "title": row["title"], "body": row["body"],
+            "link": row.get("link") if isinstance(row.get("link"), str) else "",
             "created_at": float(created) if isinstance(created, (int, float)) else 0.0,
             "claimable": row.get("claimable") is True,
         })
@@ -741,9 +779,30 @@ def post_json(path, body, token):
         return False, {}
 
 
-def deliver_notification(title, body):
-    if os.environ.get("TOKEN_METER_TRAY_SMOKE") == "1":
-        return
+def notification_session_url(link):
+    if not isinstance(link, str) or not link.startswith("/sessions/"):
+        return None
+    session = link[len("/sessions/"):]
+    if (not session or len(session) > 240 or session in (".", "..")
+            or session != session.strip() or any(ord(c) < 32 or c in "/\\?#%" for c in session)):
+        return None
+    return BASE_URL + "/sessions/" + quote(session, safe="")
+
+
+def _deliver_notification(title, body, link, opener):
+    url = notification_session_url(link)
+    if url:
+        try:
+            result = subprocess.run(["notify-send", "--action=open=Open session", "--", title, body],
+                                    capture_output=True, text=True, timeout=120, check=False)
+            if result.returncode == 0:
+                if result.stdout.strip() == "open":
+                    opener(url)
+                return
+        except subprocess.TimeoutExpired:
+            return  # The notification was sent; waiting for a click timed out.
+        except OSError:
+            pass
     try:
         subprocess.Popen(
             ["notify-send", title, body],
@@ -753,6 +812,13 @@ def deliver_notification(title, body):
         )
     except OSError:
         pass
+
+
+def deliver_notification(title, body, link="", opener=None):
+    if os.environ.get("TOKEN_METER_TRAY_SMOKE") == "1":
+        return
+    thread = threading.Thread(target=_deliver_notification, args=(title, body, link, opener), daemon=True)
+    thread.start()
 
 
 def dashboard_url(panel, pinned_session=None, include_pinned_session=True):
@@ -771,11 +837,163 @@ try:
     except (ValueError, ImportError):
         gi.require_version("AppIndicator3", "0.1")
         from gi.repository import AppIndicator3 as AppIndicator
-    from gi.repository import GLib, Gtk
+    from gi.repository import Gio, GLib, Gtk
     GTK_AVAILABLE = True
 except (ImportError, ValueError):
     AppIndicator = None
-    GLib = Gtk = None
+    Gio = GLib = Gtk = None
+
+
+_SNI_XML = '<node><interface name="org.kde.StatusNotifierItem">' + "".join(
+    f'<method name="{name}"><arg type="i" direction="in"/><arg type="{kind}" direction="in"/></method>'
+    for name, kind in (("Activate", "i"), ("SecondaryActivate", "i"), ("ContextMenu", "i"), ("Scroll", "s"))
+) + "".join(
+    f'<property name="{name}" type="{kind}" access="read"/>'
+    for kind, names in (
+        ("s", "Category Id Title Status IconName AttentionIconName OverlayIconName XAyatanaLabel XAyatanaLabelGuide"),
+        ("a(iiay)", "IconPixmap AttentionIconPixmap OverlayIconPixmap"),
+        ("(sa(iiay)ss)", "ToolTip"), ("b", "ItemIsMenu"), ("o", "Menu"),
+    ) for name in names.split()
+) + """<signal name="NewTitle"/><signal name="NewToolTip"/>
+<signal name="XAyatanaNewLabel"><arg type="s"/><arg type="s"/></signal>
+</interface></node>"""
+
+
+class TooltipIndicator:
+    """StatusNotifier facade that adds ToolTip while reusing Ayatana's menu."""
+    path = "/org/token_meter/StatusNotifierItem"
+    interface = "org.kde.StatusNotifierItem"
+    menu_path = "/org/ayatana/NotificationItem/token_meter/Menu"
+
+    def __init__(self, indicator):
+        self.indicator = indicator
+        self.title, self.label, self.guide = "Token Meter", "", ""
+        self.connection = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+        node = Gio.DBusNodeInfo.new_for_xml(_SNI_XML)
+        self.registration = self.connection.register_object(
+            self.path, node.interfaces[0], self._method, self._property, None)
+        self.watch = Gio.bus_watch_name_on_connection(
+            self.connection, "org.kde.StatusNotifierWatcher", Gio.BusNameWatcherFlags.NONE,
+            self._watcher_appeared, self._watcher_vanished)
+
+    def _watcher_appeared(self, connection, _name, _owner):
+        try:
+            connection.call_sync("org.kde.StatusNotifierWatcher", "/StatusNotifierWatcher",
+                "org.kde.StatusNotifierWatcher", "RegisterStatusNotifierItem",
+                GLib.Variant("(s)", (self.path,)), None, Gio.DBusCallFlags.NONE, 3000, None)
+            self.indicator.set_status(AppIndicator.IndicatorStatus.PASSIVE)
+        except GLib.Error:
+            self.indicator.set_status(AppIndicator.IndicatorStatus.ACTIVE)
+
+    def _watcher_vanished(self, *_args):
+        self.indicator.set_status(AppIndicator.IndicatorStatus.ACTIVE)
+
+    def _method(self, _connection, _sender, _path, _interface, _method, _params, invocation):
+        invocation.return_value(None)
+
+    def _property(self, _connection, _sender, _path, _interface, name):
+        properties = {
+            "Category": ("s", "ApplicationStatus"), "Id": ("s", "token-meter"),
+            "Title": ("s", "Token Meter"), "Status": ("s", "Active"),
+            "IconName": ("s", "utilities-system-monitor"), "AttentionIconName": ("s", ""),
+            "OverlayIconName": ("s", ""), "IconPixmap": ("a(iiay)", []),
+            "AttentionIconPixmap": ("a(iiay)", []), "OverlayIconPixmap": ("a(iiay)", []),
+            "ToolTip": ("(sa(iiay)ss)", ("utilities-system-monitor", [], "Token Meter", self.title)),
+            "ItemIsMenu": ("b", True), "Menu": ("o", self.menu_path),
+            "XAyatanaLabel": ("s", self.label), "XAyatanaLabelGuide": ("s", self.guide),
+        }
+        signature, value = properties[name]
+        return GLib.Variant(signature, value)
+
+    def _signal(self, name, value=None):
+        self.connection.emit_signal(None, self.path, self.interface, name, value)
+
+    def set_title(self, title):
+        self.title = title
+        self.indicator.set_title(title)
+        self._signal("NewToolTip")
+
+    def set_label(self, label, guide):
+        self.label, self.guide = label, guide
+        self.indicator.set_label(label, guide)
+        self._signal("XAyatanaNewLabel", GLib.Variant("(ss)", (label, guide)))
+
+
+class DesktopNotifications:
+    """Deliver session actions over the desktop notification protocol."""
+    name = "org.freedesktop.Notifications"
+    path = "/org/freedesktop/Notifications"
+
+    def __init__(self):
+        self.connection = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+        self.actions = {}
+        self.generation = 0
+        for signal, callback in (("ActionInvoked", self._action), ("NotificationClosed", self._closed)):
+            self.connection.signal_subscribe(self.name, self.name, signal, self.path, None,
+                                             Gio.DBusSignalFlags.NONE, callback)
+        self.connection.signal_subscribe("org.freedesktop.DBus", "org.freedesktop.DBus",
+            "NameOwnerChanged", "/org/freedesktop/DBus", self.name,
+            Gio.DBusSignalFlags.NONE, self._owner_changed)
+
+    def _owner_changed(self, _connection, _sender, _path, _interface, _signal, params):
+        _name, old_owner, _new_owner = params.unpack()
+        if old_owner:
+            self.generation += 1
+            self.actions.clear()
+
+    def _action(self, _connection, _sender, _path, _interface, _signal, params):
+        notification_id, action = params.unpack()
+        if action == "open":
+            target = self.actions.pop(notification_id, None)
+            if target:
+                target[1](target[0])
+
+    def _closed(self, _connection, _sender, _path, _interface, _signal, params):
+        notification_id, _reason = params.unpack()
+        self.actions.pop(notification_id, None)
+
+    def show(self, title, body, link, opener):
+        if os.environ.get("TOKEN_METER_TRAY_SMOKE") == "1":
+            return
+        url = notification_session_url(link)
+        if not url or not opener:
+            deliver_notification(title, body)
+            return
+        self.connection.call(self.name, self.path, self.name, "GetCapabilities", None,
+            GLib.VariantType.new("(as)"), Gio.DBusCallFlags.NONE, 3000, None,
+            self._capabilities, (title, body, url, opener, self.generation))
+
+    def _capabilities(self, connection, result, context):
+        title, body, url, opener, generation = context
+        if generation != self.generation:
+            deliver_notification(title, body)
+            return
+        try:
+            capabilities = connection.call_finish(result).unpack()[0]
+        except GLib.Error:
+            deliver_notification(title, body)
+            return
+        actions = ["open", "Open session"] if "actions" in capabilities else []
+        params = GLib.Variant("(susssasa{sv}i)",
+                              ("Token Meter", 0, "", title, body, actions, {}, -1))
+        connection.call(self.name, self.path, self.name, "Notify", params,
+            GLib.VariantType.new("(u)"), Gio.DBusCallFlags.NONE, 3000, None,
+            self._notified, (title, body, (url, opener) if actions else None, generation))
+
+    def _notified(self, connection, result, context):
+        title, body, target, generation = context
+        try:
+            notification_id = connection.call_finish(result).unpack()[0]
+        except GLib.Error as exc:
+            if Gio.DBusError.is_remote_error(exc):
+                deliver_notification(title, body)
+            # A timed-out call may already have displayed the notification;
+            # do not risk showing a duplicate.
+            return
+        if target and generation == self.generation:
+            if len(self.actions) >= 128:
+                self.actions.pop(next(iter(self.actions)))
+            self.actions[notification_id] = target
 
 
 def gtk_requirements_message():
@@ -807,6 +1025,10 @@ class TokenMeterTray:
         self.error = "Waiting for Token Meter"
         self.menu_open = False
         self.pending_refresh = False
+        try:
+            self.desktop_notifications = DesktopNotifications()
+        except (GLib.Error, TypeError, AttributeError):
+            self.desktop_notifications = None
         self.indicator = AppIndicator.Indicator.new(
             "token-meter", "utilities-system-monitor",
             AppIndicator.IndicatorCategory.APPLICATION_STATUS,
@@ -833,7 +1055,7 @@ class TokenMeterTray:
             key: self._metric_item("")
             for key in (
                 "model", "cost", "context", "output_speed", "tokens",
-                "cache", "last_execution", "monthly_budget",
+                "cache", "cache_timer", "last_execution", "monthly_budget",
             )
         }
         self.sessions_separator = Gtk.SeparatorMenuItem()
@@ -976,8 +1198,27 @@ class TokenMeterTray:
         self.quit_item = self._action_item("Quit Token Meter Tray", lambda *_: Gtk.main_quit())
         self._assemble_menu()
         self.indicator.set_menu(self.menu)
+        if (AppIndicator.__name__.endswith("AyatanaAppIndicator3")
+                and desktop_is_kde(os.environ.get("XDG_CURRENT_DESKTOP"))):
+            try:
+                self.indicator = TooltipIndicator(self.indicator)
+            except (GLib.Error, TypeError, AttributeError) as exc:
+                print(f"Token Meter could not enable tray tooltips: {exc}", file=sys.stderr)
+        self._poll_scheduled()
+        GLib.timeout_add_seconds(1, self._tick_cache_timer)
+
+    def _tick_cache_timer(self):
+        if self.menu_open and not self.error and self.selected_tab == "run":
+            self._set_item_label(self.run_items["cache_timer"],
+                                 cache_countdown_label(self.snapshot.get("cache_window")))
+        return True
+
+    def _poll_scheduled(self):
         self.poll()
-        GLib.timeout_add_seconds(2, self.poll)
+        power = self.snapshot.get("power")
+        interval = 10 if isinstance(power, dict) and power.get("active") is True else 2
+        GLib.timeout_add_seconds(interval, self._poll_scheduled)
+        return False
 
     def _submenu_item(self, label):
         item = Gtk.MenuItem(label=label)
@@ -1161,7 +1402,12 @@ class TokenMeterTray:
             if not ok:
                 break
             if result.get("claimed") is True:
-                deliver_notification(event["title"], event["body"])
+                opener = lambda url: GLib.idle_add(self.open_dashboard_address, url)
+                desktop = getattr(self, "desktop_notifications", None)
+                if desktop:
+                    desktop.show(event["title"], event["body"], event["link"], opener)
+                else:
+                    deliver_notification(event["title"], event["body"], event["link"], opener)
 
     def _migrate_legacy_notification_prefs(self, feed):
         """Hand locally kept quota preferences to the server once, then drop every legacy key."""
@@ -1216,6 +1462,9 @@ class TokenMeterTray:
 
     def open_url(self, path="", include_pinned_session=True):
         url = dashboard_url(path, self.pinned_session, include_pinned_session)
+        self.open_dashboard_address(url)
+
+    def open_dashboard_address(self, url):
         signed_in = signed_in_url(url)
         if signed_in == url:
             self.open_external_url(url)
@@ -1452,6 +1701,7 @@ class TokenMeterTray:
             "output_speed": f"Output speed:  {labels['output_speed_label']}",
             "tokens": f"Tokens:  {labels['tokens_label']} · {labels['turns']} execs",
             "cache": f"Cache:  {labels['cache_label']}",
+            "cache_timer": cache_countdown_label(state.get("cache_window")),
             "last_execution": (
                 f"Last execution:  {labels['last_turn_cost']}"
                 f"{' est' if labels['estimated_cost'] else ''}"
