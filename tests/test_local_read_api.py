@@ -240,6 +240,22 @@ class ReadApiHttpTests(LocalApiHttpBase):
         self.assertTrue(data["models"][0]["model_id"].startswith("tm_m_"))
         self.assertEqual(self.request("GET", "/api/v1/models")[1]["rows"][0]["input_tokens"], 42)
 
+    def test_unexpected_source_errors_return_sanitized_internal_error(self):
+        self.api.session_state = mock.Mock(side_effect=RuntimeError(
+            "RAW_EXCEPTION_SENTINEL sk-test-1234567890abcdef /private/tmp/TRACE_PATH_SENTINEL.jsonl"
+        ))
+        sid = next(iter(self.feed.snapshot().sources))
+
+        status, payload, text = self.request("GET", f"/api/v1/sessions/{sid}")
+
+        self.assertEqual(status, 500)
+        self.assertEqual(payload["error"]["code"], "internal_error")
+        self.assertEqual(payload["error"]["message"], "Token Meter could not complete this API request.")
+        for private_value in ("RAW_EXCEPTION_SENTINEL", "sk-test-1234567890abcdef", "/private/tmp/"):
+            self.assertNotIn(private_value, text)
+        schema = self.request("GET", "/api/v1/schema")[1]
+        self.assertEqual(schema["errors"]["500"], "internal_error")
+
     def test_model_workload_metrics_are_visible_and_described(self):
         model = self.cross["model_stats"]["models"][0]
         model.update({
@@ -510,7 +526,7 @@ class ReadApiHttpTests(LocalApiHttpBase):
                               ["active", "inactive_unknown"])
 
     def test_redacted_models_keep_distinct_keys(self):
-        models = (
+        sensitive_models = (
             "arn:aws:bedrock:region:123456789012:profile/one",
             "arn:aws:bedrock:region:123456789012:profile/two",
             "tenant-prod-123456789012",
@@ -520,6 +536,8 @@ class ReadApiHttpTests(LocalApiHttpBase):
             "azureTenant123456789012",
             "model123e4567-e89b-12d3-a456-426614174000",
         )
+        visible_models = ("myproject-manager", "AcmeResource-2")
+        models = sensitive_models + visible_models
         self.cross["model_stats"]["models"] = [
             {"model": name, "runtime": "OpenCode", "output_tokens": index}
             for index, name in enumerate(models, 1)
@@ -527,7 +545,8 @@ class ReadApiHttpTests(LocalApiHttpBase):
         status, payload, text = self.request("GET", "/api/v1/models")
         self.assertEqual(status, 200)
         rows = payload["rows"]
-        self.assertEqual([row["model"] for row in rows], [None] * len(models))
+        self.assertEqual([row["model"] for row in rows],
+                         [None] * len(sensitive_models) + list(visible_models))
         self.assertEqual(len({row["record_key"] for row in rows}), len(models))
         self.assertEqual(len({row["model_id"] for row in rows}), len(models))
         self.assertNotIn("123456789012", text)

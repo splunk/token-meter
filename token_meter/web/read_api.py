@@ -33,6 +33,7 @@ HTTP_ERRORS = {
     "response_too_large": "The response exceeds the size limit.",
     "source_unavailable": "Token Meter evidence is temporarily unavailable.",
     "feed_schema_unsupported": "This Token Meter version cannot read the session feed state.",
+    "internal_error": "Token Meter could not complete this API request.",
 }
 
 
@@ -199,6 +200,8 @@ class ReadAPI:
             status, code = 503, "source_unavailable"
         except (ValueError, OverflowError):
             status, code = 400, "invalid_argument"
+        except Exception:
+            status, code = 500, "internal_error"
         return status, encode(error_body(code)), {"Retry-After": "3"} if status == 503 else {}
 
     def _resource(self, name, path, query):
@@ -224,7 +227,8 @@ class ReadAPI:
                     "errors": {
                         "400": ["invalid_argument", "invalid_checkpoint"], "401": "unauthorized", "403": "forbidden_origin",
                         "404": "resource_not_found", "409": "stale_cursor", "410": "cursor_expired",
-                        "413": "response_too_large", "503": ["source_unavailable", "session_inventory_loading", "feed_schema_unsupported"],
+                        "413": "response_too_large", "500": "internal_error",
+                        "503": ["source_unavailable", "session_inventory_loading", "feed_schema_unsupported"],
                     },
                     "time": {"timestamps": "RFC 3339 UTC", "day_buckets": "Token Meter local calendar"},
                     "coverage_semantics": {"missing": "not measured", "partial": "some evidence is unavailable",

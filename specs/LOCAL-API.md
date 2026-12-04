@@ -110,6 +110,8 @@ observed activity is within the threshold in `/schema`, typically 90 seconds.
 `latest_execution_completed` refers to the runtime’s latest turn or task marker.
 A resumable session may have no terminal timestamp. `503` indicates
 temporary unavailability during discovery or source read failures.
+`500 internal_error` returns a generic message when an unexpected API source
+failure occurs; exception details are omitted.
 
 The feed persists opaque IDs and sequence metadata under Token Meter’s user
 state directory, normally `~/.token-meter/session-api-state.sqlite3`. A restart
