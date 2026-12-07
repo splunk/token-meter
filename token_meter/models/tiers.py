@@ -9,8 +9,11 @@ TIER_IDS = ("frontier", "mid_range", "efficient")
 # Match only these provider-scoped IDs and their bounded aliases/snapshots.
 # https://platform.claude.com/docs/en/models/overview
 # https://developers.openai.com/api/docs/models
-# Gemini rows follow Google's model descriptions, reviewed 2026-11-24:
+# Gemini rows follow Google's model descriptions, reviewed 2026-11-24 (Hydrogen
+# 2026-12-03):
 # https://ai.google.dev/gemini-api/docs/models (redirects to AI Studio docs)
+# gemini-3.7-flash is no longer listed there; its description ("high-speed,
+# efficient Flash model") is from the pricing page archived 2026-10-01.
 TIER_MODELS = {
     "anthropic": {
         "claude-mythos-5-2": "frontier",
@@ -56,7 +59,9 @@ TIER_MODELS = {
         "gemini-3.1-pro": "frontier",
         "gemini-3.1-pro-preview": "frontier",
         "gemini-2.5-pro": "frontier",
+        "gemini-4-hydrogen": "mid_range",
         "gemini-3.8-flash": "mid_range",
+        "gemini-3.7-flash": "mid_range",
         "gemini-3.6-flash": "mid_range",
         "gemini-3-flash": "mid_range",
         "gemini-3-flash-preview": "mid_range",
