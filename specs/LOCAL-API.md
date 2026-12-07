@@ -1,5 +1,7 @@
 # Local API for Tools
 
+See [API v1 reference](API-V1.md) for analytics endpoints, typed records, joins, snapshot metadata, and synchronization. This page also documents compatibility budget and discount writes.
+
 Token Meter exposes a versioned HTTP API on the dashboard’s existing loopback
 listener. Local tools can read usage, session summaries, model and capability
 use, Git delivery, Work insights, goals, and pricing. Existing tools can also
@@ -65,10 +67,10 @@ Successful analytics responses include `api_version`, `dataset`, `data_scope`, `
 `revision`, and `coverage`. Collection routes return a continuation in
 `page.next_cursor`. Keep filters and page size identical while paging.
 A `409 stale_cursor` means evidence moved and the caller should restart that
-collection. Most resources return an ETag. Send it with `If-None-Match` to get
+collection. Session inventories instead pin their pages for five minutes; an expired scan returns `410 cursor_expired`. Most resources return an ETag. Send it with `If-None-Match` to get
 HTTP 304 when the selected data is unchanged. The session change feed uses a
 checkpoint instead. Collection pages default to 20 rows and are capped at 100
-rows and 60 KiB per response. The schema catalog is capped at 64 KiB; its
+rows and 60 KiB per response. The schema catalog is capped at 128 KiB; its
 `limits` reports both response caps.
 
 `GET /api/v1/schema` is the running server's contract. Its `operations` entries

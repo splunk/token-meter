@@ -70,3 +70,42 @@ def confirm_absence(runtime, missing_ids, *, filesystem_available, legacy_discov
         return True
     except (OSError, sqlite3.Error):
         return False
+
+
+def compare_sessions(ids, sources, *, state_for, summary_for, entry, compare, project, error):
+    """Assemble a content-free comparison using application-owned readers."""
+    entries = []
+    for sid, source in zip(ids, sources):
+        state = state_for(source)
+        if not state:
+            raise error(503, 'source_unavailable')
+        entries.append(entry(summary_for(source), state, key=sid))
+    return project(compare(entries))
+
+
+def session_state(source, state_for, groups, find_group, project_group):
+    state = state_for(source)
+    if not state:
+        return state
+    group = find_group(groups or (), str(source.get('id') or ''))
+    return dict(state, agent_group=project_group(group))
+
+
+def health(state_for, registry):
+    payload, _status = state_for()
+    return dict(payload, runtime_ids=list(registry().runtime_ids))
+
+
+def git_context(source, service, candidates, label_for):
+    """Resolve trace context through existing canonical mapping without running Git."""
+    from token_meter.services.git_delivery import MAX_REPOSITORIES
+    from token_meter.domain.branches import normalize_branch
+    root = source.get('project')
+    if not root or not service.mapped_repository_key(root):
+        return None
+    eligible = candidates[:MAX_REPOSITORIES]
+    projects = sorted({row['project'] for row in eligible})
+    labels, mapping = service.project_labels(projects, eligible)
+    original = label_for(root)
+    canonical = mapping.get(original, original if original in labels else None)
+    return {'repository': canonical, 'branch': normalize_branch(source.get('_branch') or source.get('branch'))} if canonical else None

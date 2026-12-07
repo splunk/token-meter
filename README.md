@@ -315,6 +315,7 @@ Full details: [User guide](specs/USER_GUIDE.md#data-and-evidence) ·
 | --- | --- |
 | [User guide](specs/USER_GUIDE.md) | Setup, daily use, MCP, updates, troubleshooting |
 | [Cost estimates and budgets](specs/COST_AND_BUDGETS.md) | How reliable costs are, discounts, the prompt-cache countdown, converting credits into agent budgets |
+| [API v1 reference](specs/API-V1.md) | Reading local usage, Work, Git and capability records; schemas and synchronization |
 | [Local API](specs/LOCAL-API.md) | Letting other local tools set discounts and budgets |
 | [Security](specs/SECURITY.md) | Privacy boundaries, vulnerability reporting |
 | [Architecture](specs/ARCHITECTURE.md) | Components, data flow, extension contracts |

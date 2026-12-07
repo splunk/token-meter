@@ -141,6 +141,16 @@ class SessionFeed:
         key = source.get("physical_trace_id") or source.get("id") or row.get("id")
         return self.opaque_id("tm_s", row.get("provider"), key)
 
+    def namespace(self):
+        with self._lock:
+            self._db()
+            return self._generation
+
+    def capture(self):
+        with self._lock:
+            snapshot = self.snapshot()
+            return snapshot, self._generation, self.checkpoint(snapshot.sequence)
+
     def checkpoint(self, sequence):
         value = f"{self._generation}.{sequence}"
         mac = hmac.new(self._secret, value.encode(), hashlib.sha256).hexdigest()[:32]
@@ -192,7 +202,7 @@ class SessionFeed:
                     if cached and cached[0] is row and cached[1] == active:
                         cache_entry = cached
                     else:
-                        base = session_summary(row, sid, active)
+                        base = session_summary(row, sid, active, model_id=lambda value: self.opaque_id('tm_m', value))
                         cache_entry = (row, active, base, hashlib.sha256(encode(base)).hexdigest())
                     value = dict(cache_entry[2])
                     if sid in projected and (projected[sid]["last_activity_at"] or "") >= (value["last_activity_at"] or ""):

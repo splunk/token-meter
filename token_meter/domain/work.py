@@ -1428,7 +1428,7 @@ def goal_daily(rows, labels, key_for, areas, requests_for=None, corrections_for=
 
 def find_sessions(rows, labels, key_for, areas, output_price, filters, months=6, runtime="", project="",
                   corrections_for=None, pending_keys=None, limit=MAX_DRILL_SESSIONS, ids_only=False, today="",
-                  label_since="", requests_for=None):
+                  label_since="", requests_for=None, record_key_for=None):
     """Sessions behind one Work module cell, ranked by the spend that matches; same windowing and labels.
 
     Request filters (area, kind of work, complexity, tier, effort, model) select the requests that match;
@@ -1488,8 +1488,10 @@ def find_sessions(rows, labels, key_for, areas, output_price, filters, months=6,
     return {
         "total": len(matched),
         "spend": spend,
-        "truncated": len(matched) > limit,
+        "truncated": limit is not None and len(matched) > limit,
+        "source_limit": limit,
         "sessions": [{
+            **({"_record_key": record_key_for(work_identity(s["row"]))} if record_key_for else {}),
             "id": s["row"].get("id") or "",
             "session": _trace_key(s["row"]),
             "title": str(s["row"].get("session_name") or s["row"].get("title") or "")[:90],

@@ -107,7 +107,7 @@ def metric_row(row):
     return out
 
 
-def session_summary(row, sid, active=False):
+def session_summary(row, sid, active=False, model_id=None):
     availability = fields(row.get("availability"), AVAILABILITY)
     observed_activity = scalar(row.get("last_activity_ts"))
     activity = timestamp(observed_activity or scalar(row.get("mtime")))
@@ -136,6 +136,7 @@ def session_summary(row, sid, active=False):
         "session_id": sid, "runtime": identity(row.get("provider")),
         "client": identity(row.get("client")) or identity(row.get("provider")),
         "model": model, "models": models, "model_provider": identity(row.get("model_provider")),
+        "model_ids": [model_id(name) for name in list(dict.fromkeys([row.get('primary_model'), *(row.get('models') or ())]))[:24] if name] if model_id else [],
         "state": "active" if active else "inactive_unknown",
         "state_basis": "recent_activity" if active else "source_only",
         "latest_execution_completed": terminal if "terminal" in row else None,
@@ -163,7 +164,7 @@ def session_summary(row, sid, active=False):
     }
 
 
-def session_detail(source, state, summary, view):
+def session_detail(source, state, summary, view, model_id=None):
     sections = ("session", "context", "coverage")
     if view in ("executions", "tools"):
         sections += (view,)
@@ -177,7 +178,10 @@ def session_detail(source, state, summary, view):
     if view == "tools":
         detail["tools"] = [{**fields(item, tool_fields), **fields(item, "name category namespace kind", identity)}
                            for item in detail.get("tools") or () if identity(item.get("name"))]
+    raw_models = {r.get('idx'): r.get('model') for r in state.get('executions') or () if isinstance(r, dict)}
     for row in detail.get("executions", ()):
+        raw_model = raw_models.get(row.get('index'))
+        row['model_id'] = model_id(raw_model) if model_id and raw_model else None
         row["model"] = identity(row.get("model"))
     detail["session"] = session
     return detail

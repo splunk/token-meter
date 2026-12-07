@@ -151,6 +151,30 @@ class LocalApiCollectorTests(unittest.TestCase):
         checkpoints = [row for row in rows if row.get("type") == "session_checkpoint"]
         self.assertEqual(checkpoints[-1]["checkpoint"], "cp-2")
 
+    def test_expired_scan_restarts_without_partial_pages(self):
+        calls = []
+        def get(resource, **params):
+            calls.append(params)
+            if len(calls) == 1:
+                return {'sessions': ['stale'], 'page': {'next_cursor': 'c'}}
+            if len(calls) == 2:
+                raise HTTPError('http://127.0.0.1', 410, 'expired', {}, None)
+            return {'sessions': ['fresh'], 'page': {'next_cursor': None}}
+        result = collect_local_api.pages(get, 'sessions', {'limit': 100})
+        self.assertEqual([p['sessions'] for p in result], [['fresh']])
+
+    def test_retry_honors_retry_after(self):
+        attempts = 0
+        def get(*args, **kwargs):
+            nonlocal attempts
+            attempts += 1
+            if attempts == 1:
+                raise HTTPError('http://127.0.0.1', 503, 'wait', {'Retry-After': '3'}, None)
+            return {'ok': True}
+        with patch.object(time, 'sleep') as sleep:
+            self.assertEqual(collect_local_api.retry_get(get, 'models'), {'ok': True})
+        sleep.assert_called_once_with(3.0)
+
     def test_expired_checkpoint_rebuilds_inventory_from_a_full_snapshot(self):
         session_id = "tm_s_" + "b" * 40
         calls = []
@@ -178,6 +202,33 @@ class LocalApiCollectorTests(unittest.TestCase):
         checkpoints = [row for row in rows if row.get("type") == "session_checkpoint"]
         self.assertEqual(checkpoints[-1]["mode"], "snapshot")
         self.assertEqual(checkpoints[-1]["checkpoint"], "fresh-checkpoint")
+
+    def test_session_records_and_completions_keep_source_context(self):
+        baseline = {'dataset_id': 'sessions:sessions', 'dataset_version': '1.1',
+                    'id_namespace': 'generation-a', 'source_snapshot_id': 'source-a',
+                    'selection_key': 'scope-a', 'snapshot_sequence': 9}
+        changes = {'dataset_id': 'sessions:changes', 'dataset_version': '1.1',
+                   'id_namespace': 'generation-a', 'source_snapshot_id': 'source-b',
+                   'selection_key': 'scope-b'}
+        def get(resource, **params):
+            if resource == 'sessions':
+                return {**baseline, 'sessions': [{'session_id': 's'}],
+                        'checkpoint': 'opaque-cp', 'page': {'next_cursor': None}}
+            if resource == 'sessions/changes':
+                return {**changes, 'changes': [{'operation': 'delete', 'session_id': 's',
+                                              'feed_generation': 'generation-a', 'sequence': 10}],
+                        'next_checkpoint': 'opaque-next', 'has_more': False}
+            return {'page': {'next_cursor': None}}
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'api.jsonl'
+            with path.open('a+b') as stream:
+                collect_local_api.collect(stream, get)
+                collect_local_api.collect(stream, get)
+            records = [json.loads(line) for line in path.read_text().splitlines()]
+        for record in (row for row in records if row['type'] in ('session_snapshot', 'session_checkpoint', 'session_change')):
+            context = baseline if record.get('type') == 'session_snapshot' or record.get('mode') == 'snapshot' else changes
+            for key, value in context.items():
+                self.assertEqual(record.get(key), value, (record['type'], key))
 
 
 if __name__ == "__main__":

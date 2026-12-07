@@ -8558,7 +8558,7 @@ def _work_rows_and_service(source_rows=None):
     return rows, service
 
 
-def work_sessions_state(query):
+def work_sessions_state(query, limit=50, record_key_for=None):
     """Bounded list of sessions behind one Work module cell (allowlisted fields only)."""
     if not work_insights_supported():
         return {"ok": False, "error": WORK_INSIGHTS_UNSUPPORTED_ERROR}, 404
@@ -8606,7 +8606,7 @@ def work_sessions_state(query):
         corrections_for=service.session_corrections if service else None,
         requests_for=service.session_requests if service else None,
         pending_keys=service.pending_session_keys() if service else None,
-        ids_only=ids_only, today=time.strftime("%Y-%m-%d"), label_since=_work_label_since(settings),
+        ids_only=ids_only, limit=limit, record_key_for=record_key_for, today=time.strftime("%Y-%m-%d"), label_since=_work_label_since(settings),
     )
     return {"ok": True, "filters": filters, **result}, 200
 
@@ -11877,26 +11877,18 @@ def _read_api_confirm_absence(runtime, missing_ids):
 
 
 def _read_api_session_state(source):
-    state = cached_session_state(source)
-    if not state:
-        return state
-    group = _domain_find_agent_group(_xsess.get("agent_groups") or (), str(source.get("id") or ""))
-    return dict(state, agent_group=_agent_group_projection(group))
+    return _read_api_runtime.session_state(source, cached_session_state, _xsess.get("agent_groups"),
+        _domain_find_agent_group, _agent_group_projection)
 
 
 def _read_api_health():
-    payload, _status = health_state()
-    return dict(payload, runtime_ids=list(runtime_registry().runtime_ids))
+    return _read_api_runtime.health(health_state, runtime_registry)
 
 
 def _read_api_compare(ids, sources):
-    entries = []
-    for sid, source in zip(ids, sources):
-        state = cached_session_state(source)
-        if not state:
-            raise _ReadApiError(503, "source_unavailable")
-        entries.append(_compare_entry(session_summary(source), state, key=sid))
-    return _read_projections.comparison(_compare_sessions(entries))
+    return _read_api_runtime.compare_sessions(
+        ids, sources, state_for=cached_session_state, summary_for=session_summary,
+        entry=_compare_entry, compare=_compare_sessions, project=_read_projections.comparison, error=_ReadApiError)
 
 
 _local_read_api = _read_api.ReadAPI(
@@ -11905,13 +11897,17 @@ _local_read_api = _read_api.ReadAPI(
     discovery_failures=_read_api_failed_runtimes,
     session_state=_read_api_session_state,
     git=lambda range_key, branches: git_delivery_state("", range_key, include_branches=branches),
-    work=lambda period, runtime, project: work_insights_state(period, runtime, project),
-    work_sessions=lambda query: work_sessions_state(query),
+    work=lambda *args: work_insights_state(*args),
+    work_sessions=lambda query: work_sessions_state(query, limit=None,
+        record_key_for=lambda key: _local_read_feed.public_id("tm_wr", key)),
+    work_status=lambda: {"settings": work_insights_public_settings(), "status": work_insights_status()},
+    work_revision=lambda: (work_insights_settings(), getattr(work_insights_service_if_started(), "labels_version", None)),
     goals=lambda params, cross: goals_state(params, cross=cross),
     quotas=lambda: provider_quota_snapshots(start_refresh=False),
     health=_read_api_health,
     pricing=lambda: model_pricing_settings(),
     compare=_read_api_compare,
+    git_context=lambda s: _read_api_runtime.git_context(s, git_delivery_service(), cached_git_delivery_candidates(), delivery_project_label),
     spend_sessions=lambda start, end, cross: spend_logs_state(start, end, cross=cross),
 )
 

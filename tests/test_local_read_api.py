@@ -423,13 +423,14 @@ class ReadApiHttpTests(LocalApiHttpBase):
         self.assertEqual(status, 200)
         self.assertIsNone(payload["percent"])
 
-    def test_work_trend_uses_rfc_default_page_size(self):
-        with mock.patch.object(read_api, "work_stats_projection", return_value={
-            "view": "trend", "trend": [], "page": {"returned": 0, "next_cursor": None},
-        }) as project:
-            status, _, _ = self.request("GET", "/api/v1/work?view=trend")
+    def test_work_trend_uses_default_page_size(self):
+        allocations = [{'month': f'{2020 + i // 12}-{i % 12 + 1:02d}', 'spend_total': i} for i in range(40)]
+        with mock.patch.object(self.api, 'work', return_value=({'status': {}, 'insights': {'allocation': allocations}}, 200)):
+            status, payload, _ = self.request('GET', '/api/v1/work?view=trend')
         self.assertEqual(status, 200)
-        self.assertEqual(project.call_args.kwargs["limit"], 20)
+        self.assertEqual(payload['page']['returned'], 20)
+        self.assertEqual(payload['page']['total'], 40)
+        self.assertTrue(payload['page']['next_cursor'])
 
     def test_subagent_inventory_exposes_dashboard_metrics_safely(self):
         self.cross["agent_usage"] = {
@@ -521,7 +522,7 @@ class ReadApiHttpTests(LocalApiHttpBase):
         changes = self.request("GET", "/api/v1/sessions/changes?after=" + page["checkpoint"])[1]
         self.assertTrue(changes["feed_generation"])
         self.assertTrue(all(row["feed_generation"] == changes["feed_generation"] for row in changes["changes"]))
-        self.assertEqual(self.request("GET", path + "&cursor=" + cursor)[0], 409)
+        self.assertEqual(self.request("GET", path + "&cursor=" + cursor)[0], 200)
         self.assertEqual(self.request("GET", path + "&limit=3")[0], 400)
 
     def test_unfiltered_sessions_include_active_and_inactive_inventory(self):

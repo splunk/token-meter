@@ -4,6 +4,9 @@ import datetime
 import hashlib
 import re
 import sqlite3
+import threading
+import time
+from collections import OrderedDict
 from urllib.parse import parse_qs
 
 from token_meter.mcp.contracts import MCPQueryError, bounded_page, normalize_limit, read_cursor
@@ -12,11 +15,12 @@ from token_meter.mcp.delivery import (
     work_stats_projection,
 )
 from token_meter.projections import AGENT_FIELDS, AGENT_TOTAL_FIELDS
-from token_meter.web import read_projections as public, read_schema
+from token_meter.web import read_projections as public, read_schema, read_context, work_read, read_contracts
+from token_meter.web.read_snapshots import SnapshotPages
 from token_meter.web.session_feed import ACTIVE_SECONDS, ApiError, PAGE_BYTES, encode
 
 PREFIX = "/api/v1/"
-SCHEMA_BYTES = 64 * 1024
+SCHEMA_BYTES = 128 * 1024
 CURSOR_PARAMETER = "cursor"
 PARAMETERS = read_schema.read_parameters()
 SESSION_ID = re.compile(r"tm_s_[0-9a-f]{40}")
@@ -136,12 +140,12 @@ def _revision(value):
     return hashlib.sha256(encode(value)).hexdigest()[:32]
 
 
-def _page(name, rows, query, revision=None):
+def _page(name, rows, query, revision=None, max_bytes=PAGE_BYTES - 8192):
     limit = normalize_limit(query.get("limit"), 20, 100)
     binding = [name, {key: value for key, value in query.items() if key != CURSOR_PARAMETER}]
     revision = revision or _revision(rows)
     offset = read_cursor(query["cursor"], binding, revision) if CURSOR_PARAMETER in query else 0
-    return bounded_page(rows, offset=offset, limit=limit, query=binding, revision=revision, max_bytes=PAGE_BYTES - 2048)
+    return bounded_page(rows, offset=offset, limit=limit, query=binding, revision=revision, max_bytes=max_bytes)
 
 
 def _collection(name, rows, query, key="items", revision=None, view=None):
@@ -150,7 +154,11 @@ def _collection(name, rows, query, key="items", revision=None, view=None):
     if model and name != "sessions":
         rows = read_schema.add_keys(rows, model)
     page = _page(name, rows, query, revision)
-    result = {key: page.pop("items"), "page": page}
+    dates = sorted(str(r.get('day') or r.get('month') or r.get('bucket')) for r in rows
+                   if r.get('day') or r.get('month') or r.get('bucket'))
+    result = {key: page.pop("items"), "page": page,
+              "_observed_extent": {'first_bucket': dates[0], 'last_bucket': dates[-1]} if dates else None,
+              "_source_snapshot_id": _revision(rows), "_collection_path": key}
     if model:
         result["grain"] = model[0]
     return result
@@ -158,7 +166,7 @@ def _collection(name, rows, query, key="items", revision=None, view=None):
 
 class ReadAPI:
     def __init__(self, feed, *, cross, discovery_failures, session_state, git, work,
-                 work_sessions, goals, quotas, health, pricing, compare, spend_sessions=lambda *_: ({}, 503)):
+                 work_sessions, goals, quotas, health, pricing, compare, spend_sessions=lambda *_: ({}, 503), work_status=None, work_revision=lambda: None, git_context=lambda _: None):
         self.feed = feed
         self.cross = cross
         self.discovery_failures = discovery_failures
@@ -172,14 +180,29 @@ class ReadAPI:
         self.pricing = pricing
         self.compare = compare
         self.spend_sessions = spend_sessions
+        self.work_status = work_status
+        self.work_revision = work_revision
+        self.git_context = git_context
+        self.session_pages = SnapshotPages()
+        self.work_cache = OrderedDict()
+        self.work_lock = threading.RLock()
 
     def response(self, path, raw_query, known_etag=""):
         name = resource(path)
         try:
             query = _query(name, raw_query)
             payload = self._resource(name, path, query)
+            coverage = payload.setdefault('coverage', {})
+            coverage.setdefault('source_truncated', False)
+            coverage.setdefault('source_complete', False if coverage.get('source_truncated') or coverage.get('unavailable_runtimes') else coverage.get('complete'))
+            row_path = payload.pop('_collection_path', None)
+            source_id = payload.get('_source_snapshot_id')
+            if source_id is not None:
+                payload['_source_snapshot_id'] = _revision([source_id, {k: v for k, v in payload.items()
+                    if k not in ((row_path or '').split('/')[0], 'as_of', 'page', '_source_snapshot_id', 'checkpoint')}])
+            metadata = read_context.context(name, path, query, payload, payload.get('id_namespace') or self.feed.namespace(), row_path, self.feed.public_id)
             as_of = payload.pop("as_of", None)
-            revision = _revision([name, {k: v for k, v in query.items() if k != CURSOR_PARAMETER}, payload])
+            revision = _revision([name, {k: v for k, v in query.items() if k != CURSOR_PARAMETER}, payload, metadata])
             tag = f'"{revision}"'
             headers = {}
             if name not in ("schema", "sessions/changes"):
@@ -188,7 +211,7 @@ class ReadAPI:
                 if tag in known or "*" in known:
                     return 304, b"", headers
             body = encode({"api_version": "1.0", "data_scope": name, "dataset": name, "as_of": as_of,
-                           "revision": revision, "coverage": {}, **payload})
+                           "revision": revision, "coverage": {}, **metadata, **payload})
             max_response_bytes = SCHEMA_BYTES if name == "schema" else PAGE_BYTES
             if len(body) > max_response_bytes:
                 raise ApiError(413, "response_too_large")
@@ -214,10 +237,13 @@ class ReadAPI:
                                "max_page_response_bytes": PAGE_BYTES,
                                "session_change_max_entries": self.feed.max_changes,
                                "session_change_retention_seconds": self.feed.retention},
+                    "polling": {"recommended_interval_seconds": 30},
                     "operations": read_schema.operation_catalog(),
                     "profiles": ["default", "local_labels"],
                     "datasets": read_schema.datasets(),
                     "measure_catalog": read_schema.measure_catalog(),
+                    "field_sets": read_contracts.field_sets(read_schema.measure_catalog()),
+                    "types": read_contracts.all_types(),
                     "measure_sets": read_schema.measure_sets(),
                     "response_envelope": {"type": "object", "required": [
                         "api_version", "data_scope", "dataset", "revision", "coverage",
@@ -227,6 +253,7 @@ class ReadAPI:
                         "as_of": {"type": ["string", "null"], "format": "date-time"},
                         "revision": {"type": "string"}, "coverage": {"type": "object"},
                         "grain": {"type": "string"}, "page": {"type": "object"},
+                        **read_contracts.envelope_fields(),
                     }},
                     "errors": {
                         "400": ["invalid_argument", "invalid_checkpoint"], "401": "unauthorized", "403": "forbidden_origin",
@@ -269,6 +296,10 @@ class ReadAPI:
                     "subagent_attention_codes": sorted(AGENT_ATTENTION_CODES),
                     "session_active_seconds": ACTIVE_SECONDS,
                     "runtime_ids": self.health().get("runtime_ids", [])}
+        if name == "work/status":
+            payload = self.work_status() if self.work_status else self.work('6', '', '')[0]
+            return {'as_of': public.timestamp(time.time()),
+                    **work_read.settings_view(payload, self.feed, query.get('profile') == 'local_labels')}
         if name == "sessions/changes":
             if "after" not in query:
                 raise ApiError(400, "invalid_argument")
@@ -315,34 +346,48 @@ class ReadAPI:
                     for row in pricing.get("models") or ()]
             result = {"currency": "USD", "unit": "per 1M tokens",
                       **_collection(name, rows, query, "models")}
-        result.setdefault("as_of", public.timestamp(cross.get("generated_at")))
+        if result.get('as_of') is None:
+            result['as_of'] = public.timestamp(cross.get('generated_at'))
+        result.setdefault('pricing_revision', public.identity(cross.get('pricing_revision')))
         result.setdefault("coverage", {})
         result["coverage"] = {**result["coverage"], "unavailable_runtimes": self.discovery_failures()}
         return result
 
     def _sessions(self, name, path, query):
-        snapshot = self.feed.snapshot()
-        result = {
-            "as_of": public.timestamp(snapshot.as_of),
-            "coverage": {"complete": not snapshot.unavailable_runtimes,
-                         "unavailable_runtimes": list(snapshot.unavailable_runtimes)},
-        }
-        if name == "sessions":
+        if name == 'sessions':
             start, end = _time_range(query)
-            _pick(query, "state", "active", ("active", "inactive_unknown"))
-            filtered = set(query).intersection(("runtime", "client", "state", "model", "start", "end", "profile"))
-            rows = snapshot.rows if not filtered else [self._session_labels(row, snapshot, query) for row in snapshot.rows
-                    if all(row.get(key) == query[key] for key in ("runtime", "client", "state") if key in query)
-                    and ("model" not in query or query["model"] in row["models"] or row["model"] == query["model"])
-                    and _in_window(row["last_activity_at"], start, end)]
-            revision = snapshot.revision + "." + _revision(rows) if query.get("profile") == "local_labels" else snapshot.revision
-            result.update(_collection(name, rows, query, "sessions", revision))
-            full = not set(query).difference(("cursor", "limit", "profile")) and query.get("profile", "default") == "default"
-            # A checkpoint represents the entire default inventory at this exact publication.
-            result["checkpoint"] = self.feed.checkpoint(snapshot.sequence) if (
-                full and not snapshot.unavailable_runtimes and result["page"]["next_cursor"] is None
-            ) else None
+            _pick(query, 'state', 'active', ('active', 'inactive_unknown'))
+            binding = {k: v for k, v in query.items() if k != CURSOR_PARAMETER}
+            binding.setdefault('limit', '20')
+            binding.setdefault('profile', 'default')
+            if query.get(CURSOR_PARAMETER):
+                key, item, offset = self.session_pages.read(query['cursor'], binding)
+            else:
+                snapshot, namespace, checkpoint = self.feed.capture()
+                rows = [self._session_labels(row, snapshot, query) for row in snapshot.rows
+                        if all(row.get(k) == query[k] for k in ('runtime', 'client', 'state') if k in query)
+                        and ('model' not in query or query['model'] in row['models'] or row['model'] == query['model'])
+                        and _in_window(row['last_activity_at'], start, end)]
+                full = not set(query).difference(('cursor', 'limit', 'profile')) and query.get('profile', 'default') == 'default'
+                metadata = {'as_of': public.timestamp(snapshot.as_of), 'id_namespace': namespace,
+                            'snapshot_sequence': snapshot.sequence, 'grain': 'session',
+                            '_source_snapshot_id': snapshot.revision,
+                            'coverage': {'complete': not snapshot.unavailable_runtimes,
+                                         'unavailable_runtimes': list(snapshot.unavailable_runtimes)},
+                            'checkpoint': checkpoint if full and not snapshot.unavailable_runtimes else None,
+                            '_collection_path': 'sessions'}
+                key, item = self.session_pages.create(binding, snapshot.revision + _revision(rows), rows, metadata)
+                offset = 0
+            result = self.session_pages.page(key, item, offset, normalize_limit(query.get('limit'), 20, 100))
+            if result['page']['next_cursor']:
+                result['checkpoint'] = None
+            # Include scan identity in the response hash so expired scans cannot return304 with dead cursors.
+            result['scan_id'] = key
             return result
+        snapshot = self.feed.snapshot()
+        result = {'as_of': public.timestamp(snapshot.as_of),
+                  'coverage': {'complete': not snapshot.unavailable_runtimes,
+                               'unavailable_runtimes': list(snapshot.unavailable_runtimes)}}
         if name == "sessions/compare":
             ids = query.get("ids", "").split(",")
             if not 2 <= len(ids) <= 4 or len(set(ids)) != len(ids) or not all(map(SESSION_ID.fullmatch, ids)):
@@ -359,7 +404,15 @@ class ReadAPI:
             raise ApiError(404, "resource_not_found")
         source = snapshot.sources.get(sid)
         view = _pick(query, "view", "summary", ("summary", "executions", "tools", "subagents"))
+        result["view"] = view
         result["session"] = self._session_labels(summary, snapshot, query)
+        linked = self.git_context(source) if source else None
+        repository = linked.get('repository') if linked else None
+        branch = linked.get('branch') if linked else None
+        result['session'] = dict(result['session'],
+            repository_id=self.feed.public_id('tm_r', repository) if repository else None,
+            branch_id=self.feed.public_id('tm_b', repository, branch) if repository and branch else None,
+            git_context_basis='mapped_trace_branch' if repository else 'unavailable')
         if not source or source.get("unavailable"):
             raise ApiError(503, "source_unavailable")
         if view == "summary" and ("limit" in query or CURSOR_PARAMETER in query):
@@ -368,7 +421,7 @@ class ReadAPI:
         state = self.session_state(source)
         if not state:
             raise ApiError(503, "source_unavailable")
-        projected = public.session_detail(source, state, result["session"], view)
+        projected = public.session_detail(source, state, result["session"], view, self._model_id)
         result["session"] = projected["session"]
         result["context"] = projected.get("context")
         result["detail_coverage"] = projected.get("coverage")
@@ -381,6 +434,7 @@ class ReadAPI:
         return result
 
     def _session_labels(self, row, snapshot, query):
+        row = dict(row)
         if query.get("profile") != "local_labels":
             return row
         source = snapshot.sources.get(row["session_id"]) or {}
@@ -394,6 +448,7 @@ class ReadAPI:
         return {
             **public.fields(row, " ".join(AGENT_FIELDS[9:])),
             **public.fields(row, "runtime client kind role model activity_state attention_level", public.identity),
+            'model_id': self._model_id(row.get('model')),
             "agent_id": self.feed.opaque_id("tm_a", runtime, raw_id) if raw_id else None,
             "parent_agent_id": self.feed.opaque_id("tm_a", runtime, parent_id) if parent_id else None,
         }
@@ -497,6 +552,12 @@ class ReadAPI:
         for row in rows:
             source_id = row.pop("capability_id") or [row["type"], row.get("runtime"), row["name"]]
             row["capability_id"] = self.feed.public_id("tm_c", source_id)
+        by_plugin = {(row.get('runtime'), row.get('plugin_id') or row.get('name')): row.get('member_ids') or []
+                     for row in payload.get('control_groups') or () if row.get('control_type') == 'skill_pack'}
+        for row in rows:
+            if row.get('type') == 'plugin':
+                row['member_capability_ids'] = [self.feed.public_id('tm_c', raw)
+                    for raw in by_plugin.get((row.get('runtime'), row.get('name')), ())]
         summary = payload.get("summary") or {}
         totals = {key: public.fields(summary.get(key), "available enabled used historically_used observed utilization")
                   for key in ("tools", "skills", "mcps")}
@@ -509,12 +570,24 @@ class ReadAPI:
         result = git_stats_projection(original, range_key, "summary", now=None)
         result["as_of"] = public.timestamp(original.get("generated_at"))
         if view == "days":
+            all_days = []
+            continuation = None
+            while True:
+                complete = git_stats_projection(original, range_key, 'days', cursor=continuation, limit=100)
+                all_days.extend(complete['days'])
+                continuation = complete['page']['next_cursor']
+                if not continuation:
+                    break
             # Use the established daily projection with a cursor that binds this API view.
             result = git_stats_projection(original, range_key, "days", cursor=query.get("cursor"),
                                           limit=normalize_limit(query.get("limit"), 20, 100), now=result["as_of"])
             model = read_schema.row_key_info("git", "days")
             result["days"] = read_schema.add_keys(result["days"], model)
             result["grain"] = model[0]
+            result['_source_snapshot_id'] = _revision(all_days)
+            result['_collection_path'] = 'days'
+            dates = [r['day'] for r in all_days]
+            result['_observed_extent'] = {'first_bucket': dates[0], 'last_bucket': dates[-1]} if dates else None
         elif view == "repositories":
             rows = [dict(public.git_breakdown(row, labels=True),
                          repository_id=self.feed.public_id("tm_r", row.get("project")))
@@ -535,47 +608,120 @@ class ReadAPI:
             result.update(_collection("git", models, query, "models"))
         elif view != "days":
             result.pop("models", None)
+        result['coverage']['source_truncated'] = bool((original.get('model_coverage') or {}).get('truncated') or
+                                                       (result.get('branch_coverage') or {}).get('truncated'))
         result["view"] = view
         return result
 
     def _work(self, query):
-        labels = query.get("profile") == "local_labels"
-        filters = {"month", "start_month", "outcome", "tag", "work_type", "complexity", "tier", "effort", "model", "model_runtime"}
-        if query.get("view") == "sessions":
-            payload, status = self.work_sessions({k: [v] for k, v in query.items() if k in filters | {"runtime"}} |
-                                                {"months": [query.get("period", "6")]})
+        labels = query.get('profile') == 'local_labels'
+        filters = {'month', 'start_month', 'outcome', 'tag', 'work_type', 'complexity', 'tier', 'effort', 'model', 'model_runtime', 'area', 'area_id'}
+        view = _pick(query, 'view', 'summary', work_read.VIEWS)
+        if view == 'sessions':
+            if query.get('area_id'):
+                context = self.work_status() if self.work_status else self.work(query.get('period', '6'), '', '')[0]
+                from token_meter.domain.work import UNCLEAR, UNLABELED
+                names = [r.get('name') for r in (context.get('settings') or {}).get('areas') or ()] + [UNCLEAR, *UNLABELED]
+                matches = [name for name in names if name and self.feed.public_id('tm_w', name) == query['area_id']]
+                if len(matches) != 1 or 'area' in query:
+                    raise ApiError(400, 'invalid_argument')
+                query = dict(query, area=matches[0])
+            payload, status = self.work_sessions({k: [v] for k, v in query.items() if k in filters | {'runtime'}} |
+                                                {'months': [query.get('period', '6')]})
             if status != 200:
-                raise ApiError(status, "resource_not_found" if status == 404 else "invalid_argument")
+                raise ApiError(status, 'resource_not_found' if status == 404 else 'invalid_argument')
             snapshot = self.feed.snapshot()
-            keymap = {(row.get("runtime") or row.get("label"), row.get("session") or row.get("id")): sid
-                      for sid, row in snapshot.sources.items() if row}
+            keymap = {}
+            for sid, source in snapshot.sources.items():
+                if source:
+                    identity = (source.get('runtime') or source.get('label'), source.get('session') or source.get('id'))
+                    keymap.setdefault(identity, []).append(sid)
             rows = []
-            for row in payload.get("sessions") or ():
-                sid = keymap.get((row.get("runtime"), row.get("session") or row.get("id")))
-                item = {**public.metric_row(row), **public.fields(row, "outcome work_type tier effort complexity", public.identity),
-                        **public.fields(row, "match_cost match_requests corrections labeled_turns"),
-                        "session_id": sid}
+            for row in payload.get('sessions') or ():
+                candidates = keymap.get((row.get('runtime'), row.get('session') or row.get('id')), ())
+                sid = candidates[0] if len(candidates) == 1 else None
+                item = {**public.metric_row(row),
+                        **public.fields(row, 'outcome work_type tier effort complexity', public.identity),
+                        **public.fields(row, 'match_cost match_requests corrections labeled_turns area_guess'),
+                        'session_id': sid, 'model_id': self._model_id(row.get('model')),
+                        'area_id': self.feed.public_id('tm_w', row.get('area')) if row.get('area') else None,
+                        'start': public.identity(row.get('start')), 'last': public.identity(row.get('last')),
+                        'tags': [v for v in row.get('tags') or () if v in ('marathon', 'long_thread', 'big_spend', 'team', 'overkill', 'underpowered', 'rescued', 'stuck', 'one_shot')],
+                        '_stable_key': self.feed.public_id('tm_wr', row.get('_record_key') or row.get('runtime'), row.get('session') or row.get('id'))}
                 if labels:
-                    item["project"] = public.project_label(row.get("project"))
+                    item.update(area=public.label(row.get('area')), project=public.project_label(row.get('project')))
                 rows.append(item)
-            return {"view": "sessions", **_collection("work", rows, query, "sessions")}
-        if set(query) & filters:
-            raise ApiError(400, "invalid_argument")
-        period, runtime, view, limit = normalize_work_arguments(
-            query.get("period"), query.get("runtime"), query.get("view"), query.get("cursor"),
-            query.get("limit") or "20",
-        )
+            truncated = bool(payload.get('truncated'))
+            return {'view': view, 'period': query.get('period', '6'),
+                    'total': payload.get('total'), 'spend': payload.get('spend'), 'source_limit': payload.get('source_limit', 50),
+                    'truncated': truncated, 'coverage': {'source_truncated': truncated},
+                    **_collection('work', rows, query, 'sessions')}
+        if set(query) & filters or (CURSOR_PARAMETER in query and view not in work_read.PAGED_VIEWS):
+            raise ApiError(400, 'invalid_argument')
+        period, runtime, _, limit = normalize_work_arguments(query.get('period'), query.get('runtime'),
+                                                            'trend' if view == 'trend' else 'summary',
+                                                            query.get('cursor') if view == 'trend' else None,
+                                                            query.get('limit') or '20')
         if runtime and public.identity(runtime) is None:
-            raise ApiError(400, "invalid_argument")
-        payload, status = self.work(period, runtime, "")
-        if status == 404:
-            return {"available": False, "reason": "work_unavailable", "view": view}
-        if status != 200:
-            raise ApiError(status, "invalid_argument")
-        evidence = payload.get("insights") or {}
-        result = work_stats_projection(evidence, payload.get("status"), period, runtime, view,
-                                       cursor=query.get("cursor"), limit=limit)
-        return public.work_labels(result, evidence.get("areas") or (), labels)
+            raise ApiError(400, 'invalid_argument')
+        key = (period, runtime, _revision([self.work_revision(), (self.cross() or {}).get('generated_at'), (self.cross() or {}).get('pricing_revision')]))
+        with self.work_lock:
+            cached = self.work_cache.get(key)
+            if cached is None or cached['expires'] <= time.monotonic():
+                payload, status = self.work(period, runtime, '')
+                if status == 404:
+                    return {'available': False, 'reason': 'work_unavailable', 'view': view}
+                if status != 200:
+                    raise ApiError(status, 'invalid_argument')
+                projected = work_read.all_views(payload, period, runtime, self.feed)
+                evidence = payload.get('insights') or {}
+                for local_labels in (False, True):
+                    projected[('trend', local_labels)] = {'view': 'trend', 'period': period, 'runtime': runtime or None,
+                        'status': work_read.status_view(payload), 'coverage': public.fields(evidence.get('coverage'),
+                            'sessions labeled_sessions turns labeled_turns requests labeled_requests'),
+                        'trend': work_read.trend_rows(evidence, local_labels), 'grain': evidence.get('grain')}
+                periods = evidence.get('months') or []
+                selected_window = {'start': None, 'end': None, 'end_inclusive': True,
+                                   'time_zone': read_context.time_zone(), 'calendar': 'local',
+                                   'grain': evidence.get('grain'), 'bounds_basis': 'selected_buckets'}
+                if periods:
+                    first, last = str(periods[0]), str(periods[-1])
+                    selected_window['start'] = first + '-01' if len(first) == 7 else first
+                    if len(last) == 7:
+                        month = datetime.date.fromisoformat(last + '-01')
+                        following = (month.replace(day=28) + datetime.timedelta(days=4)).replace(day=1)
+                        selected_window['end'] = min(datetime.date.today(), following - datetime.timedelta(days=1)).isoformat()
+                    else:
+                        selected_window['end'] = last
+                for projected_view in projected.values():
+                    projected_view['_window'] = selected_window
+                    projected_view.setdefault('coverage', {})['history_bounded'] = period == '0'
+                cached = {'views': projected, 'as_of': public.timestamp(time.time()),
+                          'source_id': _revision(list(projected.values())),
+                          'expires': time.monotonic() + 30}
+                if len(encode(list(projected.values()))) > 8 * 1024 * 1024:
+                    raise ApiError(413, 'response_too_large')
+                while len(self.work_cache) >= 4:
+                    self.work_cache.popitem(last=False)
+                self.work_cache[key] = cached
+            if view == 'trend':
+                result = dict(cached['views'].get(('trend', labels)) or cached['views'].get(('trend', not labels)))
+                rows = result.pop('trend', [])
+                result.pop('page', None)
+                result.update(_collection('work', rows, query, 'trend'))
+            else:
+                result = dict(cached['views'][(view, labels)])
+            if view in work_read.PAGED_MODEL_COLLECTIONS:
+                list_key = work_read.PAGED_MODEL_COLLECTIONS[view]
+                section = dict(result.get(view) or {})
+                rows = section.get(list_key) or []
+                retained = dict(result, **{view: {key: value for key, value in section.items() if key != list_key}})
+                page = _page('work', rows, query, cached['source_id'],
+                             max_bytes=PAGE_BYTES - len(encode(retained)) - 4096)
+                section[list_key] = page.pop('items')
+                result.update({view: section, 'page': page, '_collection_path': view + '/' + list_key})
+            result.update(as_of=cached['as_of'], source_revision=cached['source_id'], _source_snapshot_id=cached['source_id'])
+            return result
 
     def _subagents(self, usage, query):
         view = _pick(query, "view", "roles", ("roles", "runtimes", "models", "model_runtimes", "depths", "kinds", "inventory", "role_days", "model_days"))
@@ -593,6 +739,7 @@ class ReadAPI:
                                     "attempts retries failed_attempts tool_calls work_time_s"),
                     **public.fields(row, "runtime client kind role model activity_state", public.identity),
                 }
+                item["model_id"] = self._model_id(row.get("model"))
                 item["last_activity_at"] = public.timestamp(row.get("last_activity_at"))
                 item["attention"] = [
                     {"code": code} for reason in (row.get("attention") or ())[:8]
@@ -622,6 +769,7 @@ class ReadAPI:
         result = {"view": view, "totals": public.fields(usage.get("totals"), " ".join(AGENT_TOTAL_FIELDS)),
                   **_collection("subagents", rows, query, view=view)}
         if view == "inventory":
+            result["coverage"] = {"source_truncated": bool(usage.get("inventory_truncated"))}
             result["inventory_count"] = public.scalar(usage.get("inventory_count"))
             result["inventory_truncated"] = bool(usage.get("inventory_truncated"))
         return result

@@ -3,6 +3,7 @@
 import hashlib
 import json
 from copy import deepcopy
+from token_meter.web import read_contracts
 
 # Each key tuple identifies a row within the resource and selected view.
 ROW_KEYS = {
@@ -22,7 +23,7 @@ ROW_KEYS = {
     "git:days": ("git_day", ("day",)),
     "git:repositories": ("git_repository", ("repository_id",)),
     "git:branches": ("git_repository_branch", ("repository_id", "branch_id")),
-    "work:sessions": ("work_session_in_period", ("session_id",)),
+    "work:sessions": ("work_session_in_period", ("record_key",)),
     "subagents:inventory": ("child_run", ("agent_id",)),
     "subagents:roles": ("subagent_runtime_role", ("runtime", "kind", "role")),
     "subagents:runtimes": ("subagent_runtime", ("runtime",)),
@@ -322,10 +323,10 @@ OPERATIONS = [
                                        description="Comma-separated opaque session IDs.")},
      "response_datasets": ["sessions:comparison"], "conditional": "etag"},
     {"method": "GET", "path": "/api/v1/sessions/changes", "route_name": "sessions/changes", "auth": "bearer",
-     "parameters": _params({"after": _parameter(required=True, maxLength=256)}, _paging()),
+     "parameters": _params({"after": _parameter(required=True, maxLength=256)}, {"limit": _paging()["limit"]}),
      "response_datasets": ["sessions:changes"], "conditional": "checkpoint", "update": "coalesced_change_feed"},
     {"method": "GET", "path": "/api/v1/changes", "route_name": "sessions/changes", "auth": "bearer",
-     "parameters": _params({"after": _parameter(required=True, maxLength=256)}, _paging()),
+     "parameters": _params({"after": _parameter(required=True, maxLength=256)}, {"limit": _paging()["limit"]}),
      "response_datasets": ["sessions:changes"], "conditional": "checkpoint", "deprecated_alias": True},
     {"method": "GET", "path": "/api/v1/usage", "route_name": "usage", "auth": "bearer",
      "parameters": _params({"view": _parameter(enum=["runtimes", "models", "model_days", "days", "months", "pace"]),
@@ -356,8 +357,8 @@ OPERATIONS = [
     {"method": "GET", "path": "/api/v1/work", "route_name": "work", "auth": "bearer",
      "parameters": _params({"period": _parameter(enum=["1d", "7d", "30d", "90d", "month", "3", "6", "12", "0"], default="6"),
                              "runtime": _parameter(),
-                             "view": _parameter(enum=["summary", "models", "right_sizing", "suggestions", "trend", "sessions"], default="summary"),
-                             "month": _parameter(), "start_month": _parameter(),
+                             "view": _parameter(enum=["summary", "models", "right_sizing", "suggestions", "trend", "sessions", "breakdown", "rhythm", "effort_by_model", "pushback_trend", "agent_trend"], default="summary"),
+                             "month": _parameter(), "start_month": _parameter(), "area": _parameter(), "area_id": _parameter(),
                              "outcome": _parameter(enum=["single_shot", "accepted", "recovered", "ended_on_pushback", "unclear", "pending"]),
                              "tag": _parameter(enum=["marathon", "long_thread", "big_spend", "team", "overkill", "underpowered", "rescued", "stuck", "one_shot"]),
                              "work_type": _parameter(enum=["feature", "debug", "refactor", "test", "review", "plan", "explore", "ops", "docs", "other", "unclear"]),
@@ -502,7 +503,7 @@ def datasets():
     result = {}
     for name, (grain, keys) in ROW_KEYS.items():
         dimension_keys = DATASET_DIMENSIONS.get(name, keys)
-        dimensions = {key: {"type": _dimension_type(key), "nullable": key in ("reasoning_effort", "session_id", "model_id")}
+        dimensions = {key: {"type": _dimension_type(key), "nullable": key in ("reasoning_effort", "model_id")}
                       for key in dimension_keys}
         fields = {}
         key_field = "session_id" if name == "sessions:sessions" else "record_key"
@@ -548,13 +549,13 @@ def datasets():
         "fields": {"sequence": {"type": "integer", "nullable": False},
                    "feed_generation": {"type": "string", "nullable": False},
                    "operation": {"type": "string", "nullable": False},
-                   "session_id": {"type": "string", "nullable": True},
+                   "session_id": {"type": "string", "nullable": False},
                    "updated_at": {"type": "string", "nullable": False},
                    "session": {"type": "object", "nullable": True}},
         "update": "coalesced_upsert_or_delete", "position_scope": "feed_generation",
     }
     result["overview:snapshot"]["measures"] = list(DATASET_MEASURES["overview:snapshot"])
-    return result
+    return read_contracts.enrich_work(read_contracts.enrich(result, MEASURES))
 
 
 def _dimension_type(key):
@@ -677,3 +678,23 @@ DATASET_DIMENSIONS = {
     "subagents:role_days": ("day", "runtime", "kind", "role"),
     "subagents:model_days": ("day", "model_id", "runtime"),
 }
+
+
+OPERATIONS.append({"method": "GET", "path": "/api/v1/work/status", "route_name": "work/status", "auth": "bearer",
+                   "parameters": _PROFILE, "response_datasets": ["work:status"], "conditional": "etag"})
+
+for _view in ('breakdown', 'rhythm', 'effort_by_model', 'pushback_trend', 'agent_trend', 'status'):
+    _EXTRA_DATASETS['work:' + _view] = ('work_' + _view, None, {_view: 'object'})
+
+for _operation in OPERATIONS:
+    if _operation.get('route_name') == 'work':
+        _operation['response_datasets'] += ['work:' + view for view in
+            ('breakdown', 'rhythm', 'effort_by_model', 'pushback_trend', 'agent_trend')]
+        for _name, _parameter_info in _operation['parameters'].items():
+            if _name in ('month', 'start_month', 'area', 'area_id', 'outcome', 'tag', 'work_type', 'complexity', 'tier', 'effort', 'model', 'model_runtime'):
+                _parameter_info['applies_to_views'] = ['sessions']
+
+for _operation in OPERATIONS:
+    if _operation.get('route_name') == 'work':
+        _operation['parameters']['cursor']['applies_to_views'] = [
+            'sessions', 'trend', 'breakdown', 'effort_by_model', 'pushback_trend', 'agent_trend']
