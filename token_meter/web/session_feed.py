@@ -348,6 +348,7 @@ class FeedWorker:
         self._lock = threading.Lock()
         self._pending = None
         self._latest_at = 0
+        self._stopped = threading.Event()
 
     def offer(self, rows, sources, unavailable, at):
         with self._lock:
@@ -356,11 +357,17 @@ class FeedWorker:
                 self._pending = (rows, sources, unavailable)
                 self._event.set()
 
+    def stop(self):
+        self._stopped.set()
+        self._event.set()
+
     def run(self):
         deadline = None
-        while True:
+        while not self._stopped.is_set():
             timeout = max(0, deadline - time.time()) if deadline is not None else None
             self._event.wait(timeout)
+            if self._stopped.is_set():
+                return
             with self._lock:
                 pending = self._pending
                 self._event.clear()

@@ -126,12 +126,12 @@ class LoopbackAuthTests(LocalApiHttpBase):
     def test_rotating_the_token_signs_browsers_out(self):
         old_cookie = self.session_cookie()
         self.assertEqual(self.request("GET", "/state", bearer=False, cookie=old_cookie)[0], 200)
-        self.assertEqual(self.request("POST", "/api/v1/api-token/rotate", raw=b"")[0], 200)
+        self.assertEqual(self.request("POST", "/settings/api-token/rotate", raw=b"")[0], 200)
         self.assertEqual(self.request("GET", "/state", bearer=False, cookie=old_cookie)[0], 401)
 
     def test_rotating_from_a_signed_in_tab_keeps_that_tab_signed_in(self):
         old_cookie = self.session_cookie()
-        status, _payload, _ = self.request("POST", "/api/v1/api-token/rotate", raw=b"", bearer=False,
+        status, _payload, _ = self.request("POST", "/settings/api-token/rotate", raw=b"", bearer=False,
                                            action=True, cookie=old_cookie)
         self.assertEqual(status, 200)
         new_token = self.token_path.read_text().strip()
@@ -140,7 +140,7 @@ class LoopbackAuthTests(LocalApiHttpBase):
         self.assertEqual(self.request("GET", "/state", bearer=False, cookie=renewed.split(";", 1)[0])[0], 200)
         self.assertEqual(self.request("GET", "/state", bearer=False, cookie=old_cookie)[0], 401)
         # A tool rotating with the bearer token gets no browser cookie.
-        self.assertEqual(self.request("POST", "/api/v1/api-token/rotate", raw=b"", bearer=new_token)[0], 200)
+        self.assertEqual(self.request("POST", "/settings/api-token/rotate", raw=b"", bearer=new_token)[0], 200)
         self.assertIsNone(self.last_headers.get("Set-Cookie"))
 
     def test_auth_page_keeps_the_redirect_on_this_origin(self):

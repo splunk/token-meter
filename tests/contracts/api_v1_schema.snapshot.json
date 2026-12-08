@@ -40,6 +40,68 @@
       "temporal_semantics": "observation",
       "update": "replaceable_snapshot"
     },
+    "api:settings": {
+      "dataset": "api:settings",
+      "dimensions": {},
+      "fields": {
+        "allowed_profiles": {
+          "nullable": true,
+          "type": "array"
+        },
+        "auth": {
+          "nullable": true,
+          "type": "object"
+        },
+        "default_profile": {
+          "nullable": true,
+          "type": "string"
+        },
+        "enabled": {
+          "nullable": true,
+          "type": "boolean"
+        },
+        "labels": {
+          "nullable": true,
+          "type": "object"
+        },
+        "limits": {
+          "nullable": true,
+          "type": "object"
+        },
+        "polling": {
+          "nullable": true,
+          "type": "object"
+        },
+        "ready": {
+          "nullable": true,
+          "type": "boolean"
+        },
+        "reason": {
+          "nullable": true,
+          "type": "string"
+        },
+        "state": {
+          "nullable": true,
+          "type": "string"
+        },
+        "token_configured": {
+          "nullable": true,
+          "type": "boolean"
+        }
+      },
+      "grain": "api_settings_snapshot",
+      "identity_scope": [
+        "exporter.deployment_id",
+        "id_namespace"
+      ],
+      "key": null,
+      "key_fields": [],
+      "metric_semantics": "measure_catalog; disjoint rows only; repeated snapshots replace or version",
+      "required_fields": [],
+      "schema_version": "1.1",
+      "temporal_semantics": "observation",
+      "update": "replaceable_snapshot"
+    },
     "api:token_rotation": {
       "dataset": "api:token_rotation",
       "dimensions": {},
@@ -4512,7 +4574,10 @@
       "invalid_checkpoint"
     ],
     "401": "unauthorized",
-    "403": "forbidden_origin",
+    "403": [
+      "forbidden_origin",
+      "profile_not_allowed"
+    ],
     "404": "resource_not_found",
     "409": "stale_cursor",
     "410": "cursor_expired",
@@ -5717,7 +5782,17 @@
   },
   "operations": [
     {
-      "auth": "bearer",
+      "auth": "dedicated_read_bearer",
+      "conditional": "etag",
+      "method": "GET",
+      "parameters": {},
+      "path": "/api/v1/settings",
+      "response_datasets": [
+        "api:settings"
+      ]
+    },
+    {
+      "auth": "dedicated_read_bearer",
       "conditional": "none",
       "method": "GET",
       "parameters": {},
@@ -5727,7 +5802,7 @@
       ]
     },
     {
-      "auth": "bearer",
+      "auth": "dedicated_read_bearer",
       "conditional": "etag",
       "method": "GET",
       "parameters": {},
@@ -5737,7 +5812,7 @@
       ]
     },
     {
-      "auth": "bearer",
+      "auth": "dedicated_read_bearer",
       "conditional": "etag",
       "method": "GET",
       "parameters": {
@@ -5802,7 +5877,7 @@
       "update": "snapshot"
     },
     {
-      "auth": "bearer",
+      "auth": "dedicated_read_bearer",
       "conditional": "etag",
       "method": "GET",
       "parameters": {
@@ -5873,7 +5948,7 @@
       }
     },
     {
-      "auth": "bearer",
+      "auth": "dedicated_read_bearer",
       "conditional": "etag",
       "method": "GET",
       "parameters": {
@@ -5897,7 +5972,7 @@
       ]
     },
     {
-      "auth": "bearer",
+      "auth": "dedicated_read_bearer",
       "conditional": "checkpoint",
       "method": "GET",
       "parameters": {
@@ -5922,7 +5997,7 @@
       "update": "coalesced_change_feed"
     },
     {
-      "auth": "bearer",
+      "auth": "dedicated_read_bearer",
       "conditional": "checkpoint",
       "deprecated_alias": true,
       "method": "GET",
@@ -5947,7 +6022,7 @@
       ]
     },
     {
-      "auth": "bearer",
+      "auth": "dedicated_read_bearer",
       "conditional": "etag",
       "method": "GET",
       "parameters": {
@@ -6022,7 +6097,7 @@
       ]
     },
     {
-      "auth": "bearer",
+      "auth": "dedicated_read_bearer",
       "conditional": "etag",
       "method": "GET",
       "parameters": {
@@ -6082,7 +6157,7 @@
       ]
     },
     {
-      "auth": "bearer",
+      "auth": "dedicated_read_bearer",
       "conditional": "etag",
       "method": "GET",
       "parameters": {
@@ -6137,7 +6212,7 @@
       ]
     },
     {
-      "auth": "bearer",
+      "auth": "dedicated_read_bearer",
       "conditional": "etag",
       "method": "GET",
       "parameters": {
@@ -6176,7 +6251,7 @@
       ]
     },
     {
-      "auth": "bearer",
+      "auth": "dedicated_read_bearer",
       "conditional": "etag",
       "method": "GET",
       "parameters": {
@@ -6191,6 +6266,15 @@
           "maximum": 100,
           "minimum": 1,
           "type": "integer"
+        },
+        "profile": {
+          "default": "default",
+          "enum": [
+            "default",
+            "local_labels"
+          ],
+          "in": "query",
+          "type": "string"
         },
         "range": {
           "default": "7",
@@ -6229,7 +6313,7 @@
       ]
     },
     {
-      "auth": "bearer",
+      "auth": "dedicated_read_bearer",
       "conditional": "etag",
       "method": "GET",
       "parameters": {
@@ -6454,7 +6538,7 @@
       ]
     },
     {
-      "auth": "bearer",
+      "auth": "dedicated_read_bearer",
       "conditional": "etag",
       "method": "GET",
       "parameters": {
@@ -6514,7 +6598,7 @@
       ]
     },
     {
-      "auth": "bearer",
+      "auth": "dedicated_read_bearer",
       "conditional": "etag",
       "method": "GET",
       "parameters": {
@@ -6547,7 +6631,7 @@
       ]
     },
     {
-      "auth": "bearer",
+      "auth": "dedicated_read_bearer",
       "conditional": "etag",
       "method": "GET",
       "parameters": {
@@ -6570,7 +6654,7 @@
       ]
     },
     {
-      "auth": "bearer",
+      "auth": "dedicated_read_bearer",
       "conditional": "etag",
       "method": "GET",
       "parameters": {},
@@ -6594,7 +6678,7 @@
       }
     },
     {
-      "auth": "bearer_or_action_token",
+      "auth": "dedicated_read_bearer",
       "conditional": "none",
       "method": "GET",
       "parameters": {},
@@ -6605,7 +6689,7 @@
       ]
     },
     {
-      "auth": "bearer_or_action_token",
+      "auth": "owner_bearer_or_owner_session_action",
       "conditional": "none",
       "method": "POST",
       "parameters": {},
@@ -6669,7 +6753,7 @@
       ]
     },
     {
-      "auth": "bearer_or_action_token",
+      "auth": "dedicated_read_bearer",
       "conditional": "none",
       "method": "GET",
       "parameters": {},
@@ -6679,7 +6763,7 @@
       ]
     },
     {
-      "auth": "bearer_or_action_token",
+      "auth": "owner_bearer_or_owner_session_action",
       "conditional": "none",
       "method": "POST",
       "parameters": {},
@@ -6984,7 +7068,7 @@
       ]
     },
     {
-      "auth": "bearer_or_action_token",
+      "auth": "dedicated_read_bearer",
       "conditional": "none",
       "method": "GET",
       "parameters": {
@@ -7026,7 +7110,7 @@
       ]
     },
     {
-      "auth": "bearer_or_action_token",
+      "auth": "owner_bearer_or_owner_session_action",
       "conditional": "none",
       "method": "POST",
       "parameters": {},
@@ -7041,7 +7125,7 @@
       ]
     },
     {
-      "auth": "bearer",
+      "auth": "dedicated_read_bearer",
       "conditional": "etag",
       "method": "GET",
       "parameters": {

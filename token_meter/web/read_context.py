@@ -41,7 +41,7 @@ def selection(name, path, query, payload):
     option = {'git': ('range', '7'), 'work': ('period', '6'), 'capabilities': ('type', 'all')}.get(name)
     if option:
         result.setdefault(*option)
-    if name in ('sessions', 'sessions/{id}', 'spend', 'work', 'subagents'):
+    if name in ('sessions', 'sessions/{id}', 'spend', 'work', 'subagents', 'git'):
         result.setdefault('profile', 'default')
     if name in ('usage', 'models') and 'runtime' in result:
         result['runtime'] = result['runtime'].casefold()
@@ -58,7 +58,7 @@ def selection(name, path, query, payload):
 
 def descriptors(name, payload):
     view = payload.get('view')
-    primary = {'schema': 'api:schema', 'overview': 'overview:snapshot', 'sessions': 'sessions:sessions',
+    primary = {'schema': 'api:schema', 'settings': 'api:settings', 'overview': 'overview:snapshot', 'sessions': 'sessions:sessions',
                'sessions/{id}': 'sessions:' + ('sessions' if view in (None, 'summary') else view), 'sessions/compare': 'sessions:comparison',
                'sessions/changes': 'sessions:changes', 'runtime-status': 'runtime-status:quotas',
                'pricing': 'pricing:models', 'goals': 'goals:trend' if 'trend' in payload else 'goals:goals', 'capabilities': 'capabilities:items', 'work/status': 'work:status'}

@@ -824,9 +824,13 @@ and the local API (`/api/v1/*`, see [Local API](LOCAL-API.md)), accepts only a
 `Host` of `127.0.0.1:<port>` or `localhost:<port>` for the port the server is
 bound to, which blocks DNS rebinding. A port-forward or a custom
 `TOKEN_METER_URL` that sends another host name gets 403. The local API also
-requires loopback `Origin`s and authenticates with a stable bearer token stored in `~/.token-meter/api-token`
-(mode `0600`, atomic writes, rotatable) or the dashboard's per-process action
-token. The token is never included in any payload, log, or error. Discount rules
+requires loopback `Origin`s. Optional API v1 is disabled unless `api_v1.enabled`
+and a dedicated token are configured in private settings. Its GET routes use
+that read-only bearer; owner/native credentials and session/action-protected
+management remain separate. The existing `/settings/api-*` owner aliases work
+with API v1 off. No token is included in any payload, log, or error. Its bounded
+feed consumer runs only while enabled, consuming dashboard publications without
+an independent source polling loop. Discount rules
 store only enums, numbers, dates, a ≤60-character label, a ≤64-character
 external id, and a ≤40-character client name. Budget API payloads never include
 per-session budget keys.

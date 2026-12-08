@@ -15,36 +15,68 @@ source agent application.
 The analytics API reads existing cached summaries, local ledgers, and bounded
 session projections. Responses exclude prompts, replies, reasoning text, raw
 provider session IDs, filesystem paths, credentials, tool arguments, or results.
-Repository and branch display names are included when safe.
+Optional local labels, including repository and branch names, require the configured label permission and explicit request profile.
 
 Use `GET /api/v1/schema` as the running server's machine-readable contract. This
 reference explains its semantics and how the records fit together. Existing
 budget, discount, and token-management operations retain their compatibility
 shapes; their request/response details are in [Local API for Clients](LOCAL-API.md).
 
-## Authentication
+## Configuration and authentication
 
-Send the owner's token in `Authorization: Bearer <token>`. The default token file
-is `~/.token-meter/api-token`, created with mode `0600` and retained across normal
-restarts. Read the file when the client connects. After a `401`, reread it before
-retrying: token rotation takes effect immediately.
+API v1 is disabled by default. Add an `api_v1` block to the existing
+`~/.token-meter/settings.json` (or `TOKEN_METER_SETTINGS` override):
 
-Clients use GET requests to read analytics. The shared API token also authorizes
-protected owner writes through the documented management operations.
-
-Host must match the local listener (`127.0.0.1:8722` or `localhost:8722` at the
-default port). If Origin is supplied, it must be loopback. The analytics routes
-require a bearer token; a dashboard action token is not a substitute.
-Browser-based clients must also satisfy the browser's same-origin rules.
-
-Example GET:
-
-```bash
-TOKEN=$(cat ~/.token-meter/api-token)
-curl -fsS "http://127.0.0.1:8722/api/v1/models?view=model_days" \
-  -H "Authorization: Bearer $TOKEN"
-unset TOKEN
+```json
+{
+  "api_v1": {
+    "enabled": false,
+    "token": "",
+    "labels": {"allow_local_labels": false}
+  }
+}
 ```
+
+To enable it, set `enabled` to true and supply a separately generated random token
+of 32–128 URL-safe characters (`A-Z`, `a-z`, `0-9`, `_`, `-`). Do not reuse the
+owner token from `~/.token-meter/api-token`. On POSIX systems, configuration
+containing a token must have mode `0600`; insecure file permissions leave the API
+disabled. Missing, malformed or invalid configuration also disables the API without
+interrupting the dashboard. Existing settings do not auto-enable the API on upgrade.
+
+Send the dedicated `api_v1.token` in `Authorization: Bearer <token>` for API GETs.
+It grants read access and cannot authenticate dashboard/native clients, change
+settings, rotate the owner token or perform management writes. The owner token and
+browser session remain separate. Token edits take effect on subsequent requests;
+there is no fallback to the owner token. Tokens are never returned by the API.
+
+All `/api/v1/*` routes return 404 while disabled. The feed worker and database are
+inactive in that state. Enabling starts one consumer of existing dashboard
+publications, not an independent trace poller. Disabling stops it and closes the
+store while preserving durable identity for later use. Activity not retained by
+the sources while disabled cannot be recovered. Existing in-memory scans expire.
+
+Host must match the loopback listener (`127.0.0.1:8722` or `localhost:8722` at the
+default port). If Origin is supplied, it must be loopback. Browser clients must
+also satisfy the browser's same-origin rules.
+
+`GET /settings/api-v1` returns non-secret settings to the authenticated owner.
+`POST /settings/api-v1` accepts partial configuration updates with the owner's
+credentials and dashboard action token; omitting `token` preserves it. Validation
+rejects unknown fields, repeated unchanged saves do not rewrite the file, and
+atomic writes containing a token create their temporary file privately as well.
+The ordinary settings watcher applies hand edits; no new polling service is added.
+
+`GET /api/v1/settings` lets an authenticated API client discover effective state,
+`token_configured`, read scope, label permissions/profiles, fixed paging/snapshot/
+retention bounds and the recommended client polling interval. It never exposes
+configuration paths, the token, or a token fingerprint.
+
+Dashboard management uses owner-only `/settings/api-cost-discounts`,
+`/settings/api-budgets` and `/settings/api-token/rotate` aliases and works with API
+v1 disabled. Compatibility `/api/v1` management URLs retain their payload shapes
+when enabled: GETs require the dedicated read token; POSTs still require owner
+credentials. The read token never authorizes those POSTs.
 
 ## Discover the contract
 
@@ -75,6 +107,7 @@ marked required. Unknown, repeated, empty, oversized, or invalid parameters retu
 | GET path | Views and useful parameters | Records or context |
 |---|---|---|
 | `/schema` | None | Operation and dataset catalog |
+| `/settings` | None | Effective API state, label policy, read scope and fixed limits; no token value |
 | `/overview` | None | Current-session count, usage/spend totals, runtime totals, coverage |
 | `/sessions` | `runtime`, `client`, `model`, `state`, `start`, `end`, `profile`, `limit`, `cursor` | All discovered session summaries by default; state can be `active` or `inactive_unknown` |
 | `/sessions/{session_id}` | `view=summary` (default), `executions`, `tools`, `subagents`; `profile`; detail collections support `limit`, `cursor` | One session plus selected detail; summary rejects paging parameters |
@@ -84,7 +117,7 @@ marked required. Unknown, repeated, empty, oversized, or invalid parameters retu
 | `/models` | `view=models` (default), `model_days`, `pace`; `model`, `runtime`, `start`, `end`, `window`, paging as applicable | Model usage scoped by runtime and reasoning effort |
 | `/spend` | `view=days` (default), `months`, `sessions`; `start`, `end`, `profile`, paging | Spend buckets or contributing sessions; sessions requires both date bounds |
 | `/capabilities` | `type=all` (default), `tool`, `mcp`, `skill`, `plugin`; `runtime`, paging | Inventory/configuration and observed use; plugin membership references |
-| `/git` | `range`, `view=summary` (default), `days`, `repositories`, `branches`, `models`; paging | Locally observed push statistics and estimated model attribution |
+| `/git` | `profile`, `range`, `view=summary` (default), `days`, `repositories`, `branches`, `models`; paging | Locally observed push statistics and estimated model attribution |
 | `/work` | `period`, `runtime`, `view`, `profile`, view-specific drilldown filters, paging as applicable | Work Insights analytics and classified-session drilldowns |
 | `/work/status` | `profile` | Allowlisted classifier settings and operational/setup state |
 | `/subagents` | `view=roles` (default), `runtimes`, `models`, `model_runtimes`, `depths`, `kinds`, `inventory`, `role_days`, `model_days`; `runtime`, `profile`, paging | Child-run inventory and aggregates |
@@ -287,10 +320,14 @@ by that model; use supplied provenance and coverage and retain unknowns.
 
 ## Labels and missing evidence
 
-`profile=default` is the normal projection. `profile=local_labels` opts into local
-labels on supported resources. Git repository and branch labels are included by
-default because they are core Git dimensions. Unsafe labels are null. Opaque IDs
-remain the join keys when names are redacted.
+`profile=default` omits or aliases optional local labels. To request readable
+labels, the operator must set `api_v1.labels.allow_local_labels` to true and the
+client must send `profile=local_labels`. This applies to Git repository/branch
+names as well as supported session, spend, subagent and Work views. A disallowed
+profile returns 403 before source data is read. Permitted labels are sanitized;
+unsafe values are null and source filesystem paths are never exposed. Opaque IDs
+remain stable join keys in both profiles. Changing policy clears retained pages
+and caches; a client must restart an expired scan.
 
 `null` or missing evidence is not a measured zero. For example, unavailable cost,
 unsupported reasoning counts, and absent timing must not become zero spend,
@@ -416,7 +453,7 @@ compatibility error shapes.
 |---|---|
 | `400 invalid_argument` | Correct a parameter, combination, or cursor binding |
 | `400 invalid_checkpoint` | Supply an unmodified valid checkpoint |
-| `401` | Read the owner token file again and authenticate |
+| `401` | Reread the configured dedicated token and authenticate |
 | `403` | Use an allowed local Host/Origin |
 | `404 resource_not_found` | Treat the requested resource as absent |
 | `409 stale_cursor` | Restart the affected collection |

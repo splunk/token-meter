@@ -2,8 +2,10 @@
 """Collect Token Meter's local API into a JSON Lines stream."""
 
 import argparse
+import importlib.util
 import json
 import os
+import re
 from pathlib import Path
 from datetime import datetime, timezone
 import fcntl
@@ -16,7 +18,7 @@ from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_ope
 
 BASE = "http://127.0.0.1:8722/api/v1/"
 RESOURCES = {
-    "overview": {}, "usage": {}, "models": {}, "model_days": {"view": "model_days"},
+    "api_settings": {}, "overview": {}, "usage": {}, "models": {}, "model_days": {"view": "model_days"},
     "spend": {}, "capabilities": {}, "git": {}, "git_days": {"view": "days"},
     "git_repositories": {"view": "repositories"}, "git_branches": {"view": "branches"},
     "work": {}, "subagents": {"view": "inventory"}, "goals": {},
@@ -26,7 +28,7 @@ for _view in ('models', 'right_sizing', 'suggestions', 'trend', 'sessions', 'bre
               'effort_by_model', 'pushback_trend', 'agent_trend'):
     RESOURCES['work_' + _view] = {'view': _view, 'period': '6'}
 RESOURCES['work_status'] = {}
-ROUTES = {'model_days': 'models', **{name: 'git' for name in RESOURCES if name.startswith('git_')},
+ROUTES = {'api_settings': 'settings', 'model_days': 'models', **{name: 'git' for name in RESOURCES if name.startswith('git_')},
           **{name: 'work' for name in RESOURCES if name.startswith('work_')}, 'work_status': 'work/status'}
 
 
@@ -43,11 +45,25 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
+def listener_owned():
+    # Reuse the same checked-in, stdlib-only platform helper as native launchers.
+    path = Path(__file__).resolve().parents[1] / 'token_meter/platforms/listener_owner.py'
+    try:
+        spec = importlib.util.spec_from_file_location('token_meter_example_listener', path)
+        checker = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(checker)
+        return checker.listener_owned_by_current_user('127.0.0.1', 8722)
+    except (OSError, ImportError, AttributeError):
+        return None
+
+
 def client(token):
     opener = build_opener(ProxyHandler({}), NoRedirect())
 
     def get(resource, **params):
         url = BASE + resource + ("?" + urlencode(params) if params else "")
+        if listener_owned() is not True:
+            raise ValueError('Cannot verify that the Token Meter listener belongs to this user.')
         with opener.open(Request(url, headers={"Authorization": "Bearer " + token}, method="GET"), timeout=30) as response:
             return json.load(response)
     return get
@@ -172,13 +188,46 @@ def collect(stream, get, on_record=None):
     return failures
 
 
+
+def dedicated_token_file(path):
+    token = Path(path).read_text().strip()
+    if (not re.fullmatch(r'[A-Za-z0-9_-]{32,128}', token)
+            or (os.name != 'nt' and Path(path).stat().st_mode & 0o077)):
+        raise ValueError('Use a valid dedicated token in a private token file.')
+    return token
+
+
+def configured_token(settings_file):
+    """Read the dedicated opt-in credential; never use the dashboard owner token."""
+    try:
+        stored = json.loads(Path(settings_file).read_text())
+        if not isinstance(stored, dict) or not isinstance(stored.get('api_v1'), dict):
+            raise ValueError()
+        config = stored['api_v1']
+        token = config.get('token')
+        if config.get('enabled') is not True or not isinstance(token, str) or not re.fullmatch(r'[A-Za-z0-9_-]{32,128}', token):
+            raise ValueError()
+        if os.name != 'nt' and Path(settings_file).stat().st_mode & 0o077:
+            raise ValueError()
+        return token
+    except (KeyError, TypeError, ValueError):
+        raise ValueError('Enable API v1 with a dedicated token in private settings before connecting.') from None
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", required=True, type=Path)
-    parser.add_argument("--token-file", type=Path, default=Path.home()/".token-meter/api-token")
+    parser.add_argument("--settings-file", type=Path, default=Path(os.environ.get('TOKEN_METER_SETTINGS', str(Path.home()/'.token-meter/settings.json'))))
+    parser.add_argument("--token-file", type=Path, help="Explicit dedicated-token file override; never the dashboard owner token")
+    parser.add_argument("--local-labels", action="store_true", help="Request labels where permitted by the API configuration")
     args = parser.parse_args()
     try:
-        get = client(args.token_file.read_text().strip())
+        token = dedicated_token_file(args.token_file) if args.token_file else configured_token(args.settings_file)
+        request = client(token)
+        def get(resource, **params):
+            if args.local_labels and resource in ('git', 'work', 'work/status', 'spend', 'subagents'):
+                params['profile'] = 'local_labels'
+            return request(resource, **params)
         os.umask(0o077)
         args.output.parent.mkdir(parents=True, exist_ok=True)
         if args.output.suffix != ".jsonl":

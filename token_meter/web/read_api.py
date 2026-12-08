@@ -29,6 +29,8 @@ AGENT_ATTENTION_CODES = frozenset((
 ))
 HTTP_ERRORS = {
     "invalid_argument": "The request contains an invalid parameter.",
+    "unauthorized": "Unauthorized.",
+    "profile_not_allowed": "Local labels are disabled by the API configuration.",
     "invalid_checkpoint": "The session checkpoint is invalid.",
     "stale_cursor": "The result changed. Restart pagination.",
     "cursor_expired": "The session checkpoint expired. Take a new snapshot.",
@@ -183,6 +185,7 @@ class ReadAPI:
         self.work_status = work_status
         self.work_revision = work_revision
         self.git_context = git_context
+        self.settings = lambda: {'enabled': False, 'token_configured': False, 'labels': {'allow_local_labels': False}, 'default_profile': 'default', 'allowed_profiles': ['default']}
         self.session_pages = SnapshotPages()
         self.work_cache = OrderedDict()
         self.work_lock = threading.RLock()
@@ -232,6 +235,16 @@ class ReadAPI:
         return status, encode(error_body(code)), {"Retry-After": "3"} if status == 503 else {}
 
     def _resource(self, name, path, query):
+        if name == 'settings':
+            return {**self.settings(), 'limits': {
+                'default_page_items': 20, 'max_page_items': 100, 'max_page_response_bytes': PAGE_BYTES,
+                'schema_max_response_bytes': SCHEMA_BYTES,
+                'session_snapshot_ttl_seconds': self.session_pages.ttl,
+                'session_snapshot_capacity': self.session_pages.capacity,
+                'session_snapshot_max_bytes': self.session_pages.max_bytes,
+                'session_change_max_entries': self.feed.max_changes,
+                'session_change_retention_seconds': self.feed.retention},
+                'polling': {'recommended_interval_seconds': 30}}
         if name == "schema":
             return {"limits": {"max_page_items": 100, "max_response_bytes": SCHEMA_BYTES,
                                "max_page_response_bytes": PAGE_BYTES,
@@ -256,7 +269,7 @@ class ReadAPI:
                         **read_contracts.envelope_fields(),
                     }},
                     "errors": {
-                        "400": ["invalid_argument", "invalid_checkpoint"], "401": "unauthorized", "403": "forbidden_origin",
+                        "400": ["invalid_argument", "invalid_checkpoint"], "401": "unauthorized", "403": ["forbidden_origin", "profile_not_allowed"],
                         "404": "resource_not_found", "409": "stale_cursor", "410": "cursor_expired",
                         "413": "response_too_large", "500": "internal_error",
                         "503": ["source_unavailable", "session_inventory_loading", "feed_schema_unsupported"],
@@ -589,13 +602,13 @@ class ReadAPI:
             dates = [r['day'] for r in all_days]
             result['_observed_extent'] = {'first_bucket': dates[0], 'last_bucket': dates[-1]} if dates else None
         elif view == "repositories":
-            rows = [dict(public.git_breakdown(row, labels=True),
+            rows = [dict(public.git_breakdown(row, labels=query.get('profile') == 'local_labels'),
                          repository_id=self.feed.public_id("tm_r", row.get("project")))
                     for row in original.get("project_rows") or ()]
             result.update(_collection("git", rows, query, "repositories"))
         elif view == "branches":
             branches = original.get("branches") or {}
-            rows = [dict(public.git_breakdown(row, branch=True, labels=True),
+            rows = [dict(public.git_breakdown(row, branch=True, labels=query.get('profile') == 'local_labels'),
                          repository_id=self.feed.public_id("tm_r", row.get("project")),
                          branch_id=self.feed.public_id("tm_b", row.get("project"), row.get("branch")))
                     for row in branches.get("rows") or ()]

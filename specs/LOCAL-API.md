@@ -14,24 +14,33 @@ summaries and bounded session projections. Responses omit prompts, replies,
 reasoning text, raw provider IDs, filesystem paths, credentials, tool arguments,
 and tool results.
 
-## Connection and authentication
+## Connection, configuration and authentication
 
-| Item | Value |
-|---|---|
-| Base URL | `http://127.0.0.1:8722` (Token Meter binds to loopback only) |
-| Host header | must be `127.0.0.1:8722` or `localhost:8722`, otherwise 403. This applies to every Token Meter route, not only `/api/v1/*`, so a port-forward or a custom `TOKEN_METER_URL` that sends another host name is refused |
-| Origin header | if present, must be a loopback origin, otherwise 403 |
-| Token | `~/.token-meter/api-token`: created on first server start with mode `0600`, reused across restarts, updates, and reinstalls |
-| Auth header | `Authorization: Bearer <token>` is required on read API routes. The dashboard action token is accepted for protected dashboard actions only together with the owner's session cookie. `/health`, static dashboard assets, and `/auth` are public |
-| Client name | optional `X-Token-Meter-Client: <name>` (≤40 chars `[A-Za-z0-9._ -]`); shown as "Set by" on discounts; anything else shows "Another tool" |
-| Body | `Content-Type: application/json`, 1–8,192 bytes |
+API v1 is off by default. Configure `api_v1.enabled`, a dedicated `api_v1.token`,
+and `api_v1.labels.allow_local_labels` in Token Meter's settings. See
+[API v1 configuration](API-V1.md#configuration-and-authentication) for the exact
+block, private file permissions, validation and migration behavior.
 
-The token never appears in any GET payload, `/state`, `/health`, `/menubar`, MCP
-output, or log. `POST /api/v1/api-token/rotate` (or **Issue a new token** on the
-Spend page) replaces it immediately; callers should re-read the file after a 401.
-A client reading this file must run as the same user, because the file is readable
-only by that user. Browser-based clients must also satisfy the browser's
-same-origin rules.
+The listener remains `http://127.0.0.1:8722`; Host must match it and Origin, when
+present, must be loopback. This applies to every Token Meter route and blocks DNS
+rebinding; a port-forward or custom `TOKEN_METER_URL` with a different Host is
+refused. API GETs require the configured dedicated Bearer token.
+It is read-only and cannot authenticate the dashboard or authorize management
+writes. `~/.token-meter/api-token` remains the separate dashboard/native owner
+credential. Neither token appears in API responses or errors.
+
+`GET /api/v1/settings` reports effective non-secret API settings and limits.
+Owner-only `GET`/`POST /settings/api-v1` can inspect/update configuration even while
+the API is off; writes require owner credentials and the dashboard action token.
+All `/api/v1/*` routes are unavailable with 404 while disabled. No feed worker or
+database is started until configured opt-in. Settings changes take effect through
+existing application lifecycle events and request checks, without a new poller.
+
+The dashboard uses `/settings/api-cost-discounts`, `/settings/api-budgets` and
+`/settings/api-token/rotate` owner aliases independently of API enablement.
+Compatibility API management POSTs below keep their owner authorization when
+enabled; the dedicated read credential cannot perform them. Optional
+`X-Token-Meter-Client` identifies an owner management caller in discount metadata.
 
 ## Endpoints
 
@@ -60,7 +69,7 @@ and limits. Add `/api/v1` before each path below.
 | `/usage`, `/models` | Aggregate runtime, model, or model-day evidence, including model workload medians and coverage counters for Efficiency metrics. Use `view=model_days` for daily trends and `view=pace` for matched workload comparisons. |
 | `/spend` | Day or month aggregates, or sessions contributing cost between the requested dates. |
 | `/capabilities` | Skills, plugin packs with observed member evidence, MCP servers, and tools. Configured, advertised, and observed use are distinct. |
-| `/git` | Totals, days, repositories, branches, or model attribution from locally observed pushes. Repository and branch label fields are included by default; unsafe values are `null`. Repository labels are basenames, not filesystem paths. |
+| `/git` | Totals, days, repositories, branches, or model attribution from locally observed pushes. Repository and branch labels require configured permission and `profile=local_labels`; unsafe values are `null`. Repository labels are basenames, not filesystem paths. |
 | `/subagents` | Child-run inventory and role, model, or runtime aggregates where adapters report them. Inventory rows include token/cost availability, work time, attempts, retries, tool calls, activity time, and bounded attention codes; `inventory_count` and `inventory_truncated` describe source coverage. |
 | `/work` | Summary, model, right-sizing, suggestion, trend, or bounded session evidence from Work insights. |
 | `/goals` | Goal measurements and progress. Use `goal` and optional `period_start` to read a trend and check-in. |
@@ -102,10 +111,11 @@ their row keys, so redacted model labels remain distinct and can be joined.
 The schema also lists the
 allowlisted subagent attention codes. Time filters on session lists use UTC. Spend
 and model-day buckets follow the local calendar used by the dashboard.
-`profile=local_labels` opts into labels on supported non-Git resources. Git
-`project` and `branch` label fields are included by default because they are
-core dimensions of the local Git dashboard; unsafe values are `null`. Labels
-belong on the local client.
+Optional local labels require both `api_v1.labels.allow_local_labels: true` and
+`profile=local_labels`, including Git `project` and `branch` fields. Default
+responses omit/alias those labels, and unsafe values remain `null`. Stable opaque
+IDs remain available for joins. Configuration permission is a server policy;
+clients cannot override it by changing the profile.
 
 Start synchronization by consuming every page of the unfiltered
 `GET /api/v1/sessions` snapshot. The last page supplies `checkpoint` once

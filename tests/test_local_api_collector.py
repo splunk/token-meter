@@ -63,7 +63,8 @@ class LocalApiCollectorTests(unittest.TestCase):
             output.write_text("", encoding="utf-8")
             output.chmod(0o644)
             token_file = Path(directory) / "api-token"
-            token_file.write_text("local-test-token", encoding="utf-8")
+            token_file.write_text("d" * 43, encoding="utf-8")
+            token_file.chmod(0o600)
             original_umask = os.umask(0)
             os.umask(original_umask)
             try:
@@ -233,3 +234,128 @@ class LocalApiCollectorTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DedicatedApiClientConfigurationTests(unittest.TestCase):
+    def test_reads_only_explicit_dedicated_configured_credential(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'settings.json'
+            token = 'd' * 43
+            path.write_text(json.dumps({'api_v1': {'enabled': True, 'token': token}}))
+            path.chmod(0o600)
+            self.assertEqual(collect_local_api.configured_token(path), token)
+            path.write_text(json.dumps({'other': 'owner-token-is-not-a-fallback'}))
+            with self.assertRaises(ValueError):
+                collect_local_api.configured_token(path)
+
+    def test_disabled_or_unconfigured_api_does_not_supply_credentials(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'settings.json'
+            for config in ({'enabled': False, 'token': 'd' * 43}, {'enabled': True}, {}):
+                path.write_text(json.dumps({'api_v1': config}))
+                path.chmod(0o600)
+                with self.assertRaises(ValueError):
+                    collect_local_api.configured_token(path)
+
+
+class ApiClientListenerOwnershipTests(unittest.TestCase):
+    def test_ambiguous_or_other_user_listener_never_receives_bearer(self):
+        for owned in (False, None):
+            with self.subTest(owned=owned), patch.object(collect_local_api, 'listener_owned', return_value=owned), \
+                    patch.object(collect_local_api, 'build_opener') as opener:
+                with self.assertRaises(ValueError):
+                    collect_local_api.client('d' * 43)('overview')
+                opener.return_value.open.assert_not_called()
+
+    def test_verified_listener_precedes_request_creation(self):
+        import io
+        with patch.object(collect_local_api, 'listener_owned', return_value=True) as check, \
+                patch.object(collect_local_api, 'build_opener') as opener:
+            opener.return_value.open.return_value.__enter__.return_value = io.BytesIO(b'{}')
+            self.assertEqual(collect_local_api.client('d' * 43)('overview'), {})
+            check.assert_called_once_with()
+            opener.assert_called_once()
+
+
+class DedicatedTokenFileTests(unittest.TestCase):
+    def test_explicit_token_file_has_the_same_private_valid_credential_requirement(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'token'
+            path.write_text('d' * 43)
+            path.chmod(0o600)
+            self.assertEqual(collect_local_api.dedicated_token_file(path), 'd' * 43)
+            if os.name != 'nt':
+                path.chmod(0o644)
+                with self.assertRaises(ValueError):
+                    collect_local_api.dedicated_token_file(path)
+            path.chmod(0o600)
+            path.write_text('invalid')
+            with self.assertRaises(ValueError):
+                collect_local_api.dedicated_token_file(path)
+
+
+class ApiClientRequestBoundaryTests(unittest.TestCase):
+    def test_replacement_listener_between_pages_never_receives_cached_bearer(self):
+        import contextlib
+        import io
+        opener = unittest.mock.Mock()
+        opener.open.side_effect = lambda *args, **kwargs: contextlib.closing(io.BytesIO(b'{}'))
+        with patch.object(collect_local_api, 'listener_owned', side_effect=[True, False]) as ownership, \
+                patch.object(collect_local_api, 'build_opener', return_value=opener):
+            get = collect_local_api.client('d' * 43)
+            self.assertEqual(get('sessions'), {})
+            with self.assertRaises(ValueError):
+                get('sessions', cursor='next-page')
+        self.assertEqual(opener.open.call_count, 1)
+        self.assertEqual(ownership.call_count, 2)
+
+    def test_replacement_listener_before_retry_never_receives_cached_bearer(self):
+        import contextlib
+        import io
+        from urllib.error import URLError
+        opener = unittest.mock.Mock()
+        opener.open.side_effect = [URLError('synthetic temporary failure'), contextlib.closing(io.BytesIO(b'{}'))]
+        with patch.object(collect_local_api, 'listener_owned', side_effect=[True, False]) as ownership, \
+                patch.object(collect_local_api, 'build_opener', return_value=opener), \
+                patch.object(collect_local_api.time, 'sleep'):
+            get = collect_local_api.client('d' * 43)
+            with self.assertRaises(ValueError):
+                collect_local_api.retry_get(get, 'sessions')
+        self.assertEqual(opener.open.call_count, 1)
+        self.assertEqual(ownership.call_count, 2)
+
+
+class ApiClientMalformedConfigurationTests(unittest.TestCase):
+    def test_nonobject_root_and_api_block_have_sanitized_configuration_refusal(self):
+        marker = 'private-config-fixture-value'
+        shapes = [[], None, marker, True, 7]
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'settings.json'
+            for shape in [*shapes, *({'api_v1': value} for value in shapes)]:
+                with self.subTest(shape_type=type(shape).__name__):
+                    path.write_text(json.dumps(shape))
+                    path.chmod(0o600)
+                    with self.assertRaises(ValueError) as error:
+                        collect_local_api.configured_token(path)
+                    self.assertIn('Enable API v1', str(error.exception))
+                    self.assertNotIn(marker, str(error.exception))
+
+    def test_cli_handles_malformed_block_before_client_or_output_creation(self):
+        import contextlib
+        import io
+        with tempfile.TemporaryDirectory() as directory:
+            settings = Path(directory) / 'settings.json'
+            output = Path(directory) / 'output.jsonl'
+            settings.write_text(json.dumps({'api_v1': ['private-config-fixture-value']}))
+            settings.chmod(0o600)
+            stderr = io.StringIO()
+            with patch.object(sys, 'argv', ['client', '--settings-file', str(settings), '--output', str(output)]), \
+                    patch.object(collect_local_api, 'client') as client, contextlib.redirect_stderr(stderr):
+                with self.assertRaises(SystemExit) as error:
+                    collect_local_api.main()
+            self.assertEqual(error.exception.code, 1)
+            self.assertIn('Enable API v1', stderr.getvalue())
+            self.assertNotIn('private-config-fixture-value', stderr.getvalue())
+            self.assertNotIn('Traceback', stderr.getvalue())
+            client.assert_not_called()
+            self.assertFalse(output.exists())

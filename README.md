@@ -139,7 +139,7 @@ projection based on active days. Paying a negotiated rate? Add a **discount**
 (per provider, billing channel, and date range) next to the budget, and every
 cost shows what you actually pay, with the list price alongside. Tools on the
 same computer can set discounts and budgets through the
-[local API](specs/LOCAL-API.md).
+[opt-in local API](specs/LOCAL-API.md), with a dedicated read token and separate owner authorization for writes.
 
 <p align="center">
   <img src="docs/talk/img/live-spend.jpg" alt="Spend page with monthly trend, budget, and projection" width="900">

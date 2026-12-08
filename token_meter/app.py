@@ -767,7 +767,9 @@ from token_meter.web import (
     read_api as _read_api,
     read_projections as _read_projections,
 )
-from token_meter.web.session_feed import ApiError as _ReadApiError, FeedWorker, SessionFeed
+from token_meter.web.session_feed import ApiError as _ReadApiError, SessionFeed
+from token_meter.web import api_http as _api_http, api_service as _api_service
+from token_meter.app_helpers import api_config as _api_config
 from token_meter.web.server import serve_local
 
 _PLATFORM_SERVICES = platform_services()
@@ -841,7 +843,6 @@ _local_read_feed = SessionFeed(os.path.expanduser(os.environ.get(
     "TOKEN_METER_SESSION_API_STATE",
     os.path.join(os.path.dirname(TOKEN_METER_SETTINGS), "session-api-state.sqlite3"),
 )), confirm_absence=lambda runtime, ids: _read_api_confirm_absence(runtime, ids))
-_local_read_worker = None
 _local_read_discovery = threading.local()
 TOKEN_METER_NOTIFICATIONS = os.path.expanduser(
     os.environ.get("TOKEN_METER_NOTIFICATIONS", "~/.token-meter/notifications.json")
@@ -1026,6 +1027,8 @@ def write_settings_json(path, settings):
     """Atomically write machine-wide settings, dropping keys for removed features."""
     for key in OBSOLETE_SETTINGS_KEYS:
         settings.pop(key, None)
+    if isinstance(settings.get('api_v1'), dict) and settings['api_v1'].get('token'):
+        return _api_config.private_write_json(path, settings)
     atomic_write_text(path, json.dumps(settings, indent=2, ensure_ascii=False) + "\n")
 
 
@@ -8989,8 +8992,8 @@ def cross_session(sources=None, force=False):
     _xsess["agent_groups"] = tuple(agent_groups)
     _xsess["project_model_stats"] = {}
     _xsess["data"], _xsess["at"] = data, now
-    if _local_read_worker is not None and inventory_failures is not None:
-        _local_read_worker.offer(tuple(internal_rows), all_sources, inventory_failures, now)
+    if _local_read_service.worker is not None and inventory_failures is not None:
+        _local_read_service.offer(tuple(internal_rows), all_sources, inventory_failures, now)
     return data
 
 
@@ -10895,6 +10898,7 @@ def watcher():
                     last_sig = sig
                     last_current_refresh = current_now
         now = time.monotonic()
+        _local_read_service.refresh()
         pricing_watch_tick()
         if not pricing_recalculation_running() and cross_session_refresh_due(
                 cross_dirty, membership_changed, now, last_cross_refresh):
@@ -11042,7 +11046,9 @@ def public_health_payload(payload):
     return {key: payload[key] for key in PUBLIC_HEALTH_FIELDS if key in payload}
 
 
-class H(BaseHTTPRequestHandler):
+class H(_api_http.ApiHttpMixin, BaseHTTPRequestHandler):
+    _api_app = sys.modules[__name__]
+
     def handle(self):
         try:
             super().handle()
@@ -11174,134 +11180,8 @@ class H(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def _local_api_allowed(self, *, bearer_only=False):
-        """Gate the local API: exact loopback Host, loopback Origin, then owner auth.
 
-        The Host check blocks DNS rebinding; tokens are the API token (Bearer) or
-        the dashboard's per-process action token with the owner's session cookie.
-        Read resources accept only the bearer token. Sends the refusal itself.
-        """
-        if not self._host_allowed():
-            return False
-        origin = self.headers.get("Origin") or ""
-        if origin and (urlparse(origin).hostname or "") not in ("localhost", "127.0.0.1", "::1"):
-            self._json({"ok": False, "error": "Forbidden."}, 403)
-            return False
-        authorization = self.headers.get("Authorization") or ""
-        scheme, _, credential = authorization.partition(" ")
-        action_token = self.headers.get("X-Token-Meter-Action") or ""
-        if scheme.lower() == "bearer" and api_token_matches(credential.strip()):
-            return True
-        if (not bearer_only and action_token and secrets.compare_digest(
-                action_token.encode("utf-8", "replace"), _ACTION_TOKEN.encode("ascii"))
-                and self._authenticated()):
-            return True
-        self._json({"ok": False, "error": "Unauthorized."}, 401)
-        return False
 
-    def _api_post(self, req_path):
-        if not self._local_api_allowed():
-            return
-        try:
-            length = int(self.headers.get("Content-Length") or 0)
-        except ValueError:
-            length = -1
-        if length > 8192:
-            self._json({"ok": False, "error": "Request too large."}, 413)
-            return
-        if req_path == "/api/v1/api-token/rotate":
-            if length > 0:
-                self.rfile.read(length)
-            # A dashboard tab that rotates the token stays signed in; every other browser is signed out.
-            renew_session = _local_auth.session_cookie_matches(
-                self.headers.get("Cookie") or "", self._server_port(), _read_api_token())
-            try:
-                rotate_api_token()
-            except OSError:
-                self._json({"ok": False, "error": "Token Meter could not rotate the API token."}, 500)
-                return
-            token = _read_api_token() if renew_session else None
-            body = b'{"ok": true}'
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Length", str(len(body)))
-            self.send_header("Cache-Control", "no-store, max-age=0")
-            if token:
-                self.send_header("Set-Cookie", _local_auth.set_cookie_header(self._server_port(), token))
-            self.end_headers()
-            self.wfile.write(body)
-            return
-        if not (self.headers.get("Content-Type") or "").startswith("application/json"):
-            self._json({"ok": False, "error": "JSON request required."}, 415)
-            return
-        if length <= 0:
-            self._json({"ok": False, "error": "Invalid request size."}, 400)
-            return
-        try:
-            payload = json.loads(self.rfile.read(length).decode("utf-8"))
-        except (UnicodeDecodeError, ValueError, RecursionError):
-            self._json({"ok": False, "error": "Invalid JSON."}, 400)
-            return
-        if req_path == "/api/v1/budgets":
-            body, status = budget_api_write(payload)
-            self._json(body, status)
-            return
-        body, status = cost_discount_write(
-            payload, "api",
-            _discounts.normalize_client_name(self.headers.get("X-Token-Meter-Client"), "api"),
-        )
-        self._json(body, status)
-
-    def _api_get(self, parsed):
-        read_resource = _read_api.resource(parsed.path)
-        if not self._local_api_allowed(bearer_only=bool(read_resource)):
-            return
-        legacy_query = {}
-        if not read_resource:
-            try:
-                legacy_query = _read_api.validate_operation_query("GET", parsed.path, parsed.query)
-            except _read_api.ApiError as error:
-                self._json(_read_api.error_body(error.code), error.status)
-                return
-        if read_resource:
-            status, body, headers = _local_read_api.response(
-                parsed.path, parsed.query, self.headers.get("If-None-Match", ""),
-            )
-            self.send_response(status)
-            self.send_header("Content-Type", "application/json")
-            if status != 304:
-                self.send_header("Content-Length", str(len(body)))
-            self.send_header("Cache-Control", "private, no-cache")
-            for key, value in headers.items():
-                self.send_header(key, value)
-            self.end_headers()
-            if body:
-                self.wfile.write(body)
-            return
-        if parsed.path == "/api/v1/budgets":
-            body, status = budget_api_state()
-            self._json(body, status)
-            return
-        if parsed.path == "/api/v1/cost-discounts":
-            payload = cost_discount_settings()
-            payload.update(ok=True, pricing_revision=served_pricing_revision(),
-                           recalculating=pricing_recalculation_running())
-            self._json(payload)
-            return
-        result = resolve_cost_discount(
-            legacy_query.get("price_list", "")[:20],
-            legacy_query.get("channel", "")[:20],
-            legacy_query.get("at"),
-        )
-        if not result.get("ok"):
-            self._json(result, 400)
-            return
-        rule = result.get("rule")
-        self._json({
-            "ok": True, "price_list": result["price_list"], "channel": result["channel"],
-            "at": result["at"], "at_iso": result["at_iso"], "percent": result["percent"],
-            "rule_id": rule["id"] if rule else None, "revision": result["revision"],
-        })
 
     def do_POST(self):
         if not self._host_allowed():
@@ -11309,6 +11189,9 @@ class H(BaseHTTPRequestHandler):
         req_path = urlparse(self.path).path
         if req_path == "/auth":
             self._auth_post()
+            return
+        if req_path in _api_http.OWNER_WRITES:
+            self._api_post(_api_http.OWNER_WRITES[req_path], owner=True)
             return
         if _read_api.operation("POST", req_path):
             self._api_post(req_path)
@@ -11322,7 +11205,7 @@ class H(BaseHTTPRequestHandler):
                             "/git-delivery/clear", "/updates/check", "/updates/install",
                             "/settings/work-insights", "/work-insights/pause",
                             "/work-insights/clear", "/work-insights/setup",
-                            "/goals", "/settings/cost-discounts"):
+                            "/goals", "/settings/cost-discounts", "/settings/api-v1"):
             self.send_error(404)
             return
         origin = self.headers.get("Origin") or ""
@@ -11355,6 +11238,12 @@ class H(BaseHTTPRequestHandler):
         except (UnicodeDecodeError, ValueError, RecursionError):
             self._send(json.dumps({"ok": False, "error": "Invalid JSON."}),
                        "application/json", status=400)
+            return
+        if req_path == "/settings/api-v1":
+            result = _api_config.update(payload, TOKEN_METER_SETTINGS, owner_token=_read_api_token() or '',
+                lock=_settings_file_lock, writer=write_settings_json)
+            _local_read_service.refresh()
+            self._json(result, 200 if result['ok'] else 400)
             return
         if req_path == "/settings/cost-discounts":
             body, status = cost_discount_write(payload, "dashboard", "Settings")
@@ -11608,6 +11497,12 @@ class H(BaseHTTPRequestHandler):
                 payload = public_health_payload(payload)
             self._send(json.dumps(payload), "application/json", status=status)
             return
+        if req_path.startswith('/api/v1/'):
+            self._api_get(parsed)
+            return
+        if req_path in _api_http.OWNER_READS:
+            self._api_get(parsed._replace(path=_api_http.OWNER_READS[req_path]), owner=True)
+            return
         if req_path in ("/performance", "/performance.html") or is_dashboard_page_path(req_path):
             if not self._authenticated():
                 self._send_locked_page()
@@ -11615,6 +11510,9 @@ class H(BaseHTTPRequestHandler):
         elif not dashboard_asset_path(req_path) and req_path != "/events":
             if not self._require_auth():
                 return
+        if req_path == '/settings/api-v1':
+            self._json(_local_read_service.public_settings())
+            return
         if req_path in ("/performance", "/performance.html"):
             path = performance_page_path()
             if path:
@@ -11911,11 +11809,20 @@ _local_read_api = _read_api.ReadAPI(
     spend_sessions=lambda start, end, cross: spend_logs_state(start, end, cross=cross),
 )
 
+def _new_local_api_service():
+    return _api_service.ApiService(
+        settings=lambda: _api_config.load_api_config(TOKEN_METER_SETTINGS, _read_api_token() or ''),
+        feed=lambda: _local_read_feed, api=lambda: _local_read_api)
+
+
+_local_read_service = _new_local_api_service()
+_local_read_api.settings = lambda: _local_read_service.public_settings(refresh=False)
+
+
 def main():
     """Run the local HTTP application and its background services."""
     global _matched_pace_persist, _parallel_index_enabled, _notification_persist
-    global _local_read_worker
-    _local_read_worker = FeedWorker(_local_read_feed)
+    _local_read_service.refresh()
     _matched_pace_persist = True
     _notification_persist = True
     _parallel_index_enabled = True
@@ -11931,8 +11838,7 @@ def main():
         handler_class=H,
         server_class=TokenMeterHTTPServer,
         port=PORT,
-        background=(watcher, software_update_watcher, git_delivery_watcher, work_insights_watcher,
-                    _local_read_worker.run),
+        background=(watcher, software_update_watcher, git_delivery_watcher, work_insights_watcher),
     )
 
 

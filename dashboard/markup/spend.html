@@ -112,7 +112,7 @@
      </details>
      <details class=discountMore>
       <summary>Let other tools set discounts</summary>
-      <p>A tool on this computer, such as your company's contract or billing sync, can read and change discounts through Token Meter's local API at <code>/api/v1/cost-discounts</code>, using the token in <code>~/.token-meter/api-token</code>. Its changes appear in the table with the tool's name.</p>
+      <p>A tool on this computer, such as your company's contract or billing sync, can read and change discounts through Token Meter's local API at <code>/api/v1/cost-discounts</code>, when API v1 is enabled, using the separate owner credential in <code>~/.token-meter/api-token</code> for writes. The configured API client token permits reads only. Its changes appear in the table with the tool's name.</p>
       <button class=tbtn type=button id=discount-rotate>Issue a new token</button>
      </details>
     </section>

@@ -178,6 +178,11 @@ class SessionFeedTests(unittest.TestCase):
 class ReadApiHttpTests(LocalApiHttpBase):
     def setUp(self):
         super().setUp()
+        import json
+        self.client_token = 'c' * 43
+        self.settings.write_text(json.dumps({'api_v1': {'enabled': True, 'token': self.client_token,
+            'labels': {'allow_local_labels': True}}}))
+        self.settings.chmod(0o600)
         self.feed = SessionFeed(self.tmp / "feed.sqlite3")
         self.addCleanup(self.feed.close)
         source = observed()
@@ -221,6 +226,10 @@ class ReadApiHttpTests(LocalApiHttpBase):
         patcher = mock.patch.object(meter, "_local_read_api", self.api)
         patcher.start()
         self.addCleanup(patcher.stop)
+
+    def request(self, method, path, *args, **kwargs):
+        kwargs.setdefault('bearer', self.client_token)
+        return super().request(method, path, *args, **kwargs)
 
     def test_same_listener_auth_method_and_privacy(self):
         endpoint = "/api/v1/capabilities"
@@ -514,7 +523,7 @@ class ReadApiHttpTests(LocalApiHttpBase):
         conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
         self.addCleanup(conn.close)
         conn.request("GET", path, headers={
-            "Authorization": "Bearer " + self.token, "If-None-Match": '"' + original["revision"] + '"',
+            "Authorization": "Bearer " + self.client_token, "If-None-Match": '"' + original["revision"] + '"',
         })
         response = conn.getresponse()
         self.assertEqual((response.status, response.read()), (304, b""))
@@ -577,10 +586,10 @@ class ReadApiHttpTests(LocalApiHttpBase):
             "project_rows": [{"project": "/private/" + account_id, "changed_lines": 1}],
             "branches": {"rows": [{"project": "/private/repo", "branch": branch_id}], "available": True},
         }
-        status, repositories, text = self.request("GET", "/api/v1/git?view=repositories")
+        status, repositories, text = self.request("GET", "/api/v1/git?view=repositories&profile=local_labels")
         self.assertEqual(status, 200)
         self.assertIsNone(repositories["repositories"][0]["project"])
-        status, branches, branch_text = self.request("GET", "/api/v1/git?view=branches")
+        status, branches, branch_text = self.request("GET", "/api/v1/git?view=branches&profile=local_labels")
         self.assertEqual(status, 200)
         self.assertIsNone(branches["branches"][0]["branch"])
         self.assertNotIn(account_id, text)
