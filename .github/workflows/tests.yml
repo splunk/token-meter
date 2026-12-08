@@ -67,6 +67,7 @@ jobs:
           tests.contracts.test_agent_workflow tests.contracts.test_architecture_guards
           tests.contracts.test_compat tests.contracts.test_contracts tests.contracts.test_design_system
           tests.contracts.test_kiro_extension_budget tests.contracts.test_model_pricing
+          tests.contracts.test_local_api_schema
           tests.contracts.test_path_cache tests.contracts.test_platform_services
           tests.contracts.test_public_projections tests.contracts.test_quota_privacy
           tests.contracts.test_quota_registry tests.contracts.test_runtime_catalog

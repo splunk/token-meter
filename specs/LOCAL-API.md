@@ -1,15 +1,18 @@
-# Local API for Tools
+# Local API for Clients
 
-Token Meter exposes a small, versioned HTTP API so that other tools on the same
-computer can manage **discounts** and **monthly budgets**. Examples are a
-company contract-sync agent, a provisioning script, or a device-management job.
-Everything here can also be done by hand on the Spend page. For how discounts
-are applied to costs, see
-[Cost estimates and budgets](COST_AND_BUDGETS.md#discounts-show-what-you-actually-pay).
+See [API v1 reference](API-V1.md) for analytics endpoints, typed records, joins, snapshot metadata, and synchronization. This page also documents compatibility budget and discount writes.
 
-The API is local-only. It never reads prompts, responses, traces, or session
-content, and it cannot change anything except discounts, Claude app billing
-channels, and budgets.
+Token Meter exposes a versioned HTTP API on the dashboard’s existing loopback
+listener. Local clients can read usage, session summaries, model and capability
+use, Git delivery, Work insights, goals, and pricing to build custom dashboards,
+extend UI workflows, integrate local applications, or analyze the available data.
+Clients can also manage discounts and monthly budgets through the documented
+write operations.
+
+The new analytics routes accept only read requests. They reuse dashboard
+summaries and bounded session projections. Responses omit prompts, replies,
+reasoning text, raw provider IDs, filesystem paths, credentials, tool arguments,
+and tool results.
 
 ## Connection and authentication
 
@@ -19,14 +22,16 @@ channels, and budgets.
 | Host header | must be `127.0.0.1:8722` or `localhost:8722`, otherwise 403. This applies to every Token Meter route, not only `/api/v1/*`, so a port-forward or a custom `TOKEN_METER_URL` that sends another host name is refused |
 | Origin header | if present, must be a loopback origin, otherwise 403 |
 | Token | `~/.token-meter/api-token`: created on first server start with mode `0600`, reused across restarts, updates, and reinstalls |
-| Auth header | `Authorization: Bearer <token>`. The same token is required on every data route, not only `/api/v1/*`; only a readiness-only `/health`, static dashboard assets, and `/auth` are public. The dashboard's action token is accepted only together with the browser's owner session cookie |
+| Auth header | `Authorization: Bearer <token>` is required on read API routes. The dashboard action token is accepted for protected dashboard actions only together with the owner's session cookie. `/health`, static dashboard assets, and `/auth` are public |
 | Client name | optional `X-Token-Meter-Client: <name>` (≤40 chars `[A-Za-z0-9._ -]`); shown as "Set by" on discounts; anything else shows "Another tool" |
 | Body | `Content-Type: application/json`, 1–8,192 bytes |
 
 The token never appears in any GET payload, `/state`, `/health`, `/menubar`, MCP
 output, or log. `POST /api/v1/api-token/rotate` (or **Issue a new token** on the
 Spend page) replaces it immediately; callers should re-read the file after a 401.
-A tool must run as the same user, because the file is readable only by that user.
+A client reading this file must run as the same user, because the file is readable
+only by that user. Browser-based clients must also satisfy the browser's
+same-origin rules.
 
 ## Endpoints
 
@@ -39,6 +44,96 @@ A tool must run as the same user, because the file is readable only by that user
 | `POST` | `/api/v1/budgets` | Partial budget update |
 | `POST` | `/api/v1/api-token/rotate` | Replace the API token |
 | `GET` | `/health` | Readiness, including `pricing_revision` and `pricing_recalculating` |
+
+## Read usage and session evidence
+
+Request `GET /api/v1/schema` for supported routes, query parameters, profiles,
+and limits. Add `/api/v1` before each path below.
+
+| GET path | Evidence |
+|---|---|
+| `/overview` | Current-session count, total spend and usage, runtime totals, coverage |
+| `/sessions` | Paginated discovered session summaries; defaults to all observed sessions. Filter by runtime, client, model, state, or UTC activity time. |
+| `/sessions/{session_id}` | One session and context estimates. Use `view=executions`, `tools`, or `subagents` for paginated detail. |
+| `/sessions/compare?ids=…` | Compare two to four comma-separated API session IDs. |
+| `/sessions/changes?after=…` | Coalesced session upserts and removals. |
+| `/usage`, `/models` | Aggregate runtime, model, or model-day evidence, including model workload medians and coverage counters for Efficiency metrics. Use `view=model_days` for daily trends and `view=pace` for matched workload comparisons. |
+| `/spend` | Day or month aggregates, or sessions contributing cost between the requested dates. |
+| `/capabilities` | Skills, plugin packs with observed member evidence, MCP servers, and tools. Configured, advertised, and observed use are distinct. |
+| `/git` | Totals, days, repositories, branches, or model attribution from locally observed pushes. Repository and branch label fields are included by default; unsafe values are `null`. Repository labels are basenames, not filesystem paths. |
+| `/subagents` | Child-run inventory and role, model, or runtime aggregates where adapters report them. Inventory rows include token/cost availability, work time, attempts, retries, tool calls, activity time, and bounded attention codes; `inventory_count` and `inventory_truncated` describe source coverage. |
+| `/work` | Summary, model, right-sizing, suggestion, trend, or bounded session evidence from Work insights. |
+| `/goals` | Goal measurements and progress. Use `goal` and optional `period_start` to read a trend and check-in. |
+| `/pricing` | Effective model price catalog. |
+| `/runtime-status` | Discovery and pricing readiness plus cached provider quotas. |
+
+Successful analytics responses include `api_version`, `dataset`, `data_scope`, `as_of`,
+`revision`, and `coverage`. Collection routes return a continuation in
+`page.next_cursor`. Keep filters and page size identical while paging.
+A `409 stale_cursor` means evidence moved and the caller should restart that
+collection. Session inventories instead pin their pages for five minutes; an expired scan returns `410 cursor_expired`. Most resources return an ETag. Send it with `If-None-Match` to get
+HTTP 304 when the selected data is unchanged. The session change feed uses a
+checkpoint instead. Collection pages default to 20 rows and are capped at 100
+rows and 60 KiB per response. The schema catalog is capped at 128 KiB; its
+`limits` reports both response caps.
+
+`GET /api/v1/schema` is the running server's contract. Its `operations` entries
+describe each supported API method and path, authentication, typed query and path
+parameters, view-specific parameter applicability, response dataset references,
+conditional-read behavior, and request body contracts for budget and discount writes
+plus optional bodyless token rotation. Detail paging parameters list the views where
+they apply; the summary view does not accept `limit` or `cursor`.
+`response_by_view`
+lists the datasets selected by a detail view. Each dataset declares its grain,
+stable key fields, dimensions, typed non-measure fields, measure names, parent
+relationships, and update policy. A dataset can reference a shared `measure_set`;
+resolve its names through `measure_sets`, then use `measure_catalog` for each
+measure's type, unit, nullability, meaning, and aggregation rule. Do not sum
+non-additive medians or rates. `derived_measures.efficiency` describes how to
+recreate Output / $, Reasoning ratio, Context load, and Cache hit ratio from
+model and model-day numerators, denominators, availability, and coverage. The
+`/git` repository and branch views return readable `project` and `branch` labels
+when safe; a label that contains a recognized secret, account ID, or resource ID
+is `null`. `repository_id` and `branch_id` remain opaque join keys; source
+filesystem paths and commit identifiers are not returned. Model views keep an
+opaque `model_id` when the display name contains resource or account
+information. Subagent model, runtime, and daily views use that opaque ID in
+their row keys, so redacted model labels remain distinct and can be joined.
+The schema also lists the
+allowlisted subagent attention codes. Time filters on session lists use UTC. Spend
+and model-day buckets follow the local calendar used by the dashboard.
+`profile=local_labels` opts into labels on supported non-Git resources. Git
+`project` and `branch` label fields are included by default because they are
+core dimensions of the local Git dashboard; unsafe values are `null`. Labels
+belong on the local client.
+
+Start synchronization by consuming every page of the unfiltered
+`GET /api/v1/sessions` snapshot. The last page supplies `checkpoint` once
+initial discovery is complete. Take a new full snapshot when a paginated
+snapshot becomes stale. Poll `GET /api/v1/sessions/changes?after=<checkpoint>`.
+Apply each `upsert` as a replacement of its session summary and each `delete`
+as removal from the local inventory. Each change includes its `feed_generation`
+and sequence so a client can use their pair as the stable change identity. Save
+`next_checkpoint` after applying the whole page. A deleted entry means the source left the observed inventory.
+Multiple observed changes can collapse into one upsert. A session is active when
+observed activity is within the threshold in `/schema`, typically 90 seconds.
+`latest_execution_completed` refers to the runtime’s latest turn or task marker.
+A resumable session may have no terminal timestamp. `503` indicates
+temporary unavailability during discovery or source read failures.
+`500 internal_error` returns a generic message when an unexpected API source
+failure occurs; exception details are omitted.
+
+The feed persists opaque IDs and sequence metadata under Token Meter’s user
+state directory, normally `~/.token-meter/session-api-state.sqlite3`. A restart
+or reboot reconciles the sources that remain discoverable. If the checkpoint
+falls beyond the retained window (30 days or 10,000 latest change markers),
+or the feed state was reset, `410 cursor_expired` tells the caller to replace
+its local inventory from a fresh full snapshot. Expired history and edits that
+left no discoverable evidence during downtime cannot be recovered. The feed's
+persisted secret also derives opaque session, model, repository, branch, and
+capability IDs. If the state store is reset or replaced after corruption, those
+IDs and the feed generation can change; rebuild affected snapshots and joins
+instead of joining records across feed generations.
 
 ## Discounts
 
