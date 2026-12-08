@@ -1,11 +1,13 @@
-# Local API for Tools
+# Local API for Clients
 
 See [API v1 reference](API-V1.md) for analytics endpoints, typed records, joins, snapshot metadata, and synchronization. This page also documents compatibility budget and discount writes.
 
 Token Meter exposes a versioned HTTP API on the dashboard’s existing loopback
-listener. Local tools can read usage, session summaries, model and capability
-use, Git delivery, Work insights, goals, and pricing. Existing tools can also
-manage discounts and monthly budgets.
+listener. Local clients can read usage, session summaries, model and capability
+use, Git delivery, Work insights, goals, and pricing to build custom dashboards,
+extend UI workflows, integrate local applications, or analyze the available data.
+Clients can also manage discounts and monthly budgets through the documented
+write operations.
 
 The new analytics routes accept only read requests. They reuse dashboard
 summaries and bounded session projections. Responses omit prompts, replies,
@@ -27,7 +29,9 @@ and tool results.
 The token never appears in any GET payload, `/state`, `/health`, `/menubar`, MCP
 output, or log. `POST /api/v1/api-token/rotate` (or **Issue a new token** on the
 Spend page) replaces it immediately; callers should re-read the file after a 401.
-A tool must run as the same user, because the file is readable only by that user.
+A client reading this file must run as the same user, because the file is readable
+only by that user. Browser-based clients must also satisfy the browser's
+same-origin rules.
 
 ## Endpoints
 
@@ -109,7 +113,7 @@ initial discovery is complete. Take a new full snapshot when a paginated
 snapshot becomes stale. Poll `GET /api/v1/sessions/changes?after=<checkpoint>`.
 Apply each `upsert` as a replacement of its session summary and each `delete`
 as removal from the local inventory. Each change includes its `feed_generation`
-and sequence so a warehouse can use their pair as the stable feed key. Save
+and sequence so a client can use their pair as the stable change identity. Save
 `next_checkpoint` after applying the whole page. A deleted entry means the source left the observed inventory.
 Multiple observed changes can collapse into one upsert. A session is active when
 observed activity is within the threshold in `/schema`, typically 90 seconds.

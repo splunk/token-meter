@@ -6,29 +6,36 @@ Token Meter serves this API on the same loopback listener as its dashboard:
 http://127.0.0.1:8722/api/v1
 ```
 
+The API is a general local interface for applications, custom dashboards, UI
+extensions, and analysis tools. Clients can request individual views on demand
+or synchronize state using snapshots and changes. An API client is the
+application making these requests; response fields named `client` identify the
+source agent application.
+
 The analytics API reads existing cached summaries, local ledgers, and bounded
-session projections. It does not export prompts, replies, reasoning text, raw
+session projections. Responses exclude prompts, replies, reasoning text, raw
 provider session IDs, filesystem paths, credentials, tool arguments, or results.
 Repository and branch display names are included when safe.
 
 Use `GET /api/v1/schema` as the running server's machine-readable contract. This
 reference explains its semantics and how the records fit together. Existing
 budget, discount, and token-management operations retain their compatibility
-shapes; their request/response details are in [Local API for Tools](LOCAL-API.md).
+shapes; their request/response details are in [Local API for Clients](LOCAL-API.md).
 
 ## Authentication
 
 Send the owner's token in `Authorization: Bearer <token>`. The default token file
 is `~/.token-meter/api-token`, created with mode `0600` and retained across normal
-restarts. Read the file on each collection run. After a `401`, reread it before
+restarts. Read the file when the client connects. After a `401`, reread it before
 retrying: token rotation takes effect immediately.
 
-The collector issues GET requests. The shared API token also authorizes protected
-owner writes; its permissions are not restricted to reads.
+Clients use GET requests to read analytics. The shared API token also authorizes
+protected owner writes through the documented management operations.
 
 Host must match the local listener (`127.0.0.1:8722` or `localhost:8722` at the
 default port). If Origin is supplied, it must be loopback. The analytics routes
 require a bearer token; a dashboard action token is not a substitute.
+Browser-based clients must also satisfy the browser's same-origin rules.
 
 Example GET:
 
@@ -55,7 +62,7 @@ unset TOKEN
 
 These are catalog descriptors, including `nullable` and `required_fields`.
 Resolve shared field/measure references before interpreting a dataset. The
-catalog version for a dataset is separate from the URL major version. Consumers
+catalog version for a dataset is separate from the URL major version. Clients
 should tolerate additional optional fields and reject unsupported breaking
 contract versions explicitly.
 
@@ -105,7 +112,7 @@ and `0`; numeric values are months and `0` selects available bounded history.
 Analytics responses retain their existing resource-specific row containers, such
 as `sessions`, `rows`, `items`, `models`, `branches`, or nested Work objects.
 The added metadata identifies how to interpret those records; it does not require
-a consumer to treat every array as the same dataset.
+a client to treat every array as the same dataset.
 
 | Field | Meaning |
 |---|---|
@@ -126,14 +133,16 @@ a consumer to treat every array as the same dataset.
 | `grain` | Row grain when supplied; distinct from the time-bucket grain in `window` |
 | `page` | Continuation and counts for a paged collection |
 
-An exporter supplies `deployment_id`, collection/run identity, and collection time.
-These are not fields inferred by the local API. Organization, employee, team,
-and cross-deployment catalog mapping belong to the collection environment.
+Clients combining data from multiple Token Meter installations should supply a
+stable `deployment_id` for each installation. Request or observation identifiers
+and the time the client reads a response are also client-owned context. The API
+does not infer these values, organization, employee or team identities, or
+cross-installation catalog mappings.
 
 Treat a local entity reference as:
 
 ```text
-(deployment_id supplied by exporter, id_namespace, entity_id)
+(client-supplied deployment_id, id_namespace, entity_id)
 ```
 
 Two installations can use the same model or repository while exposing different
@@ -183,7 +192,7 @@ across independently generated API resources.
 |---|---|---|
 | `sessions:sessions` | One discovered session; `session_id` | Current cumulative summary, runtime/client, model references, timing/usage bases, availability |
 | `sessions:executions` | Session execution; deterministic `record_key` from session/index | `session_id` references session; model ID references the same local model identity used by aggregates |
-| `sessions:tools` | Session/tool name | Session-level tool observation, not a tool-content export |
+| `sessions:tools` | Session/tool name | Session-level tool observation; tool arguments and results are excluded |
 | `sessions:subagents`, `subagents:inventory` | Child run | Parent/root session and model references where source evidence resolves them |
 | `usage:models`, `usage:model_days` | Model/runtime/effort, optionally day | Keep runtime and model provider distinct; retain unknown effort as null |
 | `usage:days`, `usage:months`, `spend:sessions` | Day, month, or session within requested range | Overlap other usage views; choose the appropriate fact grain |
@@ -198,7 +207,7 @@ The diagram shows exposed logical references. Optional references can be null.
 
 ```mermaid
 flowchart TD
-  namespace["Exporter deployment_id + API id_namespace"]
+  namespace["Client deployment_id + API id_namespace"]
   sessions["Sessions · session_id"]
   executions["Executions · session_id + index"]
   models["Model usage · model_id + runtime + effort"]
@@ -259,15 +268,15 @@ The session view supports the operation catalog's `month`, `start_month`, `area`
 `model_runtime` filters, plus runtime and period. Aggregate views do not accept
 session-only filters, including `area_id`. Use `area_id` returned by Work rows/settings for an ID-based drilldown. `area` accepts the configured name; do not supply both. Profile display aliases are not filter keys or organization-wide area identifiers.
 
-The versioned Work session export reads all matching source rows before normal
+The versioned Work session view reads all matching source rows before normal
 API paging; the dashboard retains its 50-row drilldown default. `source_limit` is
 null for the uncapped source adapter. The existing Work history window and evidence
 coverage still apply; this is not a persisted request event archive.
 
 `total`, `spend`, `source_limit`, and `truncated` describe the matching source
 selection where provided. They are distinct from `page.total`, `page.returned`,
-and `page.next_cursor`. A source-truncated drilldown is not a full classified-session
-extract, even after every available API page has been collected. General session
+and `page.next_cursor`. A source-truncated drilldown is not a complete matching
+Work result, even after every available API page has been read. General session
 joins cannot recover Work classifications absent from the source result.
 
 `/work/status` returns allowlisted supported/enabled/paused state, classifier
@@ -314,8 +323,8 @@ not a historical daylight-saving rule.
 `window` distinguishes the selected bounds from the observed extent. Null bounds
 mean no exact selected bound was established, not unlimited retained evidence.
 Preserve its boundary semantics instead of silently converting inclusive dates
-into exclusive timestamps. `as_of` is publication/build time; exporter collection
-time and original execution time have different meanings.
+into exclusive timestamps. `as_of` is publication/build time; the time a client
+reads a response and the original execution time have different meanings.
 
 A resumable session does not necessarily have an end timestamp.
 `latest_execution_completed` describes the latest runtime turn/task marker, not
@@ -346,13 +355,13 @@ send it as `If-None-Match` for `304` when the selected response is unchanged.
 separate from the page's ETag/revision.
 
 The ordinary response bound is 60 KiB. The schema is bounded at 128 KiB,
-reported by `/schema.limits`; consumers should read the running value rather than
+reported by `/schema.limits`; clients should read the running value rather than
 infer it from the ordinary page limit. An oversized single record/snapshot returns
 `413` rather than silently dropping records.
 
 ## Synchronize sessions
 
-1. Consume all pages of unfiltered `GET /sessions` with the default profile.
+1. Read all pages of unfiltered `GET /sessions` with the default profile.
 2. After initial discovery is complete, the final page supplies `checkpoint`.
    Apply the complete inventory and save that checkpoint together. A null
    checkpoint means the response cannot establish the synchronization baseline.
@@ -391,9 +400,10 @@ snapshot. Changed namespace means affected local IDs and joins must be rebuilt;
 do not merge them into old identities on the strength of labels alone. Activity
 that left no discoverable evidence during downtime cannot be recovered.
 
-The recommended consumer poll interval is 30 seconds. Refresh aggregate views as
-needed, use ETags, and honor `Retry-After` on temporary errors. Checkpoints and
-completion manifests should be durable before a collector acknowledges progress.
+For clients following the session change feed, the recommended poll interval is
+30 seconds. Refresh aggregate views as needed, use ETags, and honor `Retry-After`
+on temporary errors. Clients that persist synchronization state should save data
+and its checkpoint durably before acknowledging progress.
 
 ## Errors and methods
 
@@ -417,24 +427,23 @@ compatibility error shapes.
 
 Analytics resources accept GET only. Supported write operations remain
 `POST /budgets`, `POST /cost-discounts`, and `POST /api-token/rotate`; see
-[Local API for Tools](LOCAL-API.md) for atomic writes, expected revisions, JSON/body
-limits and owner authentication. Read-only analytics collection never needs to
-invoke them.
+[Local API for Clients](LOCAL-API.md) for atomic writes, expected revisions,
+JSON/body limits and owner authentication.
 
-## Example collector
+## Client usage
 
-From a checkout on macOS or Linux:
+A custom UI can read aggregate views for summary panels, request session details
+or comparisons when a user drills down, and use the session change feed to keep
+its local state current. Clients can derive additional views and models from the
+published records, relationships, measure definitions, and source context.
 
-```bash
-python3 tools/collect_local_api.py --output /absolute/path/outside-the-checkout/token-meter.jsonl
-```
+Request the views and pages needed by the application. Use conditional reads for
+refreshes and retain the metadata that qualifies each response. Show unavailable
+evidence and partial coverage explicitly. When maintaining synchronized state,
+apply only complete snapshots within their exact selection, then apply ordered
+session changes.
 
-The example uses the existing API token and only connects to loopback. It writes
-session snapshots/changes, checkpoints, resource pages and resource completion
-records. Preserve batch/selection/namespace metadata when splitting records for a
-transport. Apply only completed batches. Replace snapshots within their exact
-selection, then apply ordered session changes. The JSONL file retains previous
-observations and grows with subsequent runs. See [collector usage](../tools/README.md).
+See the [example client guide](../tools/README.md) for a runnable Python client.
 
 
 ## Modeling boundaries
@@ -450,7 +459,7 @@ Work model and effort panels retain existing dashboard source bounds (for exampl
 ranked model selections). `history_bounded` identifies the bounded all-history
 Work selection. `coverage.source_complete: null` means completeness was not
 established; false means a known source gap/truncation. It is independent of a
-collector successfully finishing every API page. Work taxonomy/classifier provenance
+client successfully reading every API page. Work taxonomy/classifier provenance
 is not supplied per historical label; current settings must not substitute for it.
 
 Dataset `record_schema` and field `$ref` values resolve against `/schema`.
@@ -478,8 +487,8 @@ Work setup progress uses the source fields `done_bytes`, `total_bytes`,
 are allowlisted; setup detail strings and raw errors are excluded. Work task
 outcomes include `unjudged`, which is distinct from a rejected or failed task.
 
-Collector session snapshot/change records and their checkpoint completion record
-retain the namespace, dataset/version, source snapshot, and selection context
-from the same API response/baseline. Full snapshots additionally carry their
-`snapshot_sequence` watermark. Consumers need not parse an opaque checkpoint or
-use a later aggregate collection to discover the identity namespace.
+During session synchronization, retain the namespace, dataset/version, source
+snapshot, and selection context from the same API response or baseline as the
+records and checkpoint. Full snapshots additionally carry their
+`snapshot_sequence` watermark. Clients need not parse an opaque checkpoint or
+read a later aggregate view to discover the identity namespace.
