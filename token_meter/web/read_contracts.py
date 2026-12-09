@@ -5,6 +5,16 @@ from token_meter.web import read_projections as public
 from token_meter.services import work_setup
 
 
+# Presence guarantees are explicit: adding a descriptor must not silently make
+# a new response field mandatory. Nullability is an independent declaration.
+SESSION_REQUIRED_FIELDS = frozenset("""
+    active_seconds active_seconds_basis capabilities client context coverage ended_at
+    executions last_activity_at last_activity_basis latest_execution_completed model
+    model_ids model_provider models runtime session_id start_basis started_at state
+    state_basis subagent throughput updated_at usage usage_basis wait_time
+""".split())
+
+
 def field(kind, *, nullable=True, **extra):
     return {'type': kind, 'nullable': nullable, **extra}
 
@@ -55,7 +65,7 @@ def enrich(datasets, measures):
         session['fields'][name] = deepcopy(types[definition])
     session['fields']['capabilities'] = obj({key: obj({'loaded': field('integer'), 'used': field('integer'),
         'basis': field('string', enum=['session', 'configured', 'unavailable'])}) for key in ('skills', 'mcp_servers')})
-    session['required_fields'] = sorted(set(session['fields']) - {'project', 'branch', 'repository_id', 'branch_id', 'git_context_basis'} | {'session_id'})
+    session['required_fields'] = sorted(SESSION_REQUIRED_FIELDS)
     for key in ('usage', 'context', 'coverage', 'capabilities', 'throughput', 'wait_time', 'models', 'model_ids', 'runtime', 'client', 'state', 'state_basis'):
         session['fields'][key]['nullable'] = key in ('runtime', 'client')
     for dataset in datasets.values():

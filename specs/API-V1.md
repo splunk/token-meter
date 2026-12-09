@@ -98,6 +98,18 @@ catalog version for a dataset is separate from the URL major version. Clients
 should tolerate additional optional fields and reject unsupported breaking
 contract versions explicitly.
 
+Optional and nullable are independent: an optional member may be absent; a
+nullable member may be present with a null value. Clients ignore unfamiliar
+response members at every nesting level. An existing field's type, identity and
+meaning remain stable within v1. Request parameters and request bodies retain
+their published restrictions on unknown members.
+
+Closed response descriptors describe what the current producer may emit.
+For example, `additionalProperties: false` means emitted members must be
+declared in the current catalog. A client using a saved descriptor validates its
+understood projection or obtains the current catalog; it must not reject a newer
+response solely because it contains newly declared optional members.
+
 ## Endpoints and selections
 
 All paths below are relative to `/api/v1`. Query parameters are optional unless
@@ -505,6 +517,72 @@ catalog/set. These are typed catalog descriptors, not an OpenAPI document or a
 promise of validation by an arbitrary JSON Schema implementation. The checked-in
 contract fixture is `tests/contracts/api_v1_schema.snapshot.json`; payload tests
 independently check representative emitted records and nested fields.
+
+## Maintaining v1 compatibility
+
+The checked-in catalog is a minimum supported contract, rather than an exact
+copy that every additive change must refresh. New declared optional response
+fields, including nested fields, and new operations/datasets may be added.
+New optional request parameters and simple request-enum extensions may also be
+added without invalidating existing requests.
+
+Compatibility tests reject removed/renamed fields, incompatible value types,
+weakened response presence or nullability guarantees, newly required inputs,
+and changes to existing defaults, formats, bounds or accepted-input meanings.
+They protect row grain, ordered natural keys, joins, update/time semantics and
+measure units, aggregation and declared meanings. Existing response enums and
+complex changed constraints are conservatively fixed. Optional response fields
+can be non-nullable when present; adding a descriptor does not make it required.
+
+Keep `/api/v1` for compatible evolution. The current response `api_version` is
+`1.0`; dataset `schema_version` and emitted `dataset_version` are `1.1`.
+Future additive record-contract changes advance the shared dataset minor
+revision consistently. A minor bump does not authorize an incompatible change;
+breaking established shapes or meanings needs a separately designed major
+contract. The compatibility guard itself does not change these versions.
+
+The ordinary contract tests compare production declarations with the saved
+floor. `api_v1_measures.snapshot.json` additionally preserves full authoritative
+measure meanings, because the public HTTP catalog shortens some descriptions.
+Producer payload/privacy tests remain strict about undeclared output. Metadata
+checks cannot prove that calculation code still implements its declared meaning;
+calculation and payload tests remain necessary.
+
+Run the focused checks from the repository root:
+
+```sh
+python3 -m unittest tests.contracts.test_local_api_schema tests.contracts.test_api_v1_compat -v
+```
+
+CI also compares the generated contract from the exact previous source with the
+proposed source and protects the previous saved floor. Thus an optional field
+added without a snapshot refresh is protected against removal in the next PR.
+Rewriting the candidate's snapshots cannot approve a break. The original API
+introduction uses the immutable pre-change API source when the upstream base
+contains none of the v1 implementation; partial API presence or unavailable
+history fails. Subsequent changes always use the actual previous v1 source.
+Checks must run against the latest base before merging concurrent changes.
+
+For the same generated-source check locally, set `TOKEN_METER_API_BASE` to a
+separate checkout of the exact previous source, then run the focused checks
+above. Without that variable the local suite explicitly skips only the
+generated-base check and still checks the saved support floors.
+
+An ordinary optional addition does not require snapshot regeneration. To
+deliberately advance both saved floors after compatibility succeeds:
+
+```sh
+python3 scripts/update-api-v1-contract
+git diff -- tests/contracts/api_v1_schema.snapshot.json tests/contracts/api_v1_measures.snapshot.json
+```
+
+Generation uses production declarations offline, produces deterministic JSON,
+and refuses incompatible changes against the existing floors. Setting
+`TOKEN_METER_API_BASE` also checks that source before regeneration. Review the
+resulting diffs; regeneration is not a remedy for a breaking declaration.
+If a newly added optional field is absent from the saved floor, advance that
+floor while the field remains optional before later making it required. No API
+client or running Token Meter process needs to execute this development command.
 
 
 ## Paged Work model collections

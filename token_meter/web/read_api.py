@@ -17,7 +17,9 @@ from token_meter.mcp.delivery import (
 from token_meter.projections import AGENT_FIELDS, AGENT_TOTAL_FIELDS
 from token_meter.web import read_projections as public, read_schema, read_context, work_read, read_contracts
 from token_meter.web.read_snapshots import SnapshotPages
-from token_meter.web.session_feed import ACTIVE_SECONDS, ApiError, PAGE_BYTES, encode
+from token_meter.web.session_feed import (
+    ACTIVE_SECONDS, ApiError, MAX_CHANGES, PAGE_BYTES, RETENTION_SECONDS, encode,
+)
 
 PREFIX = "/api/v1/"
 SCHEMA_BYTES = 128 * 1024
@@ -41,6 +43,73 @@ HTTP_ERRORS = {
     "feed_schema_unsupported": "This Token Meter version cannot read the session feed state.",
     "internal_error": "Token Meter could not complete this API request.",
 }
+
+
+def schema_catalog(*, max_changes=MAX_CHANGES, retention=RETENTION_SECONDS, runtime_ids=()):
+    """Build fresh public declarations without application state or I/O."""
+    return {"limits": {"max_page_items": 100, "max_response_bytes": SCHEMA_BYTES,
+                       "max_page_response_bytes": PAGE_BYTES,
+                       "session_change_max_entries": max_changes,
+                       "session_change_retention_seconds": retention},
+            "polling": {"recommended_interval_seconds": 30},
+            "operations": read_schema.operation_catalog(),
+            "profiles": ["default", "local_labels"],
+            "datasets": read_schema.datasets(),
+            "measure_catalog": read_schema.measure_catalog(),
+            "field_sets": read_contracts.field_sets(read_schema.measure_catalog()),
+            "types": read_contracts.all_types(),
+            "measure_sets": read_schema.measure_sets(),
+            "response_envelope": {"type": "object", "required": [
+                "api_version", "data_scope", "dataset", "revision", "coverage",
+            ], "properties": {
+                "api_version": {"type": "string", "const": "1.0"},
+                "data_scope": {"type": "string"}, "dataset": {"type": "string"},
+                "as_of": {"type": ["string", "null"], "format": "date-time"},
+                "revision": {"type": "string"}, "coverage": {"type": "object"},
+                "grain": {"type": "string"}, "page": {"type": "object"},
+                **read_contracts.envelope_fields(),
+            }},
+            "errors": {
+                "400": ["invalid_argument", "invalid_checkpoint"], "401": "unauthorized", "403": ["forbidden_origin", "profile_not_allowed"],
+                "404": "resource_not_found", "409": "stale_cursor", "410": "cursor_expired",
+                "413": "response_too_large", "500": "internal_error",
+                "503": ["source_unavailable", "session_inventory_loading", "feed_schema_unsupported"],
+            },
+            "time": {"timestamps": "RFC 3339 UTC", "day_buckets": "Token Meter local calendar"},
+            "coverage_semantics": {"missing": "not measured", "partial": "some evidence is unavailable",
+                                   "estimated": "derived approximation", "truncated": "bounded source history"},
+            "session_states": ["active", "inactive_unknown"],
+            "derived_measures": {
+                "efficiency": {
+                    "output_per_dollar": {
+                        "unit": "output_tokens/USD", "aggregation": "ratio_of_sums",
+                        "numerator": "cost_covered_output_tokens",
+                        "denominator": "cost_covered_cost",
+                        "requires": ["availability.output_tokens", "availability.cost",
+                                     "cost_covered_executions > 0", "cost_covered_cost > 0"],
+                    },
+                    "reasoning_ratio": {
+                        "unit": "ratio", "aggregation": "ratio_of_sums",
+                        "numerator": "reasoning_tokens", "denominator": "reasoning_output_tokens",
+                        "requires": ["availability.reasoning_tokens", "reasoning_output_tokens > 0"],
+                    },
+                    "context_load": {
+                        "unit": "input_tokens/output_token", "aggregation": "ratio_of_sums",
+                        "numerator": "io_covered_input_tokens",
+                        "denominator": "io_covered_output_tokens",
+                        "requires": ["io_covered_executions > 0", "io_covered_output_tokens > 0"],
+                    },
+                    "cache_hit_ratio": {
+                        "unit": "ratio", "aggregation": "ratio_of_sums",
+                        "numerator": "cache_read_tokens",
+                        "denominator": "cache_covered_input_tokens",
+                        "requires": ["availability.cache", "cache_covered_input_tokens > 0"],
+                    },
+                },
+            },
+            "subagent_attention_codes": sorted(AGENT_ATTENTION_CODES),
+            "session_active_seconds": ACTIVE_SECONDS,
+            "runtime_ids": list(runtime_ids)}
 
 
 def resource(path):
@@ -246,69 +315,8 @@ class ReadAPI:
                 'session_change_retention_seconds': self.feed.retention},
                 'polling': {'recommended_interval_seconds': 30}}
         if name == "schema":
-            return {"limits": {"max_page_items": 100, "max_response_bytes": SCHEMA_BYTES,
-                               "max_page_response_bytes": PAGE_BYTES,
-                               "session_change_max_entries": self.feed.max_changes,
-                               "session_change_retention_seconds": self.feed.retention},
-                    "polling": {"recommended_interval_seconds": 30},
-                    "operations": read_schema.operation_catalog(),
-                    "profiles": ["default", "local_labels"],
-                    "datasets": read_schema.datasets(),
-                    "measure_catalog": read_schema.measure_catalog(),
-                    "field_sets": read_contracts.field_sets(read_schema.measure_catalog()),
-                    "types": read_contracts.all_types(),
-                    "measure_sets": read_schema.measure_sets(),
-                    "response_envelope": {"type": "object", "required": [
-                        "api_version", "data_scope", "dataset", "revision", "coverage",
-                    ], "properties": {
-                        "api_version": {"type": "string", "const": "1.0"},
-                        "data_scope": {"type": "string"}, "dataset": {"type": "string"},
-                        "as_of": {"type": ["string", "null"], "format": "date-time"},
-                        "revision": {"type": "string"}, "coverage": {"type": "object"},
-                        "grain": {"type": "string"}, "page": {"type": "object"},
-                        **read_contracts.envelope_fields(),
-                    }},
-                    "errors": {
-                        "400": ["invalid_argument", "invalid_checkpoint"], "401": "unauthorized", "403": ["forbidden_origin", "profile_not_allowed"],
-                        "404": "resource_not_found", "409": "stale_cursor", "410": "cursor_expired",
-                        "413": "response_too_large", "500": "internal_error",
-                        "503": ["source_unavailable", "session_inventory_loading", "feed_schema_unsupported"],
-                    },
-                    "time": {"timestamps": "RFC 3339 UTC", "day_buckets": "Token Meter local calendar"},
-                    "coverage_semantics": {"missing": "not measured", "partial": "some evidence is unavailable",
-                                           "estimated": "derived approximation", "truncated": "bounded source history"},
-                    "session_states": ["active", "inactive_unknown"],
-                    "derived_measures": {
-                        "efficiency": {
-                            "output_per_dollar": {
-                                "unit": "output_tokens/USD", "aggregation": "ratio_of_sums",
-                                "numerator": "cost_covered_output_tokens",
-                                "denominator": "cost_covered_cost",
-                                "requires": ["availability.output_tokens", "availability.cost",
-                                             "cost_covered_executions > 0", "cost_covered_cost > 0"],
-                            },
-                            "reasoning_ratio": {
-                                "unit": "ratio", "aggregation": "ratio_of_sums",
-                                "numerator": "reasoning_tokens", "denominator": "reasoning_output_tokens",
-                                "requires": ["availability.reasoning_tokens", "reasoning_output_tokens > 0"],
-                            },
-                            "context_load": {
-                                "unit": "input_tokens/output_token", "aggregation": "ratio_of_sums",
-                                "numerator": "io_covered_input_tokens",
-                                "denominator": "io_covered_output_tokens",
-                                "requires": ["io_covered_executions > 0", "io_covered_output_tokens > 0"],
-                            },
-                            "cache_hit_ratio": {
-                                "unit": "ratio", "aggregation": "ratio_of_sums",
-                                "numerator": "cache_read_tokens",
-                                "denominator": "cache_covered_input_tokens",
-                                "requires": ["availability.cache", "cache_covered_input_tokens > 0"],
-                            },
-                        },
-                    },
-                    "subagent_attention_codes": sorted(AGENT_ATTENTION_CODES),
-                    "session_active_seconds": ACTIVE_SECONDS,
-                    "runtime_ids": self.health().get("runtime_ids", [])}
+            return schema_catalog(max_changes=self.feed.max_changes, retention=self.feed.retention,
+                                  runtime_ids=self.health().get("runtime_ids", []))
         if name == "work/status":
             payload = self.work_status() if self.work_status else self.work('6', '', '')[0]
             return {'as_of': public.timestamp(time.time()),

@@ -1,13 +1,17 @@
 """The real API catalog and representative records agree with the checked-in contract."""
 
 import json
+import os
 from pathlib import Path
 import unittest
 
 from tests import test_api_modeling as fixtures
+from tests.contracts import api_v1_compat as compat
+from token_meter.web import read_api, read_context, read_schema
 from token_meter.web.session_feed import encode
 
 SNAPSHOT = Path(__file__).with_name('api_v1_schema.snapshot.json')
+ROOT = Path(__file__).resolve().parents[2]
 
 
 def contract(api):
@@ -49,9 +53,43 @@ class LocalApiSchemaContractTests(unittest.TestCase):
         self.addCleanup(self.fixture.doCleanups)
         self.catalog = contract(self.fixture.api)
 
-    def test_complete_catalog_matches_snapshot(self):
-        self.assertEqual(self.catalog, json.loads(SNAPSHOT.read_text()))
+    def test_catalog_preserves_supported_v1_contract(self):
+        findings = compat.compare_catalogs(json.loads(SNAPSHOT.read_text()), self.catalog)
+        self.assertFalse(findings, '\n'.join(findings) +
+                         '\nPreserve v1 behavior; regeneration cannot authorize a break. '
+                         'For a compatible support-floor refresh: ' + compat.REGENERATE)
+
+    def test_full_measure_semantics_preserve_supported_meanings(self):
+        baseline = json.loads(SNAPSHOT.with_name(compat.MEASURES_NAME).read_text())
+        findings = compat.compare_measures(baseline, read_schema.MEASURES)
+        self.assertFalse(findings, '\n'.join(findings))
+
+    def test_declared_and_emitted_dataset_versions_agree(self):
+        versions = {dataset['schema_version'] for dataset in self.catalog['datasets'].values()
+                    if 'schema_version' in dataset}
+        self.assertEqual(versions, {read_context.DATASET_VERSION})
+        response, _ = self.fixture.get('sessions')
+        self.assertEqual(response['dataset_version'], read_context.DATASET_VERSION)
+
+    def test_catalog_stays_within_response_budget(self):
         self.assertLess(len(encode(self.catalog)), self.catalog['limits']['max_response_bytes'] - 2048)
+
+    def test_pure_catalog_builder_matches_http_and_returns_fresh_values(self):
+        self.assertEqual(read_api.schema_catalog(), self.catalog)
+        custom = read_api.schema_catalog(max_changes=12, retention=34, runtime_ids=('codex',))
+        self.assertEqual(custom['limits']['session_change_max_entries'], 12)
+        self.assertEqual(custom['limits']['session_change_retention_seconds'], 34)
+        self.assertEqual(custom['runtime_ids'], ['codex'])
+        custom['types'].clear()
+        self.assertEqual(read_api.schema_catalog(), self.catalog)
+
+    def test_contract_preserves_generated_ci_base_and_its_saved_floor(self):
+        previous = os.environ.get('TOKEN_METER_API_BASE')
+        if not previous:
+            self.skipTest('Generated-base comparison runs in CI or with TOKEN_METER_API_BASE.')
+        findings = compat.check_previous(ROOT, previous)
+        self.assertFalse(findings, '\n'.join(findings) +
+                         '\nPreserve v1 behavior; refreshing candidate snapshots cannot authorize a break.')
 
     def test_session_records_follow_declared_nested_types(self):
         result, _ = self.fixture.get('sessions')
