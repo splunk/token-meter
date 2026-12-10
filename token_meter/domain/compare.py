@@ -118,7 +118,11 @@ def compare_entry(summary, state, key=None, open_id=None):
     if cost is not None and isinstance(state.get("cost"), dict):
         parts = {key: round(_num(value) or 0.0, 6) for key, value in state["cost"].items()
                  if key in COST_PART_LABELS}
-    total_tokens = int(_num(state.get("total_tokens")) or 0) if has("tokens") else None
+    tokens_available = has("tokens")
+    input_available = availability.get("input_tokens", tokens_available) is not False
+    output_available = availability.get("output_tokens", tokens_available) is not False
+    total_available = tokens_available and input_available and output_available
+    total_tokens = int(_num(state.get("total_tokens")) or 0) if total_available else None
     tools_available = has("tool_results") and tools.get("results_available", True) is not False
     duration = _num(timing.get("duration_s")) if timing.get("duration_available") and has("timing") else None
     peak = _num(context.get("peak")) if has("context") else None
@@ -145,8 +149,8 @@ def compare_entry(summary, state, key=None, open_id=None):
         "cost_parts": parts,
         "cost_per_turn": cost / turns if cost is not None and turns else None,
         "tokens": total_tokens,
-        "fresh_input_tokens": int(_num(tokens.get("input")) or 0) if has("tokens") else None,
-        "output_tokens": int(_num(tokens.get("output")) or 0) if has("tokens") else None,
+        "fresh_input_tokens": int(_num(tokens.get("input")) or 0) if input_available else None,
+        "output_tokens": int(_num(tokens.get("output")) or 0) if output_available else None,
         "cache_read_tokens": int(_num(tokens.get("cache_read")) or 0) if has("cache") else None,
         "cache_write_tokens": int(_num(tokens.get("cache_write")) or 0) if has("cache") else None,
         "tokens_per_turn": total_tokens / turns if total_tokens is not None and turns else None,
@@ -172,7 +176,7 @@ def compare_entry(summary, state, key=None, open_id=None):
             )[:MAX_TOP_TOOLS]
         ],
         "reasoning_share": _num((analyses.get("reasoning") or {}).get("share")),
-        "series": _series(state, cost is not None, has("tokens")),
+        "series": _series(state, cost is not None, total_available),
     }
 
 
