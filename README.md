@@ -12,7 +12,7 @@ Token Meter is an open-source, local-first usage and cost insights dashboard for
 coding agents. It shows token usage, estimated cost, context pressure, time, and
 tool activity for **Claude, Codex, Cursor, OpenCode, Kiro, Pi, Antigravity, and Grok** in one place.
 
-- **Local only.** Python standard library; no provider API keys required. The dashboard and API run on loopback.
+- **Local only.** Python standard library; no telemetry; no provider API keys required. The dashboard and API run on loopback.
 - **Honest numbers.** Estimates are labelled; missing evidence stays unavailable, never zero.
 
 ## Things your bill won't tell you

@@ -33,8 +33,8 @@ send logs, prompts, responses, project paths, token counts, or costs to external
 services.
 
 Loopback is a host boundary, not a user boundary: every local account can reach
-`127.0.0.1:8722`. Every route that returns data or changes state therefore
-requires the owner's API token from `~/.token-meter/api-token` (mode `0600`,
+`127.0.0.1:8722`. Dashboard and native data routes, and owner-only management
+operations, require the owner's API token from `~/.token-meter/api-token` (mode `0600`,
 which other accounts cannot read). Native clients send it as
 `Authorization: Bearer`. The menu bar, the trays, and `scripts/open-dashboard`
 sign the browser in by opening `/auth#t=<token>`. That page trades the token
@@ -179,3 +179,23 @@ process, uses a short busy timeout, and falls back to the per-session transcript
 if the shared database is missing, locked, corrupt, or has an unsupported
 schema. Request-trace parsing accepts only a bounded allowlist of completed span
 names and derives timing fields; it does not expose raw request-log contents.
+
+### Opt-in local API clients
+
+API v1 is disabled by default. The user must enable `api_v1.enabled` and configure
+a dedicated read-only `api_v1.token`, separate from the owner token. This token
+authorizes API reads only; it cannot authorize management writes or obtain a
+dashboard session. The API uses only the dashboard's existing loopback listener
+and port.
+
+API responses use bounded, content-free field allowlists. They exclude prompts,
+assistant responses, reasoning, tool arguments/results, credentials and source
+filesystem paths. The `local_labels` profile requires explicit user consent
+through `api_v1.labels.allow_local_labels` (false by default), plus an explicit
+`profile=local_labels` request.
+
+The API is pull-only: Token Meter returns data to authenticated local clients
+and sends no telemetry or API data to external services itself. Any onward
+transmission is the client's responsibility and must be governed by its own
+configuration and user consent. See the [API v1 reference](API-V1.md) for the
+access and data contracts.
