@@ -125,6 +125,20 @@ class CompareEntryTests(unittest.TestCase):
         self.assertIsNone(entry["tokens"])
         self.assertIsNone(entry["series"][-1]["tokens"])
 
+    def test_partial_token_evidence_preserves_the_measured_direction(self):
+        cases = (
+            ({"tokens": True, "input_tokens": True, "output_tokens": False}, (1000, None)),
+            ({"tokens": False, "input_tokens": False, "output_tokens": True}, (None, 9000)),
+        )
+        for availability, expected in cases:
+            with self.subTest(availability=availability):
+                entry = compare_entry(make_summary("partial"), make_state(availability=availability))
+                self.assertEqual((entry["fresh_input_tokens"], entry["output_tokens"]), expected)
+                self.assertIsNone(entry["tokens"])
+                self.assertIsNone(entry["tokens_per_turn"])
+                self.assertIsNone(entry["series"][-1]["tokens"])
+                self.assertAlmostEqual(entry["series"][-1]["cost"], 1.0)
+
     def test_series_is_downsampled(self):
         state = make_state(turns=500)
         entry = compare_entry(make_summary("a"), state)
@@ -161,6 +175,24 @@ class CompareSessionsTests(unittest.TestCase):
         entries[1]["cost"] = None
         result = compare_sessions(entries)
         self.assertNotIn("cost", result["best"])
+
+    def test_partial_token_evidence_is_excluded_but_measured_zero_is_ranked(self):
+        partial, complete, measured_zero = self.entries(
+            ("partial", {}, {
+                "availability": {"tokens": True, "input_tokens": True, "output_tokens": False},
+                "total_tokens": 4,
+            }),
+            ("complete", {}, {"total_tokens": 12}),
+            ("zero", {}, {
+                "availability": {"tokens": True, "input_tokens": True, "output_tokens": True},
+                "total_tokens": 0,
+                "tokens": {"input": 0, "output": 0},
+            }),
+        )
+        self.assertNotIn("tokens", compare_sessions([partial, complete])["best"])
+        self.assertEqual((measured_zero["fresh_input_tokens"], measured_zero["output_tokens"]), (0, 0))
+        self.assertEqual(measured_zero["tokens_per_turn"], 0)
+        self.assertEqual(compare_sessions([partial, complete, measured_zero])["best"]["tokens"], "zero")
 
     def test_different_titles(self):
         result = compare_sessions(self.entries(
