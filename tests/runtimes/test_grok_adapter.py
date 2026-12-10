@@ -299,8 +299,8 @@ class GrokRuntimeAdapterTests(unittest.TestCase):
         self.assertIn("Grok", result["error"])
         trash.assert_not_called()
 
-    def test_registry_lists_grok_last_and_routes_recompute(self):
-        self.assertEqual(meter.runtime_registry().runtime_ids[-1], "grok")
+    def test_registry_lists_grok_before_freehand_and_routes_recompute(self):
+        self.assertEqual(meter.runtime_registry().runtime_ids[-2:], ("grok", "freehand"))
         source = {"provider": "grok", "id": SESSION_ID}
         expected = {"provider": "grok", "marker": object()}
         adapter = mock.Mock()

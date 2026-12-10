@@ -125,6 +125,7 @@ class OpenCodeTests(OpenCodeCase):
                     mock.patch.object(meter, "AGY_BRAIN_DIR", str(root / "no-agy-brain")), \
                     mock.patch.object(meter, "GROK_SESSIONS_DIR", str(root / "no-grok-sessions")), \
                     mock.patch.object(meter, "GROK_LOG_PATH", str(root / "no-grok-log.jsonl")), \
+                    mock.patch.object(meter, "FREEHAND_SESSIONS", str(root / "no-freehand")), \
                     mock.patch.object(meter, "CLAUDE_DESKTOP_DATA_ROOTS", []), \
                     mock.patch.object(meter, "claude_desktop_index", return_value={}):
                 sources = meter.all_session_sources()

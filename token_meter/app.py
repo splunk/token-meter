@@ -734,6 +734,11 @@ from token_meter.runtimes.grok import (
     default_log_path as _default_grok_log_path,
     default_sessions_dir as _default_grok_sessions_dir,
 )
+from token_meter.runtimes.freehand import (
+    FreehandRuntimeAdapter,
+    FreehandRuntimeAdapterProxy,
+    default_sessions_root as _default_freehand_sessions_root,
+)
 from token_meter.runtimes.path_cache import BoundedPathCache
 from token_meter.runtimes.registry import RuntimeRegistry
 from token_meter.mcp import delivery as _mcp_delivery
@@ -832,6 +837,7 @@ def grok_log_path(environ=None):
 
 GROK_SESSIONS_DIR = grok_sessions_dir_path()
 GROK_LOG_PATH = grok_log_path()
+FREEHAND_SESSIONS = _default_freehand_sessions_root()
 TOKEN_METER_SETTINGS = os.path.expanduser(
     os.environ.get("TOKEN_METER_SETTINGS", "~/.token-meter/settings.json")
 )
@@ -3857,6 +3863,57 @@ def recompute_grok(source):
     return _grok_native_adapter().recompute_legacy(source)
 
 
+_freehand_native_adapters = {}
+
+
+def _freehand_compatibility():
+    return {
+        "add_model_daily": add_model_daily,
+        "add_model_summary": add_model_summary,
+        "analysis_block": analysis_block,
+        "build_state": build_state,
+        "cost_of": cost_of,
+        "metric_availability": metric_availability,
+        "price_for": price_for,
+        "summarize_tool_evidence": summarize_tool_evidence,
+        "summary_row": summary_row,
+        "tool_summary": tool_summary,
+        "trace_event": trace_event,
+    }
+
+
+def _freehand_adapter_for(sessions_root=None):
+    path = os.path.abspath(os.path.expanduser(sessions_root or FREEHAND_SESSIONS))
+    adapter = _freehand_native_adapters.get(path)
+    if adapter is None:
+        adapter = FreehandRuntimeAdapter(
+            path,
+            project_resolver=home_shorten,
+            compatibility=_freehand_compatibility(),
+            path_cache=_recursive_path_cache,
+        )
+        _freehand_native_adapters[path] = adapter
+        if len(_freehand_native_adapters) > 8:
+            oldest = next(iter(_freehand_native_adapters))
+            if oldest != path:
+                _freehand_native_adapters.pop(oldest, None)
+    return adapter
+
+
+def _freehand_native_adapter():
+    return _freehand_adapter_for()
+
+
+def freehand_session_sources(sessions_root=None):
+    return list(_freehand_adapter_for(sessions_root).discover_legacy(
+        DiscoveryContext(home=os.path.expanduser("~"))
+    ))
+
+
+def recompute_freehand(source):
+    return _freehand_native_adapter().recompute_legacy(source)
+
+
 def opencode_db_path():
     path = os.path.expanduser(OPENCODE_DB)
     return path if os.path.isabs(path) else os.path.join(OPENCODE_DATA_ROOT, path)
@@ -4755,6 +4812,7 @@ def runtime_registry():
                 HermesRuntimeAdapterProxy(lambda: _hermes_native_adapter()),
                 AgyRuntimeAdapterProxy(lambda: _agy_native_adapter()),
                 GrokRuntimeAdapterProxy(lambda: _grok_native_adapter()),
+                FreehandRuntimeAdapterProxy(lambda: _freehand_native_adapter()),
             ))
     return _RUNTIME_REGISTRY
 
@@ -5689,6 +5747,10 @@ def agy_summary(source, objs=None):
 
 def grok_summary(source, objs=None):
     return _grok_native_adapter().summarize_legacy(source, objs)
+
+
+def freehand_summary(source, objs=None):
+    return _freehand_native_adapter().summarize_legacy(source, objs)
 
 
 def session_summary(source, opencode_conn=None):
@@ -9275,6 +9337,7 @@ def _source_inventory_roots():
         PI_AGENT_DIR,
         os.path.join(PI_AGENT_DIR, "sessions"),
         AGY_BRAIN_DIR,
+        FREEHAND_SESSIONS,
     )
 
 

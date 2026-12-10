@@ -116,6 +116,13 @@ adapter does not project that text. It reads session metadata, payload-free
 tool names, and numeric fields on `shell.turn.inference_done` rows in the
 local inference log. Grok session storage is read-only.
 
+Freehand journals mix usage rows with prompt, reply, reasoning, and tool text.
+Token Meter keeps only allowlisted numeric fields, timestamps, tool names,
+exit status, and result sizes from `model_call`, `tool_call`, `tool_result`,
+and `user` rows, and reads only the `id`, `project`, and `cwd` keys of
+`session.json` and the `provider`, `model`, and `context_window` keys of
+`config.json`. Freehand session storage is read-only.
+
 The menu-bar quota view is a bounded exception to otherwise local processing.
 It makes read-only account-usage requests to the provider matching the local
 credential: Codex through its local app-server or signed-in usage API, Claude
