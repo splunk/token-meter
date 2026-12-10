@@ -376,7 +376,7 @@ async function reloadDiscounts(){
  const token=agentActionToken();
  if(!token)return;
  try{
-  const response=await fetch('/api/v1/cost-discounts',{headers:{'X-Token-Meter-Action':token},cache:'no-store'});
+  const response=await fetch('/settings/api-cost-discounts',{headers:{'X-Token-Meter-Action':token},cache:'no-store'});
   const settings=await response.json();
   if(response.ok&&settings.ok){if(LATEST)LATEST.cost_discounts=settings;renderDiscounts(settings);}
  }catch(_error){/* Keep the current view; the next live refresh carries fresh discounts. */}
@@ -419,7 +419,7 @@ $('discount-rotate').onclick=async()=>{
  const token=agentActionToken();
  if(!token){discountSay('Settings are not ready yet. Wait for live state and try again.','warn');return;}
  try{
-  const response=await fetch('/api/v1/api-token/rotate',{method:'POST',headers:{'Content-Type':'application/json','X-Token-Meter-Action':token},body:'{}'});
+  const response=await fetch('/settings/api-token/rotate',{method:'POST',headers:{'Content-Type':'application/json','X-Token-Meter-Action':token},body:'{}'});
   const result=await response.json().catch(()=>({}));
   if(!response.ok||!result.ok)throw new Error(result.error||'A new token could not be issued.');
   discountSay('New token issued. This browser stays signed in; other browsers and tools using the old token must sign in again or read the new one.','warn');

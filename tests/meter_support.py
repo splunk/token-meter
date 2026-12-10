@@ -86,6 +86,23 @@ class LocalApiHttpBase(unittest.TestCase):
             patcher.start()
             self.addCleanup(patcher.stop)
         self.token = meter.ensure_api_token()
+        for name, callback in (('cross', lambda: {}), ('health', lambda: {'runtime_ids': []})):
+            patcher = mock.patch.object(meter._local_read_api, name, callback)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.feed_path = self.tmp / 'session-api-state.sqlite3'
+        feed = meter.SessionFeed(self.feed_path)
+        patcher = mock.patch.object(meter._local_read_api, 'feed', feed)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        patcher = mock.patch.object(meter, '_local_read_feed', feed)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        service = meter._new_local_api_service()
+        patcher = mock.patch.object(meter, '_local_read_service', service)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.addCleanup(service.close)
 
     def session_cookie(self, token=None):
         name = meter._local_auth.session_cookie_name(self.port)

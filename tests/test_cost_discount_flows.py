@@ -574,77 +574,77 @@ class CostDiscountHttpTests(LocalApiHttpBase):
                                                 "channel": "any", "percent": 62}}]}
 
     def test_bearer_and_action_tokens_are_accepted_and_others_refused(self):
-        self.assertEqual(self.request("GET", "/api/v1/cost-discounts")[0], 200)
-        self.assertEqual(self.request("GET", "/api/v1/cost-discounts", bearer=False, action=True,
+        self.assertEqual(self.request("GET", "/settings/api-cost-discounts")[0], 200)
+        self.assertEqual(self.request("GET", "/settings/api-cost-discounts", bearer=False, action=True,
                                       cookie=True)[0], 200)
         # The action token alone is readable by other local accounts, so it no longer authenticates.
-        self.assertEqual(self.request("GET", "/api/v1/cost-discounts", bearer=False, action=True)[0], 401)
+        self.assertEqual(self.request("GET", "/settings/api-cost-discounts", bearer=False, action=True)[0], 401)
         for bearer in (False, "x" * 43):
-            status, payload, _ = self.request("GET", "/api/v1/cost-discounts", bearer=bearer)
+            status, payload, _ = self.request("GET", "/settings/api-cost-discounts", bearer=bearer)
             self.assertEqual((status, payload), (401, {"ok": False, "error": "Unauthorized."}))
-        status, payload, _ = self.request("POST", "/api/v1/cost-discounts", self.UPSERT, bearer=False)
+        status, payload, _ = self.request("POST", "/settings/api-cost-discounts", self.UPSERT, bearer=False)
         self.assertEqual(status, 401)
 
     def test_host_and_origin_must_be_loopback(self):
         for host in ("evil.example:{}".format(self.port), "127.0.0.1:1", "127.0.0.1"):
-            status, payload, _ = self.request("GET", "/api/v1/cost-discounts", host=host)
+            status, payload, _ = self.request("GET", "/settings/api-cost-discounts", host=host)
             self.assertEqual((status, payload), (403, {"ok": False, "error": "Forbidden."}))
-        self.assertEqual(self.request("GET", "/api/v1/cost-discounts",
+        self.assertEqual(self.request("GET", "/settings/api-cost-discounts",
                                       host="localhost:{}".format(self.port))[0], 200)
-        status, _, _ = self.request("POST", "/api/v1/cost-discounts", self.UPSERT, origin="https://evil.example")
+        status, _, _ = self.request("POST", "/settings/api-cost-discounts", self.UPSERT, origin="https://evil.example")
         self.assertEqual(status, 403)
         self.assertFalse(self.settings.exists())
 
     def test_limits_and_validation_errors(self):
-        status, payload, _ = self.request("POST", "/api/v1/cost-discounts", raw=b"{" + b" " * 9000 + b"}")
+        status, payload, _ = self.request("POST", "/settings/api-cost-discounts", raw=b"{" + b" " * 9000 + b"}")
         self.assertEqual((status, payload["error"]), (413, "Request too large."))
-        self.assertEqual(self.request("POST", "/api/v1/cost-discounts", raw=b"{nope")[0], 400)
-        status, payload, _ = self.request("POST", "/api/v1/cost-discounts", {"ops": [{"op": "upsert", "rule": {
+        self.assertEqual(self.request("POST", "/settings/api-cost-discounts", raw=b"{nope")[0], 400)
+        status, payload, _ = self.request("POST", "/settings/api-cost-discounts", {"ops": [{"op": "upsert", "rule": {
             "price_list": "openai", "percent": 100}}]})
         self.assertEqual((status, payload["error"]),
                          (400, "Discount percent must be more than 0 and less than 100."))
         self.scheduled.assert_not_called()
 
     def test_write_records_client_conflicts_and_idempotent_repeat(self):
-        status, payload, _ = self.request("POST", "/api/v1/cost-discounts", self.UPSERT, client="contract-sync")
+        status, payload, _ = self.request("POST", "/settings/api-cost-discounts", self.UPSERT, client="contract-sync")
         self.assertEqual(status, 200, payload)
         self.assertEqual((payload["changed"], payload["recalculation"]), (True, "scheduled"))
         self.assertEqual(payload["rules"][0]["set_by"], "contract-sync")
         self.assertEqual(payload["pricing_revision"], meter.pricing_fingerprint())
         self.assertEqual(self.scheduled.call_count, 1)
-        status, again, _ = self.request("POST", "/api/v1/cost-discounts", self.UPSERT, client="<bad>")
+        status, again, _ = self.request("POST", "/settings/api-cost-discounts", self.UPSERT, client="<bad>")
         self.assertEqual((status, again["changed"], again["recalculation"]), (200, False, "complete"))
         self.assertEqual(self.scheduled.call_count, 1)
-        status, stale, _ = self.request("POST", "/api/v1/cost-discounts", {
+        status, stale, _ = self.request("POST", "/settings/api-cost-discounts", {
             "expected_revision": "r_0000000000000000", **self.UPSERT})
         self.assertEqual((status, stale["revision"]), (409, payload["revision"]))
-        status, other, _ = self.request("POST", "/api/v1/cost-discounts", {"ops": [{"op": "upsert", "rule": {
+        status, other, _ = self.request("POST", "/settings/api-cost-discounts", {"ops": [{"op": "upsert", "rule": {
             "price_list": "anthropic", "percent": 5}}]}, client="<bad>")
         self.assertEqual(other["rules"][0]["set_by"], "Another tool")
 
     def test_resolve_endpoint(self):
-        self.request("POST", "/api/v1/cost-discounts", self.UPSERT)
+        self.request("POST", "/settings/api-cost-discounts", self.UPSERT)
         status, payload, _ = self.request(
-            "GET", "/api/v1/cost-discounts/resolve?price_list=openai&channel=azure&at=2026-10-01T12:00:00Z")
+            "GET", "/settings/api-cost-discounts/resolve?price_list=openai&channel=azure&at=2026-10-01T12:00:00Z")
         self.assertEqual((status, payload["percent"]), (200, 62))
         self.assertRegex(payload["rule_id"], r"^d_")
-        status, none, _ = self.request("GET", "/api/v1/cost-discounts/resolve?price_list=cursor&channel=any&at=1")
+        status, none, _ = self.request("GET", "/settings/api-cost-discounts/resolve?price_list=cursor&channel=any&at=1")
         self.assertEqual((status, none["percent"], none["rule_id"]), (200, None, None))
-        self.assertEqual(self.request("GET", "/api/v1/cost-discounts/resolve?price_list=google&channel=any")[0], 400)
-        self.assertEqual(self.request("GET", "/api/v1/cost-discounts/resolve?price_list=openai&channel=x")[0], 400)
+        self.assertEqual(self.request("GET", "/settings/api-cost-discounts/resolve?price_list=google&channel=any")[0], 400)
+        self.assertEqual(self.request("GET", "/settings/api-cost-discounts/resolve?price_list=openai&channel=x")[0], 400)
         self.assertEqual(self.request(
-            "GET", "/api/v1/cost-discounts/resolve?price_list=openai&channel=any&at=2026-10-01")[0], 400)
+            "GET", "/settings/api-cost-discounts/resolve?price_list=openai&channel=any&at=2026-10-01")[0], 400)
 
     def test_rotate_replaces_token_and_old_token_stops_working(self):
         old = self.token
-        status, payload, text = self.request("POST", "/api/v1/api-token/rotate", raw=b"")
+        status, payload, text = self.request("POST", "/settings/api-token/rotate", raw=b"")
         self.assertEqual((status, payload), (200, {"ok": True}))
         new = self.token_path.read_text().strip()
         self.assertNotEqual(new, old)
         self.assertNotIn(new, text)
-        self.assertEqual(self.request("GET", "/api/v1/cost-discounts", bearer=old)[0], 401)
-        self.assertEqual(self.request("GET", "/api/v1/cost-discounts", bearer=new)[0], 200)
-        self.assertEqual(self.request("POST", "/api/v1/api-token/rotate", raw=b"", bearer=False)[0], 401)
+        self.assertEqual(self.request("GET", "/settings/api-cost-discounts", bearer=old)[0], 401)
+        self.assertEqual(self.request("GET", "/settings/api-cost-discounts", bearer=new)[0], 200)
+        self.assertEqual(self.request("POST", "/settings/api-token/rotate", raw=b"", bearer=False)[0], 401)
 
     def test_token_file_is_private_and_reused_across_restarts(self):
         self.assertEqual(self.token_path.stat().st_mode & 0o777, 0o600)
@@ -656,7 +656,7 @@ class CostDiscountHttpTests(LocalApiHttpBase):
     def test_token_never_appears_in_dashboard_or_health_payloads(self):
         with mock.patch.dict(meter._xsess, {"data": {"pricing_revision": "p_old"}, "at": time.time()}), \
                 mock.patch.object(meter, "provider_quota_snapshots", return_value={}):
-            for path in ("/state", "/health", "/menubar", "/api/v1/cost-discounts"):
+            for path in ("/state", "/health", "/menubar", "/settings/api-cost-discounts"):
                 with self.subTest(path=path):
                     _status, _payload, text = self.request("GET", path)
                     self.assertNotIn(self.token, text)
@@ -674,7 +674,7 @@ class CostDiscountHttpTests(LocalApiHttpBase):
         self.assertEqual((payload["rules"][0]["source"], payload["rules"][0]["set_by"]), ("dashboard", "Settings"))
 
     def test_health_reports_new_pricing_revision_once_recalculation_completes(self):
-        self.request("POST", "/api/v1/cost-discounts", self.UPSERT)
+        self.request("POST", "/settings/api-cost-discounts", self.UPSERT)
         expected = meter.pricing_fingerprint()
         self.assertEqual(meter.health_state()[0]["pricing_revision"], "p_old")
         with mock.patch.object(meter, "schedule_pricing_recalculation", _REAL_SCHEDULE), \
@@ -719,22 +719,22 @@ class BudgetApiHttpTests(LocalApiHttpBase):
         return json.loads(self.settings.read_text())
 
     def test_gate_matches_the_discount_api(self):
-        self.assertEqual(self.request("GET", "/api/v1/budgets")[0], 200)
-        self.assertEqual(self.request("GET", "/api/v1/budgets", bearer=False, action=True, cookie=True)[0], 200)
-        self.assertEqual(self.request("GET", "/api/v1/budgets", bearer=False, action=True)[0], 401)
-        self.assertEqual(self.request("GET", "/api/v1/budgets", bearer=False)[0], 401)
-        self.assertEqual(self.request("GET", "/api/v1/budgets", bearer="x" * 43)[0], 401)
-        self.assertEqual(self.request("GET", "/api/v1/budgets", host="evil.example:{}".format(self.port))[0], 403)
-        self.assertEqual(self.request("POST", "/api/v1/budgets", {"thresholds": [50]},
+        self.assertEqual(self.request("GET", "/settings/api-budgets")[0], 200)
+        self.assertEqual(self.request("GET", "/settings/api-budgets", bearer=False, action=True, cookie=True)[0], 200)
+        self.assertEqual(self.request("GET", "/settings/api-budgets", bearer=False, action=True)[0], 401)
+        self.assertEqual(self.request("GET", "/settings/api-budgets", bearer=False)[0], 401)
+        self.assertEqual(self.request("GET", "/settings/api-budgets", bearer="x" * 43)[0], 401)
+        self.assertEqual(self.request("GET", "/settings/api-budgets", host="evil.example:{}".format(self.port))[0], 403)
+        self.assertEqual(self.request("POST", "/settings/api-budgets", {"thresholds": [50]},
                                       origin="https://evil.example")[0], 403)
-        self.assertEqual(self.request("POST", "/api/v1/budgets", raw=b"{" + b" " * 9000 + b"}")[0], 413)
-        self.assertEqual(self.request("POST", "/api/v1/budgets", raw=b"{nope")[0], 400)
-        self.assertEqual(self.request("POST", "/api/v1/budgets", {"thresholds": [50]},
+        self.assertEqual(self.request("POST", "/settings/api-budgets", raw=b"{" + b" " * 9000 + b"}")[0], 413)
+        self.assertEqual(self.request("POST", "/settings/api-budgets", raw=b"{nope")[0], 400)
+        self.assertEqual(self.request("POST", "/settings/api-budgets", {"thresholds": [50]},
                                       content_type="text/plain")[0], 415)
         self.assertEqual(self.saved()["budgets"]["allocations"], {"claude": 100, "codex": 50})
 
     def test_get_shape_never_includes_session_budgets(self):
-        status, payload, text = self.request("GET", "/api/v1/budgets")
+        status, payload, text = self.request("GET", "/settings/api-budgets")
         self.assertEqual(status, 200)
         self.assertEqual(set(payload), {"ok", "revision", "budgets", "runtimes", "limits", "month"})
         self.assertRegex(payload["revision"], r"^b_[0-9a-f]{16}$")
@@ -752,12 +752,12 @@ class BudgetApiHttpTests(LocalApiHttpBase):
         cross = {"budget": {"month": "2026-10", "spend": 70.0, "partial": True},
                  "monthly": [{"month": "2026-10", "cost": 70.0, "discount_usd": 30.0}]}
         with mock.patch.object(meter, "STATE", {"ok": True, "xsession": cross}):
-            payload = self.request("GET", "/api/v1/budgets")[1]
+            payload = self.request("GET", "/settings/api-budgets")[1]
         self.assertEqual(payload["month"], {"month": "2026-10", "spent": 70.0, "list_spent": 100.0,
                                             "coverage_partial": True})
 
     def test_partial_allocation_merge_keeps_other_runtimes_and_session_caps(self):
-        status, payload, _ = self.request("POST", "/api/v1/budgets", {"allocations": {"cursor": 25}},
+        status, payload, _ = self.request("POST", "/settings/api-budgets", {"allocations": {"cursor": 25}},
                                           client="budget-sync")
         self.assertEqual(status, 200, payload)
         self.assertTrue(payload["changed"])
@@ -768,7 +768,7 @@ class BudgetApiHttpTests(LocalApiHttpBase):
         self.assertEqual(saved["budgets"]["session_budgets"], {"private-session-id": 3.0})
         self.assertEqual(saved["updates"], {"enabled": False})
         self.refresh.assert_called_once_with()
-        self.assertEqual(self.request("GET", "/api/v1/budgets")[1]["revision"], payload["revision"])
+        self.assertEqual(self.request("GET", "/settings/api-budgets")[1]["revision"], payload["revision"])
 
     def test_validation_messages(self):
         cases = (
@@ -784,19 +784,19 @@ class BudgetApiHttpTests(LocalApiHttpBase):
         before = self.settings.read_text()
         for body, message in cases:
             with self.subTest(body=body):
-                status, payload, _ = self.request("POST", "/api/v1/budgets", body)
+                status, payload, _ = self.request("POST", "/settings/api-budgets", body)
                 self.assertEqual((status, payload["error"]), (400, message))
         self.assertEqual(self.settings.read_text(), before)
         self.refresh.assert_not_called()
 
     def test_stale_revision_conflicts_and_repeat_is_a_no_op(self):
-        stale = self.request("GET", "/api/v1/budgets")[1]["revision"]
-        first = self.request("POST", "/api/v1/budgets", {"thresholds": [50, 100]})[1]
-        status, conflict, _ = self.request("POST", "/api/v1/budgets", {
+        stale = self.request("GET", "/settings/api-budgets")[1]["revision"]
+        first = self.request("POST", "/settings/api-budgets", {"thresholds": [50, 100]})[1]
+        status, conflict, _ = self.request("POST", "/settings/api-budgets", {
             "expected_revision": stale, "thresholds": [60]})
         self.assertEqual((status, conflict["revision"]), (409, first["revision"]))
         mtime = self.settings.stat().st_mtime_ns
-        status, again, _ = self.request("POST", "/api/v1/budgets", {
+        status, again, _ = self.request("POST", "/settings/api-budgets", {
             "expected_revision": first["revision"], "thresholds": [50, 100]})
         self.assertEqual((status, again["changed"], again["revision"]), (200, False, first["revision"]))
         self.assertEqual(self.settings.stat().st_mtime_ns, mtime)
@@ -806,11 +806,11 @@ class BudgetApiHttpTests(LocalApiHttpBase):
         with mock.patch.object(meter, "refresh_cross_session_state", _REAL_REFRESH), \
                 mock.patch.object(meter, "all_session_sources", return_value=[]), \
                 mock.patch.dict(meter._xsess, {"data": None, "at": 0.0}):
-            self.request("POST", "/api/v1/budgets", {"allocations": {"claude": 400}})
+            self.request("POST", "/settings/api-budgets", {"allocations": {"claude": 400}})
             budget = meter._xsess["data"]["budget"]
             self.assertEqual(budget["budget"], 450)
             self.assertTrue(budget["configured"])
-            month = self.request("GET", "/api/v1/budgets")[1]["month"]
+            month = self.request("GET", "/settings/api-budgets")[1]["month"]
         self.assertEqual(month["spent"], 0.0)
 
 

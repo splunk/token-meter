@@ -1,0 +1,668 @@
+{
+  "activations": {
+    "aggregation": "sum_disjoint_rows",
+    "meaning": "Observed skill activations. Plugin packs infer use from member activations.",
+    "type": "integer",
+    "unit": "activations"
+  },
+  "active_days": {
+    "aggregation": "sum_disjoint_rows",
+    "meaning": "Observed counts over disjoint rows at the declared dataset grain.",
+    "type": "integer",
+    "unit": "count"
+  },
+  "agent_spend_share": {
+    "aggregation": "non_additive",
+    "meaning": "Child-run share of covered group spend.",
+    "type": "number",
+    "unit": "ratio"
+  },
+  "agents": {
+    "aggregation": "sum_disjoint_rows",
+    "meaning": "Child runs represented by disjoint aggregate rows.",
+    "type": "integer",
+    "unit": "child_runs"
+  },
+  "attempt_samples": {
+    "aggregation": "sum_disjoint_rows",
+    "meaning": "Observed counts over disjoint rows at the declared dataset grain.",
+    "type": "integer",
+    "unit": "count"
+  },
+  "attempts": {
+    "aggregation": "sum_disjoint_rows",
+    "meaning": "Observed attempts counted over disjoint dataset rows.",
+    "type": "integer",
+    "unit": "attempts"
+  },
+  "attention_agents": {
+    "aggregation": "sum_disjoint_rows",
+    "meaning": "Observed child-run or parent-session coverage count over disjoint rows.",
+    "type": "integer",
+    "unit": "child_runs"
+  },
+  "available": {
+    "aggregation": "non_additive",
+    "meaning": "Whether the source reports this evidence as available.",
+    "type": "boolean",
+    "unit": "boolean"
+  },
+  "avg_s": {
+    "aggregation": "sum_disjoint_rows",
+    "meaning": "Measured or derived duration in seconds over the row grain.",
+    "type": "number",
+    "unit": "seconds"
+  },
+  "avg_ttft_ms": {
+    "aggregation": "non_additive",
+    "meaning": "Average time to first token over the source's timed samples.",
+    "type": "number",
+    "unit": "milliseconds"
+  },
+  "cache_covered_input_tokens": {
+    "aggregation": "sum_disjoint_rows",
+    "meaning": "Observed token count over disjoint rows at the declared dataset grain.",
+    "type": "integer",
+    "unit": "tokens"
+  },
+  "cache_read_ratio": {
+    "aggregation": "non_additive",
+    "meaning": "Ratio or coverage fraction over the source's measured samples.",
+    "type": "number",
+    "unit": "ratio"
+  },
+  "cache_read_tokens": {
+    "aggregation": "sum_disjoint_rows",
+    "meaning": "Cache-read tokens counted over the dataset row grain.",
+    "type": "integer",
+    "unit": "tokens"
+  },
+  "cache_write_1h_tokens": {
+    "aggregation": "sum_disjoint_rows",
+    "meaning": "Observed token count over disjoint rows at the declared dataset grain.",
+    "type": "integer",
+    "unit": "tokens"
+  },
+  "cache_write_5m_tokens": {
+    "aggregation": "sum_disjoint_rows",
+    "meaning": "Observed token count over disjoint rows at the declared dataset grain.",
+    "type": "integer",
+    "unit": "tokens"
+  },
+  "cache_write_tokens": {
+    "aggregation": "sum_disjoint_rows",
+    "meaning": "Cache-write tokens counted over the dataset row grain.",
+    "type": "integer",
+    "unit": "tokens"
+  },
+  "cache_write_unspecified_tokens": {
+    "aggregation": "sum_disjoint_rows",
+    "meaning": "Observed token count over disjoint rows at the declared dataset grain.",
+    "type": "integer",
+    "unit": "tokens"
+  },
+  "calls": {
+    "aggregation": "sum_disjoint_rows",
+    "meaning": "Observed calls counted over disjoint dataset rows.",
+    "type": "integer",
+    "unit": "calls"
+  },
+  "changed_lines": {
+    "aggregation": "sum_disjoint_rows",
+    "meaning": "Added plus deleted lines in observed successful pushes.",
+    "type": "integer",
+    "unit": "lines"
+  },
+  "complete_agents": {
+    "aggregation": "sum_disjoint_rows",
+    "meaning": "Observed counts over disjoint rows at the declared dataset grain.",
+    "type": "integer",
+    "unit": "child_runs"
+  },
+  "context_peak": {
+    "aggregation": "max",
+    "meaning": "Highest observed context size within the row.",
+    "type": "integer",
+    "unit": "tokens"
+  },
+  "cost": {
+    "aggregation": "sum_disjoint_rows",
+    "meaning": "API equivalent or runtime reported spend, using the displayed pricing policy.",
+    "type": "number",
+    "unit": "USD"
+  },
+  "cost_covered_agents": {
+    "aggregation": "sum_disjoint_rows",
+    "meaning": "Observed child-run or parent-session coverage count over disjoint rows.",
+    "type": "integer",
+    "unit": "child_runs"
+  },
+  "cost_covered_cost": {
+    "aggregation": "sum_disjoint_rows",
+    "meaning": "Cost covered by the source evidence over disjoint rows.",
+    "type": "number",
+    "unit": "USD"
+  },
+  "cost_covered_executions": {
+    "aggregation": "sum_disjoint_rows",
+    "meaning": "Observed counts over disjoint rows at the declared dataset grain.",
+    "type": "integer",
+    "unit": "count"
+  },
+  "cost_covered_output_tokens": {
+    "aggregation": "sum_disjoint_rows",
+    "meaning": "Observed token count over disjoint rows at the declared dataset grain.",
+    "type": "integer",
+    "unit": "tokens"
+  },
+  "cost_per_agent": {
+    "aggregation": "non_additive",
+    "meaning": "Non-additive spend per child run.",
+    "type": "number",
+    "unit": "USD/child_run"
+  },
+  "covered_child_cost": {
+    "aggregation": "sum_disjoint_rows",
+    "meaning": "Known spend or covered spend over disjoint child-run rows.",
+    "type": "number",
+    "unit": "USD"
+  },
+  "covered_group_cost": {
+    "aggregation": "sum_disjoint_rows",
+    "meaning": "Known spend or covered spend over disjoint child-run rows.",
+    "type": "number",
+    "unit": "USD"
+  },
+  "definition_tokens": {
+    "aggregation": "sum_disjoint_rows",
+    "meaning": "Estimated definition tokens associated with the capability.",
+    "type": "integer",
+    "unit": "tokens"
+  },
+  "discount_usd": {
+    "aggregation": "sum_disjoint_rows",
+    "meaning": "Discount amount applied to the corresponding cost measure.",
+    "type": "number",
+    "unit": "USD"
+  },
+  "duration_s": {
+    "aggregation": "sum_disjoint_rows",
+    "meaning": "Measured or derived duration in seconds over the row grain.",
+    "type": "number",
+    "unit": "seconds"
+  },
+  "estimated_cost": {
+    "aggregation": "sum_disjoint_rows",
+    "meaning": "Cost estimated from usage and the effective price catalog.",
+    "type": "number",
+    "unit": "USD"
+  },
+  "estimated_tokens": {
+    "aggregation": "sum_disjoint_rows",
+    "meaning": "Observed token count over disjoint rows at the declared dataset grain.",
+    "type": "integer",
+    "unit": "tokens"
+  },
+  "executions": {
+    "aggregation": "sum_disjoint_rows",
+    "meaning": "Observed model executions counted over disjoint dataset rows.",
+    "type": "integer",
+    "unit": "executions"
+  },
+  "failed_attempts": {
+    "aggregation": "sum_disjoint_rows",
+    "meaning": "Observed failed attempts counted over disjoint dataset rows.",
+    "type": "integer",
+    "unit": "attempts"
+  },
+  "group_cost_covered_sessions": {
+    "aggregation": "sum_disjoint_rows",
+    "meaning": "Parent sessions with covered child-run spend evidence.",
+    "type": "integer",
+    "unit": "sessions"
+  },
+  "incomplete_agents": {
+    "aggregation": "sum_disjoint_rows",
+    "meaning": "Observed counts over disjoint rows at the declared dataset grain.",
+    "type": "integer",
+    "unit": "child_runs"
+  },
+  "input_tokens": {
+    "aggregation": "sum_disjoint_rows",
+    "meaning": "Input tokens counted over the dataset row grain.",
+    "type": "integer",
+    "unit": "tokens"
+  },
+  "io_covered_executions": {
+    "aggregation": "sum_disjoint_rows",
+    "meaning": "Observed counts over disjoint rows at the declared dataset grain.",
+    "type": "integer",
+    "unit": "count"
+  },
+  "io_covered_input_tokens": {
+    "aggregation": "sum_disjoint_rows",
+    "meaning": "Observed token count over disjoint rows at the declared dataset grain.",
+    "type": "integer",
+    "unit": "tokens"
+  },
+  "io_covered_output_tokens": {
+    "aggregation": "sum_disjoint_rows",
+    "meaning": "Observed token count over disjoint rows at the declared dataset grain.",
+    "type": "integer",
+    "unit": "tokens"
+  },
+  "known_cache_read_tokens": {
+    "aggregation": "sum_disjoint_rows",
+    "meaning": "Observed token count over disjoint rows at the declared dataset grain.",
+    "type": "integer",
+    "unit": "tokens"
+  },
+  "known_cache_write_tokens": {
+    "aggregation": "sum_disjoint_rows",
+    "meaning": "Observed token count over disjoint rows at the declared dataset grain.",
+    "type": "integer",
+    "unit": "tokens"
+  },
+  "known_cost": {
+    "aggregation": "sum_disjoint_rows",
+    "meaning": "Known spend or covered spend over disjoint child-run rows.",
+    "type": "number",
+    "unit": "USD"
+  },
+  "known_input_tokens": {
+    "aggregation": "sum_disjoint_rows",
+    "meaning": "Observed token count over disjoint rows at the declared dataset grain.",
+    "type": "integer",
+    "unit": "tokens"
+  },
+  "known_output_tokens": {
+    "aggregation": "sum_disjoint_rows",
+    "meaning": "Observed token count over disjoint rows at the declared dataset grain.",
+    "type": "integer",
+    "unit": "tokens"
+  },
+  "known_reasoning_tokens": {
+    "aggregation": "sum_disjoint_rows",
+    "meaning": "Observed token count over disjoint rows at the declared dataset grain.",
+    "type": "integer",
+    "unit": "tokens"
+  },
+  "known_tokens": {
+    "aggregation": "sum_disjoint_rows",
+    "meaning": "Known token count, including rows whose total coverage may be partial.",
+    "type": "integer",
+    "unit": "tokens"
+  },
+  "last_ts": {
+    "aggregation": "non_additive",
+    "meaning": "Latest source timestamp represented by the row.",
+    "type": "number",
+    "unit": "unix_seconds"
+  },
+  "logs": {
+    "aggregation": "sum_disjoint_rows",
+    "meaning": "Observed counts over disjoint rows at the declared dataset grain.",
+    "type": "integer",
+    "unit": "count"
+  },
+  "max_s": {
+    "aggregation": "sum_disjoint_rows",
+    "meaning": "Measured or derived duration in seconds over the row grain.",
+    "type": "number",
+    "unit": "seconds"
+  },
+  "max_wait_s": {
+    "aggregation": "sum_disjoint_rows",
+    "meaning": "Measured or derived duration in seconds over the row grain.",
+    "type": "number",
+    "unit": "seconds"
+  },
+  "median_cache_ratio": {
+    "aggregation": "non_additive",
+    "meaning": "Median cache ratio across model execution samples in the row.",
+    "type": "number",
+    "unit": "ratio"
+  },
+  "median_cost": {
+    "aggregation": "non_additive",
+    "meaning": "Median spend per child run; non-additive.",
+    "type": "number",
+    "unit": "USD/child_run"
+  },
+  "median_model_calls": {
+    "aggregation": "non_additive",
+    "meaning": "Median model calls across model execution samples in the row.",
+    "type": "number",
+    "unit": "calls"
+  },
+  "median_peak_input_tokens": {
+    "aggregation": "non_additive",
+    "meaning": "Median peak input context across model execution samples in the row.",
+    "type": "number",
+    "unit": "tokens"
+  },
+  "median_tokens_per_second": {
+    "aggregation": "non_additive",
+    "meaning": "Token generation rate over the source's timed samples.",
+    "type": "number",
+    "unit": "tokens/second"
+  },
+  "median_tool_calls": {
+    "aggregation": "non_additive",
+    "meaning": "Median tool calls across model execution samples in the row.",
+    "type": "number",
+    "unit": "calls"
+  },
+  "median_workload_output_tokens": {
+    "aggregation": "non_additive",
+    "meaning": "Median output tokens across model execution samples in the row.",
+    "type": "number",
+    "unit": "tokens"
+  },
+  "opus_share": {
+    "aggregation": "non_additive",
+    "meaning": "Ratio or coverage fraction over the source's measured samples.",
+    "type": "number",
+    "unit": "ratio"
+  },
+  "output_per_dollar": {
+    "aggregation": "non_additive",
+    "meaning": "Output tokens per dollar over the source's covered usage.",
+    "type": "number",
+    "unit": "tokens/USD"
+  },
+  "output_tokens": {
+    "aggregation": "sum_disjoint_rows",
+    "meaning": "Output tokens counted over the dataset row grain.",
+    "type": "integer",
+    "unit": "tokens"
+  },
+  "output_tps": {
+    "aggregation": "non_additive",
+    "meaning": "Output pace over timed samples.",
+    "type": "number",
+    "unit": "tokens/second"
+  },
+  "p50_s": {
+    "aggregation": "sum_disjoint_rows",
+    "meaning": "Measured or derived duration in seconds over the row grain.",
+    "type": "number",
+    "unit": "seconds"
+  },
+  "p95_cost": {
+    "aggregation": "non_additive",
+    "meaning": "95th percentile spend per child run; non-additive.",
+    "type": "number",
+    "unit": "USD/child_run"
+  },
+  "p95_s": {
+    "aggregation": "sum_disjoint_rows",
+    "meaning": "Measured or derived duration in seconds over the row grain.",
+    "type": "number",
+    "unit": "seconds"
+  },
+  "p95_tokens_per_second": {
+    "aggregation": "non_additive",
+    "meaning": "Token generation rate over the source's timed samples.",
+    "type": "number",
+    "unit": "tokens/second"
+  },
+  "parent_sessions": {
+    "aggregation": "sum_disjoint_rows",
+    "meaning": "Parent sessions with covered child-run spend evidence.",
+    "type": "integer",
+    "unit": "sessions"
+  },
+  "premium_share": {
+    "aggregation": "non_additive",
+    "meaning": "Ratio or coverage fraction over the source's measured samples.",
+    "type": "number",
+    "unit": "ratio"
+  },
+  "reasoning_executions": {
+    "aggregation": "sum_disjoint_rows",
+    "meaning": "Observed counts over disjoint rows at the declared dataset grain.",
+    "type": "integer",
+    "unit": "count"
+  },
+  "reasoning_output_tokens": {
+    "aggregation": "sum_disjoint_rows",
+    "meaning": "Observed token count over disjoint rows at the declared dataset grain.",
+    "type": "integer",
+    "unit": "tokens"
+  },
+  "reasoning_ratio": {
+    "aggregation": "non_additive",
+    "meaning": "Ratio or coverage fraction over the source's measured samples.",
+    "type": "number",
+    "unit": "ratio"
+  },
+  "reasoning_tokens": {
+    "aggregation": "sum_disjoint_rows",
+    "meaning": "Reasoning tokens counted over the dataset row grain.",
+    "type": "integer",
+    "unit": "tokens"
+  },
+  "reasoning_unavailable_executions": {
+    "aggregation": "sum_disjoint_rows",
+    "meaning": "Observed counts over disjoint rows at the declared dataset grain.",
+    "type": "integer",
+    "unit": "count"
+  },
+  "reported_cost": {
+    "aggregation": "sum_disjoint_rows",
+    "meaning": "Cost directly reported by the source runtime.",
+    "type": "number",
+    "unit": "USD"
+  },
+  "retries": {
+    "aggregation": "sum_disjoint_rows",
+    "meaning": "Observed retries counted over disjoint dataset rows.",
+    "type": "integer",
+    "unit": "retries"
+  },
+  "returned_tokens": {
+    "aggregation": "sum_disjoint_rows",
+    "meaning": "Observed tokens returned by the capability.",
+    "type": "integer",
+    "unit": "tokens"
+  },
+  "samples": {
+    "aggregation": "sum_disjoint_rows",
+    "meaning": "Observed counts over disjoint rows at the declared dataset grain.",
+    "type": "integer",
+    "unit": "count"
+  },
+  "sessions": {
+    "aggregation": "sum_disjoint_rows",
+    "meaning": "Disjoint sessions represented by the dataset row.",
+    "type": "integer",
+    "unit": "sessions"
+  },
+  "thinking_covered_executions": {
+    "aggregation": "sum_disjoint_rows",
+    "meaning": "Observed counts over disjoint rows at the declared dataset grain.",
+    "type": "integer",
+    "unit": "count"
+  },
+  "thinking_executions": {
+    "aggregation": "sum_disjoint_rows",
+    "meaning": "Observed counts over disjoint rows at the declared dataset grain.",
+    "type": "integer",
+    "unit": "count"
+  },
+  "throughput_samples": {
+    "aggregation": "sum_disjoint_rows",
+    "meaning": "Observed counts over disjoint rows at the declared dataset grain.",
+    "type": "integer",
+    "unit": "count"
+  },
+  "timed_output_tokens": {
+    "aggregation": "sum_disjoint_rows",
+    "meaning": "Observed token count over disjoint rows at the declared dataset grain.",
+    "type": "integer",
+    "unit": "tokens"
+  },
+  "timed_samples": {
+    "aggregation": "sum_disjoint_rows",
+    "meaning": "Observed counts over disjoint rows at the declared dataset grain.",
+    "type": "integer",
+    "unit": "count"
+  },
+  "timed_seconds": {
+    "aggregation": "sum_disjoint_rows",
+    "meaning": "Measured or derived duration in seconds over the row grain.",
+    "type": "number",
+    "unit": "seconds"
+  },
+  "timing_coverage": {
+    "aggregation": "non_additive",
+    "meaning": "Ratio or coverage fraction over the source's measured samples.",
+    "type": "number",
+    "unit": "ratio"
+  },
+  "token_covered_agents": {
+    "aggregation": "sum_disjoint_rows",
+    "meaning": "Observed child-run or parent-session coverage count over disjoint rows.",
+    "type": "integer",
+    "unit": "child_runs"
+  },
+  "token_covered_executions": {
+    "aggregation": "sum_disjoint_rows",
+    "meaning": "Observed counts over disjoint rows at the declared dataset grain.",
+    "type": "integer",
+    "unit": "count"
+  },
+  "tokens": {
+    "aggregation": "sum_disjoint_rows",
+    "meaning": "Tokens counted over the denominator named in that dataset.",
+    "type": "integer",
+    "unit": "tokens"
+  },
+  "tokens_per_second": {
+    "aggregation": "non_additive",
+    "meaning": "Token generation rate over the source's timed samples.",
+    "type": "number",
+    "unit": "tokens/second"
+  },
+  "tool_calls": {
+    "aggregation": "sum_disjoint_rows",
+    "meaning": "Observed tool calls counted over disjoint dataset rows.",
+    "type": "integer",
+    "unit": "calls"
+  },
+  "tool_free_output_tokens": {
+    "aggregation": "sum_disjoint_rows",
+    "meaning": "Observed token count over disjoint rows at the declared dataset grain.",
+    "type": "integer",
+    "unit": "tokens"
+  },
+  "tool_free_samples": {
+    "aggregation": "sum_disjoint_rows",
+    "meaning": "Observed counts over disjoint rows at the declared dataset grain.",
+    "type": "integer",
+    "unit": "count"
+  },
+  "tool_free_seconds": {
+    "aggregation": "sum_disjoint_rows",
+    "meaning": "Measured or derived duration in seconds over the row grain.",
+    "type": "number",
+    "unit": "seconds"
+  },
+  "total_cost": {
+    "aggregation": "sum_disjoint_rows",
+    "meaning": "Total cost using the pricing and discount policy for the dataset.",
+    "type": "number",
+    "unit": "USD"
+  },
+  "total_executions": {
+    "aggregation": "sum_disjoint_rows",
+    "meaning": "Observed counts over disjoint rows at the declared dataset grain.",
+    "type": "integer",
+    "unit": "count"
+  },
+  "total_s": {
+    "aggregation": "sum_disjoint_rows",
+    "meaning": "Measured or derived duration in seconds over the row grain.",
+    "type": "number",
+    "unit": "seconds"
+  },
+  "total_sessions": {
+    "aggregation": "sum_disjoint_rows",
+    "meaning": "Observed counts over disjoint rows at the declared dataset grain.",
+    "type": "integer",
+    "unit": "count"
+  },
+  "total_tokens": {
+    "aggregation": "sum_disjoint_rows",
+    "meaning": "Total tokens counted over the denominator named in that dataset.",
+    "type": "integer",
+    "unit": "tokens"
+  },
+  "ttft_s": {
+    "aggregation": "sum_disjoint_rows",
+    "meaning": "Measured or derived duration in seconds over the row grain.",
+    "type": "number",
+    "unit": "seconds"
+  },
+  "ttft_samples": {
+    "aggregation": "sum_disjoint_rows",
+    "meaning": "Observed counts over disjoint rows at the declared dataset grain.",
+    "type": "integer",
+    "unit": "count"
+  },
+  "turns": {
+    "aggregation": "sum_disjoint_rows",
+    "meaning": "Observed counts over disjoint rows at the declared dataset grain.",
+    "type": "integer",
+    "unit": "count"
+  },
+  "unresolved_agents": {
+    "aggregation": "sum_disjoint_rows",
+    "meaning": "Observed child-run or parent-session coverage count over disjoint rows.",
+    "type": "integer",
+    "unit": "child_runs"
+  },
+  "unresolved_known_cost": {
+    "aggregation": "sum_disjoint_rows",
+    "meaning": "Known spend or covered spend over disjoint child-run rows.",
+    "type": "number",
+    "unit": "USD"
+  },
+  "user_pause_seconds": {
+    "aggregation": "sum_disjoint_rows",
+    "meaning": "Measured or derived duration in seconds over the row grain.",
+    "type": "number",
+    "unit": "seconds"
+  },
+  "wait_samples": {
+    "aggregation": "sum_disjoint_rows",
+    "meaning": "Observed counts over disjoint rows at the declared dataset grain.",
+    "type": "integer",
+    "unit": "count"
+  },
+  "wait_seconds": {
+    "aggregation": "sum_disjoint_rows",
+    "meaning": "Measured or derived duration in seconds over the row grain.",
+    "type": "number",
+    "unit": "seconds"
+  },
+  "wall_duration_s": {
+    "aggregation": "sum_disjoint_rows",
+    "meaning": "Measured or derived duration in seconds over the row grain.",
+    "type": "number",
+    "unit": "seconds"
+  },
+  "work_time_s": {
+    "aggregation": "sum_disjoint_rows",
+    "meaning": "Child-agent work seconds; parallel child runs can overlap in wall time.",
+    "type": "number",
+    "unit": "agent_seconds"
+  },
+  "working_agents": {
+    "aggregation": "sum_disjoint_rows",
+    "meaning": "Observed counts over disjoint rows at the declared dataset grain.",
+    "type": "integer",
+    "unit": "child_runs"
+  }
+}

@@ -22,13 +22,13 @@ class ReviewFixHttpTests(LocalApiHttpBase):
 
     def test_s1_out_of_range_dates_are_rejected_by_the_api_and_resolve(self):
         for start in (1e20, "9999-12-31T23:59:59-23:59"):
-            status, payload, _ = self.request("POST", "/api/v1/cost-discounts", {"ops": [
+            status, payload, _ = self.request("POST", "/settings/api-cost-discounts", {"ops": [
                 {"op": "upsert", "rule": {"price_list": "openai", "percent": 5, "start": start}}]})
             self.assertEqual((status, payload["error"]), (400, "Start date must be between 1970 and 2100."))
         self.assertEqual(self.request(
-            "GET", "/api/v1/cost-discounts/resolve?price_list=openai&channel=any&at=100000000000000000000")[0], 400)
+            "GET", "/settings/api-cost-discounts/resolve?price_list=openai&channel=any&at=100000000000000000000")[0], 400)
         self.assertEqual(self.request(
-            "GET", "/api/v1/cost-discounts/resolve?price_list=openai&channel=any&at=9999-12-31T23:59:59-23:59")[0], 400)
+            "GET", "/settings/api-cost-discounts/resolve?price_list=openai&channel=any&at=9999-12-31T23:59:59-23:59")[0], 400)
 
     def test_s1_hand_edited_huge_date_is_ignored_not_fatal(self):
         self.settings.write_text(json.dumps({"cost_discounts": {"version": 1, "rules": [
@@ -41,19 +41,19 @@ class ReviewFixHttpTests(LocalApiHttpBase):
         self.assertEqual((view["rules"], view["invalid_rules"]), ([], 2))
         with mock.patch.dict(meter._xsess, {"data": None, "at": 0.0}):
             self.assertEqual(meter.cross_session(sources=[])["cost_discounts"]["invalid_rules"], 2)
-        self.assertEqual(self.request("GET", "/api/v1/cost-discounts")[0], 200)
+        self.assertEqual(self.request("GET", "/settings/api-cost-discounts")[0], 200)
 
     def test_s2_invalid_stored_budgets_are_refused_not_reset(self):
         stored = {"budgets": {"allocations": {"claude": -5}, "session_budgets": {"sid": 3}}}
         self.settings.write_text(json.dumps(stored))
-        status, payload, _ = self.request("POST", "/api/v1/budgets", {"allocations": {"codex": 5}})
+        status, payload, _ = self.request("POST", "/settings/api-budgets", {"allocations": {"codex": 5}})
         self.assertEqual((status, payload), (409, {"ok": False,
                          "error": "Stored budgets are invalid; fix them in Token Meter first."}))
         self.assertEqual(json.loads(self.settings.read_text()), stored)
 
     def test_s3_deeply_nested_json_is_invalid_json(self):
         # Whether the parser recurses out depends on the Python version, so force that path.
-        routes = (("/api/v1/cost-discounts", {}), ("/api/v1/budgets", {}),
+        routes = (("/settings/api-cost-discounts", {}), ("/settings/api-budgets", {}),
                   ("/settings/budgets", {"bearer": False, "action": True, "cookie": True}))
         real_loads = json.loads
 
@@ -104,7 +104,7 @@ class ReviewFixHttpTests(LocalApiHttpBase):
         )
         for body, message in cases:
             with self.subTest(body=body):
-                status, payload, _ = self.request("POST", "/api/v1/cost-discounts", body)
+                status, payload, _ = self.request("POST", "/settings/api-cost-discounts", body)
                 self.assertEqual((status, payload["error"]), (400, message))
         self.assertFalse(self.settings.exists())
 
@@ -116,7 +116,7 @@ class ReviewFixHttpTests(LocalApiHttpBase):
         view = meter.cost_discount_settings()
         self.assertTrue(view["read_only"])
         self.assertEqual(len(view["rules"]), 1)
-        status, payload, _ = self.request("POST", "/api/v1/cost-discounts", {"ops": [self.RULE]})
+        status, payload, _ = self.request("POST", "/settings/api-cost-discounts", {"ops": [self.RULE]})
         self.assertEqual((status, payload), (409, {"ok": False, "error": "Discounts were saved by a newer Token Meter."}))
         self.assertEqual(json.loads(self.settings.read_text()), stored)
 
@@ -217,7 +217,7 @@ class ReviewRound2HttpTests(LocalApiHttpBase):
         stale = {"pricing_revision": "p_old", "cost_discounts": {"revision": "r_old", "rules": []}}
         with mock.patch.object(meter, "STATE", {"ok": True, "xsession": stale}), \
                 mock.patch.dict(meter._pricing_recalc, {"running": True, "pending": False}):
-            written = self.request("POST", "/api/v1/cost-discounts", {"ops": [self.RULE]})[1]
+            written = self.request("POST", "/settings/api-cost-discounts", {"ops": [self.RULE]})[1]
             state = self.request("GET", "/state")[1]
         self.assertEqual(state["xsession"]["cost_discounts"]["revision"], "r_old")
         self.assertEqual(state["cost_discounts"]["revision"], written["revision"])
@@ -230,7 +230,7 @@ class ReviewRound2HttpTests(LocalApiHttpBase):
                 self.settings.write_text(json.dumps(stored))
                 meter._reset_cost_discount_cache()
                 self.assertTrue(meter.cost_discount_settings()["read_only"])
-                self.assertEqual(self.request("POST", "/api/v1/cost-discounts", {"ops": [self.RULE]})[0], 409)
+                self.assertEqual(self.request("POST", "/settings/api-cost-discounts", {"ops": [self.RULE]})[0], 409)
                 self.assertEqual(json.loads(self.settings.read_text()), stored)
         self.settings.write_text(json.dumps({"cost_discounts": {"rules": []}}))
         meter._reset_cost_discount_cache()
@@ -241,7 +241,7 @@ class ReviewRound2HttpTests(LocalApiHttpBase):
         self.settings.write_text(json.dumps({"cost_discounts": {"version": 1, "rules": [
             {"id": "d_keep0001", "price_list": "anthropic", "channel": "any", "percent": 5}, broken]}}))
         meter._reset_cost_discount_cache()
-        self.assertEqual(self.request("POST", "/api/v1/cost-discounts", {"ops": [self.RULE]})[0], 200)
+        self.assertEqual(self.request("POST", "/settings/api-cost-discounts", {"ops": [self.RULE]})[0], 200)
         rules = json.loads(self.settings.read_text())["cost_discounts"]["rules"]
         self.assertIn(broken, rules)
         self.assertEqual(len(rules), 3)
@@ -251,7 +251,7 @@ class ReviewRound2HttpTests(LocalApiHttpBase):
 
     def test_r4_budgets_get_refuses_invalid_stored_budgets(self):
         self.settings.write_text(json.dumps({"budgets": {"allocations": {"claude": -5}}}))
-        status, payload, _ = self.request("GET", "/api/v1/budgets")
+        status, payload, _ = self.request("GET", "/settings/api-budgets")
         self.assertEqual((status, payload), (409, {"ok": False,
                          "error": "Stored budgets are invalid; fix them in Token Meter first."}))
 
@@ -792,7 +792,7 @@ class ReviewRound2PageAndDocsTests(unittest.TestCase):
         self.assertIn(" if(state.xsession)state.xsession.cost_discounts=state.cost_discounts;", self.page)
         self.assertEqual(self.page.count("adoptFreshDiscounts(state);LATEST=state;"), 2)
         self.assertIn("if(response.status===409)await reloadDiscounts();", self.page)
-        self.assertIn("fetch('/api/v1/cost-discounts',{headers:{'X-Token-Meter-Action':token},cache:'no-store'})",
+        self.assertIn("fetch('/settings/api-cost-discounts',{headers:{'X-Token-Meter-Action':token},cache:'no-store'})",
                       self.page)
 
     def test_r5_status_region_focus_after_remove_and_read_only_selects(self):
@@ -888,7 +888,7 @@ class CostDiscountPageTests(unittest.TestCase):
         self.assertIn("All costs were recalculated.", script)
         self.assertIn("health.pricing_revision===target", script)
         self.assertIn("op:'set_runtime_channels'", script)
-        self.assertIn("/api/v1/api-token/rotate", self.page)
+        self.assertIn("/settings/api-token/rotate", self.page)
         self.assertIn("$('spend-discounts').hidden=!open;", self.page)
 
     def test_totals_show_list_price_beside_discounted_spend(self):

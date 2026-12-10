@@ -9,6 +9,11 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      api_base_sha:
+        description: Exact previous commit SHA for API compatibility comparison
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -51,6 +56,24 @@ jobs:
       - name: Name the checked-out commit main
         run: git switch --quiet -C main
 
+      # Compare generated source contracts, so refreshing a PR's saved fixture
+      # cannot approve a break, and later removals of optional additions fail.
+      - name: Prepare API compatibility base
+        if: runner.os == 'Linux'
+        env:
+          API_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before || inputs.api_base_sha }}
+        run: |
+          base_sha=$(python -B - <<'PY'
+          import os
+          from pathlib import Path
+          from tests.contracts.api_v1_compat import previous_ref
+          print(previous_ref(Path.cwd(), os.environ['API_BASE_SHA']))
+          PY
+          )
+          echo "API compatibility base: $API_BASE_SHA -> $base_sha"
+          git worktree add --detach "$RUNNER_TEMP/token-meter-api-base" "$base_sha"
+          echo "TOKEN_METER_API_BASE=$RUNNER_TEMP/token-meter-api-base" >> "$GITHUB_ENV"
+
       # Most of the suite's wall time is spent waiting on installer and git
       # subprocesses, so it runs more workers than cores.
       - name: Run the test suite
@@ -67,6 +90,7 @@ jobs:
           tests.contracts.test_agent_workflow tests.contracts.test_architecture_guards
           tests.contracts.test_compat tests.contracts.test_contracts tests.contracts.test_design_system
           tests.contracts.test_kiro_extension_budget tests.contracts.test_model_pricing
+          tests.contracts.test_local_api_schema tests.contracts.test_api_v1_compat
           tests.contracts.test_path_cache tests.contracts.test_platform_services
           tests.contracts.test_public_projections tests.contracts.test_quota_privacy
           tests.contracts.test_quota_registry tests.contracts.test_runtime_catalog
@@ -84,6 +108,13 @@ jobs:
           tests.test_current_model_catalog tests.test_goals tests.test_installer_modes tests.test_linux_update
           tests.test_mcp_queries tests.test_mcp_server tests.test_menubar_settings
           tests.test_resource_hygiene
+
+      - name: Remove temporary API compatibility base
+        if: always() && runner.os == 'Linux'
+        run: |
+          if [ -f "$RUNNER_TEMP/token-meter-api-base/.git" ]; then
+            git worktree remove --force "$RUNNER_TEMP/token-meter-api-base"
+          fi
 
   static:
     name: Static checks
