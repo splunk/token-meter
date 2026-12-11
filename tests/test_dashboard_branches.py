@@ -285,7 +285,7 @@ process.stdout.write(JSON.stringify({
 
     def test_all_sessions_search_matches_branch(self):
         out = self.run_node("""
-load(['allSessionsView','childRootId']);var metricAvailable=()=>true;
+load(['allSessionsView','childRunRootId','childRootId']);var childRootRowIds={has:()=>true},childAgentInventoryRecord=()=>null;var metricAvailable=()=>true;
 const rows=[{id:'1',title:'One',branch:'feat/needle-branch',mtime:5},{id:'2',title:'Two',mtime:5}];
 process.stdout.write(JSON.stringify(allSessionsView(rows,{query:'needle'}).rows.map(r=>r.id)));
 """)

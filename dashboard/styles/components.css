@@ -96,7 +96,7 @@
 .sessionChild:hover,.sessionChild:focus-visible{background:rgb(var(--signal-rgb)/.07);outline:none}
 :is(body,body.spectrumApp) .sessionChild:focus-visible{outline:2px solid var(--signal-hi);outline-offset:-2px}
 .sessionChild.matched{background:rgb(var(--signal-rgb)/.05)}
-.sessionChild.dimmed{opacity:.6}
+.sessionChild.dimmed .sessionChildTitle{color:var(--dim)}
 .sessionChildName{display:flex;align-items:center;gap:6px;min-width:0}
 .sessionChildName .chip{flex:none}
 .sessionChildTitle{font-weight:var(--fw-semibold);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}

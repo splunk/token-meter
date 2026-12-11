@@ -67,7 +67,7 @@ class DashboardSessionsLayoutTests1(DashboardLayoutCase):
 const fs=require('fs');
 const page=fs.readFileSync({json.dumps(str(Path(DASHBOARD_PAGE)))},'utf8');
 function extract(name){{let start=page.indexOf(`function ${{name}}(`);if(start<0)throw Error(`missing ${{name}}`);let i=page.indexOf('){{',start)+1,depth=0;for(;i<page.length;i++){{if(page[i]==='{{')depth++;else if(page[i]==='}}'&&--depth===0)return page.slice(start,i+1);}}throw Error(`unclosed ${{name}}`);}}
-const SESSION_SCOPES=['current','all','compare','subagents'];
+const SESSION_SCOPES=['current','all','compare','branches'];
 const calls=[];
 let location={{pathname:'/',hash:'#sessions-all'}};
 const history={{state:null,back(){{calls.push(['back']);}},pushState(state,title,url){{this.state=state;const [path,hash]=String(url).split('#');location={{pathname:path||'/',hash:hash?'#'+hash:''}};calls.push(['push',url]);}},replaceState(state){{this.state=state;}}}};
@@ -126,8 +126,8 @@ process.stdout.write(JSON.stringify(result));
         self.assertEqual(payload["deepLink"]["calls"], [["scope", "current"]])
         self.assertEqual(
             payload["labels"],
-            # The merged Subagents scope is no longer a list to return to.
-            ["Current sessions", "All sessions", "Compare", "Current sessions", "Current sessions"],
+            # The retired Subagents scope returns to All sessions, where subagents now live.
+            ["Current sessions", "All sessions", "Compare", "All sessions", "Current sessions"],
         )
 
     @unittest.skipUnless(shutil.which("node"), "Node.js is required for dashboard JavaScript")
@@ -140,7 +140,7 @@ process.stdout.write(JSON.stringify(result));
 const fs=require('fs');
 const page=fs.readFileSync({json.dumps(str(Path(DASHBOARD_PAGE)))},'utf8');
 function extract(name){{let start=page.indexOf(`function ${{name}}(`);if(start<0)throw Error(`missing ${{name}}`);let i=page.indexOf('{{',start),depth=0;for(;i<page.length;i++){{if(page[i]==='{{')depth++;else if(page[i]==='}}'&&--depth===0)return page.slice(start,i+1);}}throw Error(`unclosed ${{name}}`);}}
-const SESSION_SCOPES=['current','all','compare','subagents'];
+const SESSION_SCOPES=['current','all','compare','branches'];
 eval(extract('normalizeSessionScope'));eval(extract('sessionScopeRoute'));eval(extract('compareKeyFor'));
 eval(extract('mergeAllSessionInventory'));eval(extract('compareDelta'));
 const parent={{id:'root',key:'tparent',title:'Same'}};

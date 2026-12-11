@@ -442,7 +442,7 @@ function loadCompareIds(){
  }catch(error){return [];}
 }
 // All sessions subagent, role, model, branch, and signal filters (rendered by session-groups.js). Declared here, before
-// the router, because a route can set them on first paint..
+// the router, because a route can set them on first paint.
 const GLOBAL_SUBAGENT_FILTERS={
  presence:['tm_global_subagents',['','with','without']],
  role:['tm_global_role',null],
@@ -457,6 +457,8 @@ let globalSubagentFilter=Object.fromEntries(Object.entries(GLOBAL_SUBAGENT_FILTE
 }));
 let globalMoreOpen=Object.values(globalSubagentFilter).some(Boolean);
 const expandedSessionGroups=new Set();
+// Groups the user closed while a subagent filter would open them.
+const collapsedSessionGroups=new Set();
 function setGlobalSubagentFilter(key,value){
  const [storage]=GLOBAL_SUBAGENT_FILTERS[key]||[];
  if(!storage)return;
@@ -470,7 +472,8 @@ let compareChartMetric=localStorage.getItem('tm_compare_chart')==='tokens'?'toke
 let compareMissing=[],compareData=null,compareError='',compareLoading=false,compareRequestSeq=0,compareLoadedKey='',compareLoadedAt=0,compareNotice='';
 const compareTitles=new Map();
 let compareUiReady=false,branchUiReady=false;
-function normalizeSessionScope(scope){return SESSION_SCOPES.includes(scope)?scope:'current';}
+// The retired Subagents scope now lives in All sessions.
+function normalizeSessionScope(scope){return scope==='subagents'?'all':SESSION_SCOPES.includes(scope)?scope:'current';}
 function sessionScopeRoute(scope){scope=normalizeSessionScope(scope);return scope==='all'?'sessions-all':scope==='compare'?'sessions-compare':scope==='branches'?'sessions-branches':'sessions';}
 function sessionScopeLabel(scope){return {all:'All sessions',compare:'Compare',branches:'By branch'}[normalizeSessionScope(scope)]||'Current sessions';}
 function sessionListBackAvailable(scope){return !routedSessionId()&&(location.hash||'').replace(/^#/,'')===sessionScopeRoute(scope);}

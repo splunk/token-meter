@@ -42,8 +42,9 @@ function allSessionsCountText(view){
  const childNote=view.children
   ?` · includes ${f(view.children)} subagent ${countWord(view.children,'run')} (${money(view.childCost)}), ${parentNote}`
   :'';
+ const inventoryNote=sessionGroupInventoryTruncated()?' · subagent detail covers only the 1,000 most recent subagent runs, so older sessions may show fewer':'';
  const surfacedNote=view.surfacedParents?` · ${f(view.surfacedParents)} parent ${countWord(view.surfacedParents,'session')} shown for matching runs`:'';
- return `${f(view.matchedSessions)} of ${f(view.total)} sessions · ${money(cost)} covered spend · ${f(costCovered)} of ${f(statsRows.length)} cost-covered${localEstimates?` · includes ${f(localEstimates)} Cursor local ${countWord(localEstimates,'estimate')}`:''}${childNote}${surfacedNote}`;
+ return `${f(view.matchedSessions)} of ${f(view.total)} sessions · ${money(cost)} covered spend · ${f(costCovered)} of ${f(statsRows.length)} cost-covered${localEstimates?` · includes ${f(localEstimates)} Cursor local ${countWord(localEstimates,'estimate')}`:''}${childNote}${surfacedNote}${inventoryNote}`;
 }
 function renderAllSessions(xs){
  if(!xs)return;
@@ -136,7 +137,8 @@ $('slist').onclick=event=>{
  if(groupToggle){
   event.stopPropagation();
   const key=groupToggle.dataset.sessionGroup;
-  if(expandedSessionGroups.has(key))expandedSessionGroups.delete(key);else expandedSessionGroups.add(key);
+  const open=groupToggle.getAttribute('aria-expanded')==='true';
+  if(open){expandedSessionGroups.delete(key);collapsedSessionGroups.add(key);}else{expandedSessionGroups.add(key);collapsedSessionGroups.delete(key);}
   forceAllSessionRowRefresh=true;
   if(LATEST)renderAllSessions(LATEST.xsession);
   return;

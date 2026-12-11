@@ -24,31 +24,45 @@ function logRowContent(s){
  const modelText=unresolvedIdentity?unresolvedModelText:`${(s.models||[]).join(', ')||'--'}${identityLabel}`,throughput=s.throughput||{},speed=throughput.available?` · ${speedFmt(throughput.output_tps)} ${localEstimate?'visible out tok/s est':'out tok/s'}`:'';
  const identityAction=identity.assignable&&identity.key?`<button class=sessionModelAssign data-session-model-identity="${esc(identity.key)}" type=button>${assignedIdentity?'Change model':(identity.kind==='missing_model'?'Add model':'Assign model')}</button>`:'';
  return `${compareToggleHtml(s)}<div><span class="badge app ${appBadgeClass(s)}">${runtimeMarkSvg(s)}${esc(s.label||s.provider)}</span></div>
-  <div class=sMain><div class=t>${esc(s.title)}</div><div class=meta title="${esc(`${waitText} · ${avg}/exec${speed} · ${CAPABILITY_SUMMARY_TIP}`)}">${esc(s.project||'local')} · ${esc(s.last||s.start||'')} · ${esc(capabilitySummaryText(s.capabilities))}${s.branch?` ${branchChipHtml(s.branch,{project:s.project})}`:''}</div><div class=sbar><i></i></div>${sessionGroupHtml(s,sessionRowGroup(s).children,sessionRowGroup(s).childIds)}</div>
+  <div class=sMain><div class=t>${s.subagent&&!childRootId(s)?'<span class=chip>Subagent</span> ':''}${esc(s.title)}</div><div class=meta title="${esc(`${waitText} · ${avg}/exec${speed} · ${CAPABILITY_SUMMARY_TIP}`)}">${esc(s.project||'local')} · ${esc(s.last||s.start||'')} · ${esc(capabilitySummaryText(s.capabilities))}${s.branch?` ${branchChipHtml(s.branch,{project:s.project})}`:''}</div><div class=sbar><i></i></div>${sessionGroupHtml(s,sessionRowGroup(s).children,sessionRowGroup(s).childIds)}</div>
   <div class="badge models">${esc(modelText)}</div>
   <div class=smetrics>${sessionRowCostHtml(s,rowCost,localEstimate,unresolvedIdentity)}${identityAction}</div>
   <div class=sactions>${sessionDeleteAvailable(s,renderedAllSessionActions)?`<button class="sessionDelete sessionDeleteIcon" data-delete-session="${esc(sessionRowKey(s))}" type=button aria-label="Delete session" title="Delete session"><svg viewBox="0 0 24 24" aria-hidden=true><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/></svg></button>`:''}</div>`;
 }
 function childAgentsFor(s){
- const children=childSessionMap.get(`key:${sessionRowKey(s)}`)||childSessionMap.get(`id:${String(s?.id||'')}`);
- return Array.isArray(children)?children:[];
+ const byKey=childSessionMap.get(`key:${sessionRowKey(s)}`)||[],byId=childSessionMap.get(`id:${String(s?.id||'')}`)||[];
+ return byKey.length&&byId.length?[...byKey,...byId]:byKey.length?byKey:byId;
 }
-// A nested child run's root: OpenCode names it; a Codex child thread shares the root thread's id.
-function childRootId(row){return row?.is_child_session?String(row.root_session_id||''):row?.provider==='codex'&&row?.subagent?String(row.id||''):'';}
+// Ids of the root session rows indexChildSessions last saw. A child run nests
+// only under a root that is listed; one whose root is missing stays its own row,
+// so its spend is never hidden.
+let childRootRowIds=new Set();
+// A spawned child run's root session: OpenCode names it; other runtimes name it
+// through the child's inventory record; a Codex child thread that has no
+// record shares its root thread's id.
+function childRunRootId(row){
+ if(row?.is_child_session)return String(row.root_session_id||'');
+ if(!row?.subagent)return '';
+ const record=childAgentInventoryRecord(row),root=String(record?.root_session_id||'');
+ if(root)return root;
+ return row.provider==='codex'?String(row.id||''):'';
+}
+function childRootId(row){const root=childRunRootId(row);return root&&childRootRowIds.has(root)?root:'';}
 function indexChildSessions(rows){
  // Every OpenCode descendant is keyed by its root session, so a nested run still
  // renders under the root card when its intermediate parent is itself a child.
- // Codex child threads attach to one root row (resumed copies share the id).
+ // A child that shares its root's id (Codex) attaches to the nearest root row in
+ // time, because resumed copies of a thread share the id.
  childSessionMap=new Map();
  const add=(key,row)=>{if(!childSessionMap.has(key))childSessionMap.set(key,[]);childSessionMap.get(key).push(row);};
- const codexRoots=new Map();
- (rows||[]).forEach(row=>{if(row?.provider==='codex'&&!row.subagent&&!row.is_child_session){const id=String(row.id||'');if(!codexRoots.has(id))codexRoots.set(id,[]);codexRoots.get(id).push(row);}});
+ const roots=new Map();
+ (rows||[]).forEach(row=>{if(row&&!row.subagent&&!row.is_child_session){const id=String(row.id||'');if(!roots.has(id))roots.set(id,[]);roots.get(id).push(row);}});
+ childRootRowIds=new Set(roots.keys());
  (rows||[]).forEach(row=>{
-  if(row?.is_child_session){const key=childRootId(row);if(key)add(`id:${key}`,row);return;}
-  if(row?.provider!=='codex'||!row.subagent)return;
-  const candidates=codexRoots.get(String(row.id||''))||[];
-  if(!candidates.length)return;
-  const at=Number(row.mtime)||0,parent=candidates.slice().sort((a,b)=>{const da=(Number(a.mtime)||0)-at,db=(Number(b.mtime)||0)-at;return (da<0)-(db<0)||Math.abs(da)-Math.abs(db);})[0];
+  const root=childRootId(row);
+  if(!root)return;
+  if(row.is_child_session||String(row.id||'')!==root){add(`id:${root}`,row);return;}
+  const at=Number(row.mtime)||0,parent=roots.get(root).slice().sort((a,b)=>{const da=(Number(a.mtime)||0)-at,db=(Number(b.mtime)||0)-at;return (da<0)-(db<0)||Math.abs(da)-Math.abs(db);})[0];
   add(`key:${sessionRowKey(parent)}`,row);
  });
  childSessionMap.forEach(list=>list.sort((a,b)=>(b.cost||0)-(a.cost||0)||(b.mtime||0)-(a.mtime||0)));

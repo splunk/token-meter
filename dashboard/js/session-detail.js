@@ -354,7 +354,7 @@ function renderCurrentRun(s){
  const groupCost=costAvailable?sessionHeaderGroupCost(s):null,groupAdds=groupCost?.cost!=null&&groupCost.cost-Number(s.total_cost||0)>0.005;
  setCostValue('preview-cost',money(groupAdds?groupCost.cost:s.total_cost)+(s.cost_approx?' est':''),costAvailable);
  const groupNote=groupCost?`Includes ${f(groupCost.children)} ${countWord(groupCost.children,'subagent')}${groupAdds?` · this session alone ${money(s.total_cost)}`:groupCost.cost==null?' · some subagent cost unavailable':''}`:'';
- const costNote=capSpend.available&&Number.isFinite(cap)?`${capSpend.partial?'At most ':''}${money(Math.max(0,cap-capSpend.spend))} before the ${money(cap)} session cap`:groupNote?'':source.pricing_note||'Cost evidence unavailable.';
+ const costNote=capSpend.available&&Number.isFinite(cap)?`${capSpend.partial?'At most ':''}${money(Math.max(0,cap-capSpend.spend))} before the ${money(cap)} session cap`:groupNote?source.pricing_note||'':source.pricing_note||'Cost evidence unavailable.';
  $('preview-cost-note').textContent=alert.msg?alert.msg:[groupNote,costNote].filter(Boolean).join(' · ');
  $('preview-status-card').classList.toggle('warn',!!alert.msg);
  $('preview-context-pct').textContent=context.window&&contextPct!=null?pct(contextPct):'--';

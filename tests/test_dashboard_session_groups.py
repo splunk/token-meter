@@ -20,8 +20,10 @@ var subagentModelName=m=>String(m||'').replace(/^claude-/,''),subagentTaskText=(
 var costValueHtml=(text)=>text,ensureSubagentTaskTexts=()=>{};
 var childSessionMap=new Map(),expandedSessionGroups=new Set(),LATEST={xsession:{agent_usage:{inventory:[]}}};
 var globalSubagentFilter={presence:'',role:'',model:'',branch:'',signal:''};
-load(['childRootId','indexChildSessions','childAgentsFor','sessionGroupInventoryMap','sessionGroupChildren','sessionGroupCost','sessionChildMatches','sessionGroupMatch']);
-var sessionGroupInventoryRef=null,sessionGroupInventory=new Map();
+load(['childRunRootId','childRootId','indexChildSessions','childAgentsFor','indexSessionGroupInventory','sessionGroupInventoryMap','childAgentInventoryRecord','sessionGroupInventoryTruncated','separateChildSignal','separateChildShape','sessionGroupChildren','sessionGroupCost','sessionChildMatches','sessionGroupMatch']);
+var sessionGroupInventoryRef=null,sessionGroupInventory=new Map(),sessionGroupInventoryByAgent=new Map(),childRootRowIds=new Set(),IN_ROW_CHILD_RUNTIMES=new Set(['claude','pi']);
+const blank={presence:'',role:'',model:'',branch:'',signal:''};
+const match=(row,kids,filter)=>{const r=sessionGroupMatch(row,kids,{...blank,...filter});return {match:r.match,ids:[...r.childIds]};};
 var subagentProfile=row=>({role:row.role||'unknown',models:row.models||[],modelLabel:(row.models||[]).join(', ')||'unknown',effort:row.effort||'unknown'});
 var subagentRunMetrics=row=>({tokens:row.tokens_available?row.tokens:null,cost:row.cost_available?row.cost:null});
 """
@@ -68,14 +70,14 @@ LATEST.xsession.agent_usage.inventory=[
 const parent={id:'cl',provider:'claude',title:'Saved carts',cost:3.87,models:['claude-opus-5-5'],branch:'feat/carts'};
 indexChildSessions([parent]);
 const kids=sessionGroupChildren(parent);
-const match=(filter)=>{const r=sessionGroupMatch(parent,kids,{presence:'',role:'',model:'',branch:'',signal:'',...filter});return {match:r.match,ids:[...r.childIds]};};
+const matchParent=filter=>match(parent,kids,filter);
 process.stdout.write(JSON.stringify({
  titles:kids.map(k=>k.title),cost:sessionGroupCost(parent,kids),
- role:match({role:'researcher'}),missingRole:match({role:'worker'}),
- issue:match({signal:'issue'}),incomplete:match({signal:'incomplete'}),attention:match({signal:'attention'}),
- parentModel:match({model:'claude-opus-5-5'}),childModel:match({model:'claude-haiku-5-5'}),
- branch:match({branch:'feat/carts'}),otherBranch:match({branch:'main'}),
- withSubagents:match({presence:'with'}),without:match({presence:'without'}),
+ role:matchParent({role:'researcher'}),missingRole:matchParent({role:'worker'}),
+ issue:matchParent({signal:'issue'}),incomplete:matchParent({signal:'incomplete'}),attention:matchParent({signal:'attention'}),
+ parentModel:matchParent({model:'claude-opus-5-5'}),childModel:matchParent({model:'claude-haiku-5-5'}),
+ branch:matchParent({branch:'feat/carts'}),otherBranch:matchParent({branch:'main'}),
+ withSubagents:matchParent({presence:'with'}),without:matchParent({presence:'without'}),
 }));
 """)
         # Untitled Claude children take the role as their title; only the claude inventory counts.
@@ -96,6 +98,60 @@ process.stdout.write(JSON.stringify({
         self.assertFalse(out["otherBranch"]["match"])
         self.assertTrue(out["withSubagents"]["match"])
         self.assertFalse(out["without"]["match"])
+
+    def test_codex_child_with_its_own_id_nests_through_its_inventory_record(self):
+        out = self.run_node(r"""
+LATEST.xsession.agent_usage.inventory=[
+ {id:'agent-child',root_session_id:'parent-public',runtime:'codex',activity_state:'incomplete',attention:[]},
+];
+const parent={id:'parent-public',session:'p',provider:'codex',title:'Incident',cost:4,mtime:100};
+const child={id:'child-public',session:'c',provider:'codex',subagent:true,child_agent_id:'agent-child',title:'Incident',cost:2,mtime:90};
+indexChildSessions([parent,child]);
+const kids=sessionGroupChildren(parent);
+process.stdout.write(JSON.stringify({root:childRootId(child),kids:kids.map(k=>k.id),cost:sessionGroupCost(parent,kids).total,
+ incomplete:match(parent,kids,{signal:'incomplete'})}));
+""")
+        self.assertEqual(out["root"], "parent-public")
+        self.assertEqual(out["kids"], ["c"])
+        self.assertEqual(out["cost"], 6)
+        # Signal reads the child's inventory state, so Codex children are not invisible to it.
+        self.assertEqual(out["incomplete"], {"match": True, "ids": ["c"]})
+
+    def test_child_whose_root_is_not_listed_stays_its_own_row(self):
+        out = self.run_node(r"""
+const parent={id:'parent-public',session:'p',provider:'codex',title:'Incident',cost:4};
+const orphan={id:'child-public',session:'c',provider:'codex',subagent:true,child_agent_role:'worker',child_agent_state:'incomplete',title:'Incident',cost:2,models:['gpt-6.2']};
+indexChildSessions([parent,orphan]);
+process.stdout.write(JSON.stringify({root:childRootId(orphan),parentKids:sessionGroupChildren(parent).length,
+ role:match(orphan,[],{role:'worker'}),otherRole:match(orphan,[],{role:'explorer'}),
+ withSubagents:match(orphan,[],{presence:'with'}),without:match(orphan,[],{presence:'without'}),
+ incomplete:match(orphan,[],{signal:'incomplete'}),model:match(orphan,[],{model:'gpt-6.2'})}));
+""")
+        # Its spend is never hidden: it is not nested, so it lists as a row of its own.
+        self.assertEqual(out["root"], "")
+        self.assertEqual(out["parentKids"], 0)
+        # The subagent filters match it as its own child (state from the row when no record).
+        self.assertTrue(out["role"]["match"])
+        self.assertFalse(out["otherRole"]["match"])
+        self.assertTrue(out["withSubagents"]["match"])
+        self.assertFalse(out["without"]["match"])
+        self.assertTrue(out["incomplete"]["match"])
+        self.assertTrue(out["model"]["match"])
+
+    def test_pi_inventory_children_nest_like_claude_and_truncation_is_reported(self):
+        out = self.run_node(r"""
+LATEST.xsession.agent_usage={inventory_truncated:true,inventory:[
+ {id:'p1',root_session_id:'pi-root',runtime:'pi',role:'scout',cost:.2,cost_available:true},
+ {id:'k1',root_session_id:'cur-root',runtime:'cursor',role:'worker',cost:.3,cost_available:true},
+]};
+const pi={id:'pi-root',provider:'pi',title:'Pi run',cost:1},cursor={id:'cur-root',provider:'cursor',title:'Cursor run',cost:1};
+indexChildSessions([pi,cursor]);
+process.stdout.write(JSON.stringify({pi:sessionGroupChildren(pi).map(k=>[k.title,k.additive]),cursor:sessionGroupChildren(cursor).length,truncated:sessionGroupInventoryTruncated()}));
+""")
+        self.assertEqual(out["pi"], [["scout", False]])
+        # Cursor children are rows of their own, never folded inventory detail.
+        self.assertEqual(out["cursor"], 0)
+        self.assertTrue(out["truncated"])
 
     def test_session_header_leads_with_group_cost_only_for_a_root_session(self):
         out = self.run_node(r"""
@@ -137,6 +193,16 @@ class SessionGroupMarkupTests(unittest.TestCase):
     def test_session_header_note_names_the_parent_cost(self):
         self.assertIn("this session alone ${money(s.total_cost)}", self.page)
         self.assertIn("some subagent cost unavailable", self.page)
+        # Estimate wording survives beside the group note.
+        self.assertIn(":groupNote?source.pricing_note||'':", self.page)
+
+    def test_unnested_subagent_rows_keep_their_badge_and_truncation_is_stated(self):
+        self.assertIn("${s.subagent&&!childRootId(s)?'<span class=chip>Subagent</span> ':''}", self.page)
+        self.assertIn("subagent detail covers only the 1,000 most recent subagent runs", self.page)
+
+    def test_a_filter_opened_group_can_still_be_closed(self):
+        self.assertIn("open=expandedSessionGroups.has(key)||(filtered&&!collapsedSessionGroups.has(key))", self.page)
+        self.assertIn("normalizeSessionScope(scope){return scope==='subagents'?'all':", self.page)
 
 
 class ChildAgentIdentityTests(unittest.TestCase):
@@ -146,11 +212,22 @@ class ChildAgentIdentityTests(unittest.TestCase):
         self.assertEqual(row["child_agent_label"], ("Cicero" + "x" * 100)[:80])
         self.assertEqual(row["child_agent_role"], "explorer")
 
+    def test_child_row_takes_its_agent_id_and_only_a_known_activity_state(self):
+        row = {"_agent_records": [{"parent_id": "p", "id": "a" * 200, "activity_state": "incomplete"}]}
+        _attach_child_agent_identity(row)
+        self.assertEqual(row["child_agent_id"], "a" * 128)
+        self.assertEqual(row["child_agent_state"], "incomplete")
+        odd = {"_agent_records": [{"parent_id": "p", "id": "x", "activity_state": "<b>"}]}
+        _attach_child_agent_identity(odd)
+        self.assertNotIn("child_agent_state", odd)
+
     def test_existing_role_and_ambiguous_records_are_left_alone(self):
         kept = {"child_agent_role": "review", "_agent_records": [{"parent_id": "p", "role": "worker"}]}
         _attach_child_agent_identity(kept)
         self.assertEqual(kept["child_agent_role"], "review")
         many = {"_agent_records": [{"parent_id": "p", "label": "A"}, {"parent_id": "p", "label": "B"}]}
+        _attach_child_agent_identity(many)
+        self.assertNotIn("child_agent_id", many)
         _attach_child_agent_identity(many)
         self.assertNotIn("child_agent_label", many)
 

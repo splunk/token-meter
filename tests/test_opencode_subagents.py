@@ -748,7 +748,7 @@ const page=fs.readFileSync({json.dumps(str(page_path))},'utf8');
 function extract(name){{let start=page.indexOf(`function ${{name}}(`);if(start<0)throw Error(`missing ${{name}}`);let i=page.indexOf('{{',start),depth=0;for(;i<page.length;i++){{if(page[i]==='{{')depth++;else if(page[i]==='}}'&&--depth===0)return page.slice(start,i+1);}}throw Error(`unclosed ${{name}}`);}}
 const appFilterGroup=s=>s.provider,projectFilterValue=p=>p||'',metricAvailable=(row,key)=>row?.availability?.[key]!==false,hasLocalEstimate=()=>false;
 const f=n=>String(n),money=n=>'$'+Number(n).toFixed(2),countWord=(n,w)=>n===1?w:w+'s';
-eval(extract('childRootId'));eval(page.slice(page.indexOf('function allSessionsView('),page.indexOf('function allSessionsCountText(')));eval(extract('allSessionsCountText'));
+eval(extract('childRunRootId'));eval(extract('childRootId'));var childRootRowIds={{has:()=>true}},childAgentInventoryRecord=()=>null,sessionGroupInventoryTruncated=()=>false;eval(page.slice(page.indexOf('function allSessionsView('),page.indexOf('function allSessionsCountText(')));eval(extract('allSessionsCountText'));
 const all=[
  {{id:'root',provider:'opencode',project:'/a',title:'Root work',cost:1,mtime:100}},
  {{id:'mid',provider:'opencode',project:'/a',title:'Mid run',cost:2,mtime:200,is_child_session:true,root_session_id:'root',child_depth:1}},
@@ -824,7 +824,7 @@ console.log(JSON.stringify({{
         self.assertIn("group.children.map(c=>[c.id,c.title,c.role,c.modelLabel,c.effort,c.tokens,c.cost", self.page)
         self.assertIn("function indexChildSessions(rows)", self.page)
         # Every OpenCode descendant is keyed by its published root id, never a raw parent id.
-        self.assertIn("const key=childRootId(row);if(key)add(`id:${key}`,row);", self.page)
+        self.assertIn("if(row.is_child_session||String(row.id||'')!==root){add(`id:${root}`,row);return;}", self.page)
         self.assertNotIn("child_parent_id", self.page)
 
     def test_subagents_page_discloses_unattributed_child_runs(self):

@@ -3,8 +3,10 @@
 // Sessions → Subagents. Children come from two sources:
 // - separate child session rows (OpenCode child sessions, Codex child threads),
 //   whose cost is not in the parent row, so it adds to the group cost;
-// - the agent inventory (Claude), whose children are already in the parent
+// - the agent inventory (Claude, Pi), whose children are already in the parent
 //   row's cost, so they add detail but no spend.
+// A spawned child whose root session is not listed stays its own row with a
+// Subagent badge, and the subagent filters match it as its own child.
 function isNestedChildRow(row){return Boolean(row?.is_child_session||childRootId(row));}
 // Per-render cache of each shown row's children, matched children, and group cost.
 let sessionRowGroups=new Map();
@@ -19,7 +21,7 @@ function sessionRowGroup(s){
 }
 function sessionGroupRenderKey(s){
  const group=sessionRowGroup(s),key=sessionRowKey(s);
- return [expandedSessionGroups.has(key),[...group.childIds],group.children.map(c=>[c.id,c.title,c.role,c.modelLabel,c.effort,c.tokens,c.cost,c.state,c.attention,Math.floor((Date.now()/1000-c.last)/60)])];
+ return [expandedSessionGroups.has(key),collapsedSessionGroups.has(key),[...group.childIds],group.children.map(c=>[c.id,c.title,c.role,c.modelLabel,c.effort,c.tokens,c.cost,c.state,c.attention,Math.floor((Date.now()/1000-c.last)/60)])];
 }
 // The row's headline is the group cost; the parent's own cost reads underneath
 // when subagents add to it.
@@ -30,36 +32,56 @@ function sessionRowCostHtml(s,rowCost,localEstimate,unresolvedIdentity){
  const total=cost.total==null?'--':money(cost.total)+(cost.partial?'+':'')+(s.cost_approx?' est':'');
  return `<div class="c mono" title="${esc(`Session and ${f(children)} ${countWord(children,'subagent')}${cost.partial?' · some cost unavailable, so a lower bound':''}`)}">${costValueHtml(total,cost.total!=null)}</div><div class=sessionOwnCost>${rowCost?`own ${money(s.cost)}`:'own cost unavailable'}</div>`;
 }
-let sessionGroupInventoryRef=null,sessionGroupInventory=new Map();
-function sessionGroupInventoryMap(){
+// Runtimes whose children live inside the parent session row, not in rows of
+// their own. Their inventory records are the children.
+const IN_ROW_CHILD_RUNTIMES=new Set(['claude','pi']);
+let sessionGroupInventoryRef=null,sessionGroupInventory=new Map(),sessionGroupInventoryByAgent=new Map();
+function indexSessionGroupInventory(){
  const inventory=LATEST?.xsession?.agent_usage?.inventory;
- if(inventory!==sessionGroupInventoryRef){
-  sessionGroupInventoryRef=inventory;sessionGroupInventory=new Map();
-  (Array.isArray(inventory)?inventory:[]).forEach(row=>{
-   const root=String(row?.root_session_id||'');
-   if(!root||row?.runtime!=='claude')return;
-   if(!sessionGroupInventory.has(root))sessionGroupInventory.set(root,[]);
-   sessionGroupInventory.get(root).push(row);
-  });
- }
- return sessionGroupInventory;
+ if(inventory===sessionGroupInventoryRef)return;
+ sessionGroupInventoryRef=inventory;sessionGroupInventory=new Map();sessionGroupInventoryByAgent=new Map();
+ (Array.isArray(inventory)?inventory:[]).forEach(row=>{
+  const root=String(row?.root_session_id||''),runtime=String(row?.runtime||''),id=String(row?.id||'');
+  if(id)sessionGroupInventoryByAgent.set(`${runtime}:${id}`,row);
+  if(!root||!IN_ROW_CHILD_RUNTIMES.has(runtime))return;
+  if(!sessionGroupInventory.has(root))sessionGroupInventory.set(root,[]);
+  sessionGroupInventory.get(root).push(row);
+ });
+}
+function sessionGroupInventoryMap(){indexSessionGroupInventory();return sessionGroupInventory;}
+// The inventory record for a child run kept in its own row, if the bounded
+// inventory still holds it.
+function childAgentInventoryRecord(row){
+ const id=String(row?.child_agent_id||'');
+ if(!id)return null;
+ indexSessionGroupInventory();
+ return sessionGroupInventoryByAgent.get(`${String(row.provider||'')}:${id}`)||null;
+}
+// The inventory holds only the most recent child runs; past that bound, older
+// sessions can show fewer subagents than they ran.
+function sessionGroupInventoryTruncated(){return Boolean(LATEST?.xsession?.agent_usage?.inventory_truncated);}
+function separateChildSignal(child){
+ const record=childAgentInventoryRecord(child);
+ const state=String(record?.activity_state||child.child_agent_state||'unknown'),attention=Array.isArray(record?.attention)&&record.attention.length>0;
+ return {state,attention,issue:state==='incomplete'||attention};
 }
 // One shape for a child run, whichever source it came from.
+function separateChildShape(child,index,parentTitle){
+ const role=String(child.child_agent_role||'').trim(),label=String(child.child_agent_label||'').trim(),title=String(child.title||'').trim();
+ const models=(child.models||[]).filter(Boolean),effort=String(child.reasoning_effort||'').trim();
+ return {
+  id:sessionRowKey(child),openKey:sessionRowKey(child),additive:true,
+  title:title&&title!==parentTitle?title:label||role||`Subagent ${index+1}`,
+  role,models,modelLabel:models.length?models.map(subagentModelName).join(', '):'unknown',effort,
+  tokens:metricAvailable(child,'tokens')?Number(child.tokens||0):null,
+  cost:metricAvailable(child,'cost')?Number(child.cost||0):null,costApprox:Boolean(child.cost_approx),
+  last:Number(child.last_activity_ts||child.mtime)||0,...separateChildSignal(child),depth:Number(child.child_depth)||1,
+ };
+}
 function sessionGroupChildren(s){
  const parentTitle=String(s?.title||'').trim();
  const separate=childAgentsFor(s);
- if(separate.length)return separate.map((child,index)=>{
-  const role=String(child.child_agent_role||'').trim(),label=String(child.child_agent_label||'').trim(),title=String(child.title||'').trim();
-  const models=(child.models||[]).filter(Boolean),effort=String(child.reasoning_effort||'').trim();
-  return {
-   id:sessionRowKey(child),openKey:sessionRowKey(child),additive:true,
-   title:title&&title!==parentTitle?title:label||role||`Subagent ${index+1}`,
-   role,models,modelLabel:models.length?models.map(subagentModelName).join(', '):'unknown',effort,
-   tokens:metricAvailable(child,'tokens')?Number(child.tokens||0):null,
-   cost:metricAvailable(child,'cost')?Number(child.cost||0):null,costApprox:Boolean(child.cost_approx),
-   last:Number(child.last_activity_ts||child.mtime)||0,state:'',issue:false,attention:false,depth:Number(child.child_depth)||1,
-  };
- });
+ if(separate.length)return separate.map((child,index)=>separateChildShape(child,index,parentTitle));
  const rootId=String(s?.id||''),inventory=sessionGroupInventoryMap().get(rootId)||[];
  return inventory.map((row,index)=>{
   const profile=subagentProfile(row),run=subagentRunMetrics(row),task=subagentTaskText(row.root_session_id,row.id),label=String(row.label||'').trim(),role=profile.role==='unknown'?'':profile.role;
@@ -90,11 +112,15 @@ function sessionChildMatches(child,filter=globalSubagentFilter){
 }
 // Does a session row pass the subagent filters, and which children matched?
 function sessionGroupMatch(s,children,filter=globalSubagentFilter){
- if(filter.presence==='with'&&!children.length)return {match:false,childIds:new Set()};
- if(filter.presence==='without'&&children.length)return {match:false,childIds:new Set()};
+ // A spawned child listed on its own row is matched as its own child.
+ const self=s?.subagent&&!children.length,runs=self?[separateChildShape(s,0,'')]:children;
+ if(filter.presence==='with'&&!runs.length)return {match:false,childIds:new Set()};
+ if(filter.presence==='without'&&runs.length)return {match:false,childIds:new Set()};
  if(filter.branch&&String(s.branch||'')!==filter.branch)return {match:false,childIds:new Set()};
  const childFilter=Boolean(filter.role||filter.signal),modelOnParent=filter.model&&(s.models||[]).includes(filter.model);
- const childIds=new Set(childFilter||filter.model?children.filter(child=>sessionChildMatches(child,filter)).map(child=>child.id):[]);
+ const matchedRuns=childFilter||filter.model?runs.filter(child=>sessionChildMatches(child,filter)):[];
+ if(self)return {match:!(childFilter||filter.model)||matchedRuns.length>0||Boolean(modelOnParent&&!childFilter),childIds:new Set()};
+ const childIds=new Set(matchedRuns.map(child=>child.id));
  if(childFilter&&!childIds.size)return {match:false,childIds};
  if(filter.model&&!modelOnParent&&!childIds.size)return {match:false,childIds};
  return {match:true,childIds};
@@ -105,7 +131,7 @@ function sessionGroupOptions(rows){
   if(isNestedChildRow(row))return;
   (row.models||[]).forEach(model=>model&&models.add(model));
   if(row.branch)branches.add(String(row.branch));
-  sessionGroupChildren(row).forEach(child=>{if(child.role)roles.add(child.role);child.models.forEach(model=>model&&models.add(model));});
+  (row.subagent&&!childAgentsFor(row).length?[separateChildShape(row,0,'')]:sessionGroupChildren(row)).forEach(child=>{if(child.role)roles.add(child.role);child.models.forEach(model=>model&&models.add(model));});
  });
  const sorted=set=>[...set].sort((a,b)=>a.localeCompare(b,undefined,{sensitivity:'base'}));
  return {roles:sorted(roles),models:sorted(models),branches:sorted(branches)};
@@ -134,7 +160,7 @@ const SESSION_CHILD_LIMIT=12;
 // The caret line under a session title and, when open, one line per child.
 function sessionGroupHtml(s,children,matchIds){
  if(!children.length)return '';
- const key=sessionRowKey(s),filtered=matchIds&&matchIds.size>0,open=expandedSessionGroups.has(key)||filtered;
+ const key=sessionRowKey(s),filtered=matchIds&&matchIds.size>0,open=expandedSessionGroups.has(key)||(filtered&&!collapsedSessionGroups.has(key));
  const cost=sessionGroupCost(s,children),last=Math.max(0,...children.map(child=>child.last));
  const issues=children.filter(child=>child.issue).length;
  const summary=[
@@ -165,6 +191,11 @@ function sessionGroupHtml(s,children,matchIds){
 function openAllSessionsFiltered(filters={}){
  clearGlobalSubagentFilters();
  Object.entries(filters).forEach(([key,value])=>{if(key in GLOBAL_SUBAGENT_FILTERS)setGlobalSubagentFilter(key,value);});
+ // The Roles page counts every run, so the list drops search, project, and
+ // time narrowing that would hide some of them.
+ globalSearch='';globalProject='';globalTime='all';
+ ['tm_global_search','tm_global_project'].forEach(key=>localStorage.removeItem(key));localStorage.setItem('tm_global_time','all');
+ $('g-search').value='';$('g-project').value='';$('g-time').value='all';
  if('app' in filters){globalApp=String(filters.app||'');if(globalApp)localStorage.setItem('tm_global_app',globalApp);else localStorage.removeItem('tm_global_app');$('g-app').value=globalApp;}
  globalMoreOpen=globalSubagentFilterActive();
  openSessionScope('all');
