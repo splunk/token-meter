@@ -181,11 +181,6 @@ function applyLiveState(state){
  }
  if(sessionSurfaceActive&&currentPanel==='sessions'&&sessionScope==='current'&&branchUiReady)ensureBranchInventory(LATEST.xsession?.current_sessions);
  if(sessionSurfaceActive&&currentPanel==='sessions'&&sessionScope==='compare'&&compareIds.length&&!compareLoading&&Date.now()-compareLoadedAt>15000)loadComparison({force:true});
- if(sessionSurfaceActive&&currentPanel==='sessions'&&sessionScope==='subagents'){
-  const inventoryStale=!allSessionInventory||allSessionInventoryAt!==Number(LATEST.xsession?.generated_at||0);
-  renderSubagentExplorer(LATEST.xsession?.agent_usage);
-  if(inventoryStale)loadAllSessions();
- }
  if($('view-subagents').classList.contains('on')){
   const inventoryStale=!allSessionInventory||allSessionInventoryAt!==Number(LATEST.xsession?.generated_at||0);
   renderSubagentExplorer(LATEST.xsession?.agent_usage);

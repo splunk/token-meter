@@ -4,14 +4,20 @@ function applyHashRoute(){
  if(tourReturn?.host==='learn'&&(h==='learn'||h==='learn-agent-access'))showTourReturn(null);
  const panel=PANEL_ALIAS[h]||h;
  const legacyGlobal=h==='global'||h==='global-logs'||/^global-(overview|evidence)$/.test(h);
- if(h==='subagents'||h==='sessions-subagents'){
+ // Sessions → Subagents merged into All sessions: its old route lists the sessions that ran subagents.
+ if(h==='sessions-subagents'){
   if(pinned){sessionRequest++;pinned=null;CURRENT=LATEST;}
-  mountSubagentExplorer(h==='subagents'?'roles':'sessions');
-  if(h==='sessions-subagents'){
-   setSessionScope('subagents');
-   showTab('session');
-   showCurrentPanel('sessions');
-  }else showTab('subagents');
+  if(history.replaceState)history.replaceState(null,'','/#sessions-all');
+  clearGlobalSubagentFilters();setGlobalSubagentFilter('presence','with');globalMoreOpen=true;
+  setSessionScope('all');
+  showTab('session');
+  showCurrentPanel('sessions');
+  return;
+ }
+ if(h==='subagents'){
+  if(pinned){sessionRequest++;pinned=null;CURRENT=LATEST;}
+  mountSubagentExplorer();
+  showTab('subagents');
   if(LATEST)renderSubagentExplorer(LATEST.xsession?.agent_usage);
   return;
  }
@@ -173,14 +179,12 @@ function applyLocationRoute(){
   if(LATEST&&$('view-session').classList.contains('on'))renderSession(LATEST);
  }
 }
-function mountSubagentExplorer(destination){
- const roles=destination==='roles',home=roles?$('subagent-page-home'):$('preview-surface-sessions'),explorer=$('subagent-explorer');
+function mountSubagentExplorer(){
+ // The explorer lives on the top-level Subagents page and shows role economics only.
+ const home=$('subagent-page-home'),explorer=$('subagent-explorer');
  if(explorer.parentElement!==home)home.appendChild(explorer);
  explorer.hidden=false;
- explorer.setAttribute('role',roles?'region':'tabpanel');
- if(roles){explorer.setAttribute('aria-label','Subagent roles');explorer.removeAttribute('aria-labelledby');}
- else{explorer.removeAttribute('aria-label');explorer.setAttribute('aria-labelledby','session-scope-subagents');}
- $('subagent-model-distribution').hidden=roles;
+ $('subagent-model-distribution').hidden=true;
 }
 applyLocationRoute();
 window.addEventListener('hashchange',applyHashRoute);

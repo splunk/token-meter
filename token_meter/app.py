@@ -255,6 +255,7 @@ from token_meter.app_helpers.common import (
     _history_scan,
     _history_scan_failed,
     _index_worker_pressure,
+    _attach_child_agent_identity,
     _is_child_agent_row,
     _is_user_input_tool,
     _kiro_native_adapters,
@@ -5720,6 +5721,7 @@ def _store_session_summary(source, signature, row, work_turns=None):
         row["session"] = str(source.get("session") or row.get("id") or "")
         if _is_child_agent_row(row):
             row["subagent"] = True
+            _attach_child_agent_identity(row)
         row["capabilities"] = with_configured_capabilities(
             row.get("capabilities") or _domain_session_capabilities(row.get("_tool_evidence")),
             source.get("provider"), source.get("project") or row.get("project") or "",

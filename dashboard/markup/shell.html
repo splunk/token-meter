@@ -196,7 +196,6 @@ FINISH: unreviewed and undocumented is unfinished; this build ends with the fini
    <button class=tab id=session-scope-all type=button role=tab aria-selected=false aria-controls=all-session-history data-session-scope=all><svg class=tabIcon viewBox="0 0 24 24" aria-hidden=true><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M8 8h8M8 12h8M8 16h5"/></svg><span class=tabLabel>All sessions</span></button>
    <button class=tab id=session-scope-compare type=button role=tab aria-selected=false aria-controls=session-compare data-session-scope=compare><svg class=tabIcon viewBox="0 0 24 24" aria-hidden=true><rect x="3" y="5" width="7" height="14" rx="1.5"/><rect x="14" y="5" width="7" height="14" rx="1.5"/><path d="M6.5 9v6M17.5 12v3"/></svg><span class=tabLabel>Compare</span><span class=compareTabCount id=compare-tab-count hidden></span></button>
    <button class=tab id=session-scope-branches type=button role=tab aria-selected=false aria-controls=branch-spend data-session-scope=branches><svg class=tabIcon viewBox="0 0 24 24" aria-hidden=true><circle cx="7" cy="5" r="2"/><circle cx="7" cy="19" r="2"/><circle cx="17" cy="8" r="2"/><path d="M7 7v10M17 10c0 4-10 3-10 7"/></svg><span class=tabLabel>By branch</span></button>
-   <button class=tab id=session-scope-subagents type=button role=tab aria-selected=false aria-controls=subagent-explorer data-session-scope=subagents><svg class=tabIcon viewBox="0 0 24 24" aria-hidden=true><path d="M12 4v5M5 12h14M5 12v6M12 12v6M19 12v6"/><circle cx="12" cy="3" r="1"/><circle cx="5" cy="19" r="1"/><circle cx="12" cy="19" r="1"/><circle cx="19" cy="19" r="1"/></svg><span class=tabLabel>Subagents</span></button>
   </div>
 
   <div class=previewSurface id=preview-surface-sessions>
@@ -230,10 +229,7 @@ FINISH: unreviewed and undocumented is unfinished; this build ends with the fini
      <label class=filterControl><span>Projects</span><select class=filterSelect id=g-project aria-label="Projects filter"><option value="">All projects</option></select></label>
      <label class=filterControl><span>Time range</span><select class=filterSelect id=g-time aria-label="Time range filter"><option value=today>Today</option><option value=yesterday>Yesterday</option><option value=7d>7 days</option><option value=30d selected>30 days</option><option value=90d>90 days</option><option value=month>Month</option><option value=last_month>Last month</option><option value=all>All history</option></select></label>
      <div class=logsToolbarRow>
-     <div class="filterControl filterSort filterChildren"><span>Subagent runs</span><div class="seg sortseg" id=g-children aria-label="Subagent run visibility">
-      <button type=button aria-pressed=true data-gchildren=hide class=on title="Hide subagent runs as rows. Their spend is still counted in totals and shown under each parent session.">Under parent</button>
-      <button type=button aria-pressed=false data-gchildren=show title="Also list subagent runs as their own rows.">As rows</button>
-     </div></div>
+     <button class="tbtn filterMore" id=g-more type=button aria-expanded=false aria-controls=g-advanced>More filters <span id=g-more-count></span></button>
      <div class=filterClear><button class="tbtn clearFilters" id=g-clear type=button title="Clear search, app, project, and time filters.">Clear filters</button></div>
      <div class="filterControl filterSort"><span>Sort</span><div class="seg sortseg" id=g-sort>
       <button data-gsort=recent title="Newest activity first.">Recent</button>
@@ -243,6 +239,13 @@ FINISH: unreviewed and undocumented is unfinished; this build ends with the fini
       <button data-gsort=wait title="Most cumulative prompt-to-response wait first.">Wait</button>
      </div></div>
      </div>
+    </div>
+    <div class=globalAdvanced id=g-advanced hidden>
+     <label class=filterControl><span>Subagents</span><select class=filterSelect id=g-subagents aria-label="Subagent filter"><option value="">Any session</option><option value=with>With subagents</option><option value=without>Without subagents</option></select></label>
+     <label class=filterControl><span>Role</span><select class=filterSelect id=g-role aria-label="Subagent role filter"><option value="">All roles</option></select></label>
+     <label class=filterControl><span>Model</span><select class=filterSelect id=g-model aria-label="Model filter"><option value="">All models</option></select></label>
+     <label class=filterControl><span>Branch</span><select class=filterSelect id=g-branch aria-label="Branch filter"><option value="">All branches</option></select></label>
+     <label class=filterControl><span>Signal</span><select class=filterSelect id=g-signal aria-label="Subagent signal filter"><option value="">All subagents</option><option value=issue>Any issue</option><option value=incomplete>Incomplete</option><option value=attention>Cost or retry signal</option></select></label>
     </div>
     <div class=logsToolbarStatus><div class=activeFilters id=g-active-filters hidden aria-live=polite></div><div class="globalMeta filterCount" id=g-count></div></div>
     <div class=logsSummary id=logs-summary>
@@ -304,7 +307,7 @@ FINISH: unreviewed and undocumented is unfinished; this build ends with the fini
     </div>
     <div class=branchTableWrap id=b-list aria-live=polite></div>
    </section>
-   <section id=subagent-explorer role=tabpanel aria-labelledby=session-scope-subagents hidden>
+   <section id=subagent-explorer role=region aria-label="Subagent roles" hidden>
     <div class="card subagentCommand">
      <div class=subagentViewTabs id=subagent-view-tabs role=tablist aria-label="Subagent workspace view">
       <button id=subagent-tab-roles type=button role=tab data-subagent-view=roles aria-selected=true aria-controls=subagent-results-panel><span>Roles</span><small id=subagent-view-roles-count>--</small></button>
@@ -399,7 +402,6 @@ FINISH: unreviewed and undocumented is unfinished; this build ends with the fini
   <section class="card agentActivity" id=agent-activity aria-labelledby=agent-activity-title hidden>
    <div class=agentActivityHead><div><h2 id=agent-activity-title>Agent activity</h2><p id=agent-activity-context></p></div><div class=agentCoverage id=agent-activity-coverage></div></div>
    <div class=agentActivityMetrics id=agent-activity-metrics></div>
-   <p class=subagentSummaryLine id=agent-activity-summary hidden></p>
    <div class=agentActivityTree id=agent-activity-tree role=tree aria-label="Agent activity hierarchy"></div>
    <div class=agentAttentionDetail id=agent-attention-detail aria-live=polite></div>
   </section>

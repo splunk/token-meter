@@ -126,7 +126,8 @@ process.stdout.write(JSON.stringify(result));
         self.assertEqual(payload["deepLink"]["calls"], [["scope", "current"]])
         self.assertEqual(
             payload["labels"],
-            ["Current sessions", "All sessions", "Compare", "Subagents", "Current sessions"],
+            # The merged Subagents scope is no longer a list to return to.
+            ["Current sessions", "All sessions", "Compare", "Current sessions", "Current sessions"],
         )
 
     @unittest.skipUnless(shutil.which("node"), "Node.js is required for dashboard JavaScript")
@@ -243,7 +244,8 @@ console.log(JSON.stringify({available,unavailable:{text:element.textContent,clas
 
     def test_cross_session_cost_placeholders_share_the_unavailable_cost_explanation(self):
         for renderer, helper in (
-            ("function logRowContent(s){", "costValueHtml("),
+            ("function sessionRowCostHtml(s,rowCost,localEstimate,unresolvedIdentity){", "costValueHtml("),
+            ("function logRowContent(s){", "sessionRowCostHtml("),
             ("function renderAllSessionStats(sessions){", "costValueHtml("),
             ("function renderCurrentDaySummary(xs){", "setCostValue("),
             ("function renderSpend(xs){", "setCostValue("),
@@ -614,7 +616,7 @@ console.log(JSON.stringify(Object.fromEntries(storage)));
         self.assertLess(self.page.index("id=g-clear"), self.page.index("id=g-sort"))
         for value in ("value=today", "value=yesterday", "value=7d", "value=30d", "value=90d", "value=month", "value=last_month"):
             self.assertIn(value, self.page)
-        self.assertIn("allSessionsView(workRows,{showChildren:globalShowChildren,app:globalApp,project:globalProject,rangeStart,rangeEnd,query:q})", self.page)
+        self.assertIn("allSessionsView(workRows,{app:globalApp,project:globalProject,rangeStart,rangeEnd,query:q})", self.page)
         self.assertIn("if(app&&appFilterGroup(s)!==app)return false;", self.page)
         self.assertIn("const appFilterGroup=session=>runtimeId(session)", self.page)
         self.assertIn("const appFilterLabel=session=>runtimeMeta(session).label", self.page)
@@ -678,8 +680,6 @@ console.log(JSON.stringify({
             "data-spend-session=\"${esc(sessionRowKey(row))}\"",
             "data-spend-insight-session=\"${esc(sessionRowKey(row))}\"",
             "href=\"${esc(sessionRoute(sessionRowKey(row)))}\"",
-            "<span class=\"badge subagentTag\">Subagent</span>",
-                ".srow .subagentTag{",
                 "sessionDeleteAvailable(s,renderedAllSessionActions),s.subagent,s.client,",
         ):
             self.assertIn(marker, self.page)

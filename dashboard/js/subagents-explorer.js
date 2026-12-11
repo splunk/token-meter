@@ -255,20 +255,15 @@ function restoreSubagentNavigationState(state){
  Object.keys(subagentFilterDefaults).forEach(persistSubagentFilter);expandedSubagentRoot=null;resetSubagentResultView();
  return true;
 }
+// Role and model drill-downs open All sessions filtered to the matching subagents.
 function openSubagentModelRuns(model,runtime){
- const current=normalizedSubagentNavigationState(subagentView,subagentFilters),next=normalizedSubagentNavigationState('sessions',{...subagentFilters,query:'',role:'',kind:'',model:String(model||''),runtime:String(runtime||subagentFilters.runtime||'')});
- history.replaceState({...history.state,subagent:current},'',location.href);
- history.pushState({...history.state,subagent:next},'',`/#sessions-subagents`);
- restoreSubagentNavigationState(next);
+ openAllSessionsFiltered({model:String(model||''),app:runtime?appFilterGroup({provider:runtime,runtime}):''});
 }
-function openSubagentRoleRuns(role,runtime,kind){
- const current=normalizedSubagentNavigationState(subagentView,subagentFilters),next=normalizedSubagentNavigationState('sessions',{...subagentFilters,query:'',role:String(role||''),kind:String(kind||''),runtime:String(runtime||subagentFilters.runtime||'')});
- history.replaceState({...history.state,subagent:current},'',location.href);
- history.pushState({...history.state,subagent:next},'',`/#sessions-subagents`);
- restoreSubagentNavigationState(next);
+function openSubagentRoleRuns(role,runtime){
+ openAllSessionsFiltered({role:String(role||''),app:runtime?appFilterGroup({provider:runtime,runtime}):''});
 }
 window.addEventListener('popstate',event=>{
- if(!['subagents','sessions-subagents'].includes((location.hash||'').replace(/^#/,''))||!restoreSubagentNavigationState(event.state?.subagent))return;
+ if((location.hash||'').replace(/^#/,'')!=='subagents'||!restoreSubagentNavigationState(event.state?.subagent))return;
  renderSubagentExplorer(LATEST?.xsession?.agent_usage);
 });
 $('subagent-filter-search').addEventListener('input',event=>{
@@ -321,9 +316,9 @@ $('subagent-results').onclick=event=>{
  const chart=event.target.closest('[data-subagent-role-chart]')?.dataset.subagentRoleChart;
  if(['spend','average','runs'].includes(chart)){subagentRoleChartMode=chart;localStorage.setItem('tm_subagent_role_chart',chart);renderSubagentExplorer(LATEST?.xsession?.agent_usage);return;}
  const roleButton=event.target.closest('[data-subagent-inspect-role]');
- if(roleButton){openSubagentRoleRuns(roleButton.dataset.subagentInspectRole,roleButton.dataset.subagentInspectRuntime,roleButton.dataset.subagentInspectKind);applyHashRoute();return;}
+ if(roleButton){openSubagentRoleRuns(roleButton.dataset.subagentInspectRole,roleButton.dataset.subagentInspectRuntime);return;}
  const modelButton=event.target.closest('[data-subagent-inspect-model]');
- if(modelButton){openSubagentModelRuns(modelButton.dataset.subagentInspectModel,modelButton.dataset.subagentInspectRuntime);applyHashRoute();return;}
+ if(modelButton){openSubagentModelRuns(modelButton.dataset.subagentInspectModel,modelButton.dataset.subagentInspectRuntime);return;}
  const root=event.target.closest('[data-subagent-show-session]')?.dataset.subagentShowSession;
  if(root){
   subagentView='sessions';localStorage.setItem('tm_subagent_view',subagentView);selectedSubagentId='';expandedSubagentRoot=root;renderSubagentExplorer(LATEST?.xsession?.agent_usage);

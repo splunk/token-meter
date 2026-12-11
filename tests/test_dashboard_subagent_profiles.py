@@ -127,11 +127,11 @@ process.stdout.write(JSON.stringify({
     def test_session_tree_and_inspector_use_the_shared_profile_and_summary(self):
         page = Path(DASHBOARD_PAGE).read_text(encoding="utf-8")
         tree = page[page.index("function renderAgentActivity("):page.index("$('agent-activity-tree').addEventListener")]
-        self.assertIn("subagentSummaryLine(childAgents", tree)
+        self.assertNotIn("subagentSummaryLine(childAgents", tree)
         self.assertIn("subagentRowTip(agent,label)", tree)
         self.assertIn("subagentRoleTagHtml(profile)", tree)
         self.assertIn("profile.effortLabel", tree)
-        self.assertIn('id=agent-activity-summary', page)
+        self.assertNotIn('id=agent-activity-summary', page)
         inspector = page[page.index("function renderSubagentInspector("):page.index("function renderSubagentRoles(")]
         self.assertIn("metric('Role source'", inspector)
         self.assertIn("profile.models.length>1?'Models':'Model'", inspector)

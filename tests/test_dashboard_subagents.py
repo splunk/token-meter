@@ -376,61 +376,40 @@ else{{
         self.assertEqual(payload["outlier"]["query"], "reviewer")
 
     @unittest.skipUnless(shutil.which("node"), "Node.js is required for dashboard JavaScript")
-    def test_subagent_role_drilldown_adds_restorable_browser_history(self):
+    def test_subagent_role_drilldown_opens_all_sessions_filtered(self):
         script = f"""
 const fs=require('fs');
 const page=fs.readFileSync({json.dumps(str(Path(DASHBOARD_PAGE)))},'utf8');
 function extract(name){{let start=page.indexOf(`function ${{name}}(`);if(start<0)throw Error(`missing ${{name}}`);let i=page.indexOf('{{',start),depth=0;for(;i<page.length;i++){{if(page[i]==='{{')depth++;else if(page[i]==='}}'&&--depth===0)return page.slice(start,i+1);}}throw Error(`unclosed ${{name}}`);}}
 const calls=[];
-const history={{state:{{sessionScope:'all'}},replaceState(state,title,url){{this.state=state;calls.push(['replace',state.subagent,url]);}},pushState(state,title,url){{this.state=state;location.href=String(url);location.hash='#'+String(url).split('#')[1];calls.push(['push',state.subagent,url]);}}}};
-const location={{href:'http://127.0.0.1:8722/#subagents',hash:'#subagents'}};
-const localStorage={{setItem(){{}},removeItem(){{}}}};
-const subagentFilterDefaults={{query:'',runtime:'',project:'',model:'',status:'all',signal:'all',window:'all',sort:'recent'}};
-let subagentView='roles',subagentFilters={{...subagentFilterDefaults,project:'/token-meter',window:'30d'}},selectedSubagentId='child',expandedSubagentRoot='root';
-const persistSubagentFilter=()=>{{}},resetSubagentResultView=()=>{{}};
-eval(['normalizedSubagentNavigationState','restoreSubagentNavigationState','openSubagentRoleRuns'].map(extract).join('\\n'));
+const openAllSessionsFiltered=filters=>calls.push(filters),appFilterGroup=row=>row.runtime;
+eval(['openSubagentRoleRuns','openSubagentModelRuns'].map(extract).join('\\n'));
 openSubagentRoleRuns('token_meter_reviewer','codex','spawned');
-const drilldown={{view:subagentView,filters:subagentFilters}};
-restoreSubagentNavigationState(calls[0][1]);
-process.stdout.write(JSON.stringify({{calls,drilldown,restored:{{view:subagentView,filters:subagentFilters}},sessionScope:history.state.sessionScope}}));
+openSubagentModelRuns('claude-sonnet-5-5','');
+process.stdout.write(JSON.stringify(calls));
 """
-        completed = subprocess.run(
-            ["node", "-e", script], capture_output=True, text=True,
-        )
+        completed = subprocess.run(["node", "-e", script], capture_output=True, text=True)
         self.assertEqual(completed.returncode, 0, completed.stderr)
-        payload = json.loads(completed.stdout)
+        self.assertEqual(json.loads(completed.stdout), [
+            {"role": "token_meter_reviewer", "app": "codex"},
+            {"model": "claude-sonnet-5-5", "app": ""},
+        ])
+        # Opening All sessions filtered replaces every subagent filter at once.
+        opener = self.page[self.page.index("function openAllSessionsFiltered("):]
+        opener = opener[:opener.index("\n}")]
+        self.assertIn("clearGlobalSubagentFilters();", opener)
+        self.assertIn("openSessionScope('all');", opener)
 
-        self.assertEqual([call[0] for call in payload["calls"]], ["replace", "push"])
-        self.assertEqual(payload["calls"][0][1]["view"], "roles")
-        self.assertEqual(payload["calls"][0][1]["filters"]["project"], "/token-meter")
-        self.assertEqual(payload["drilldown"]["view"], "sessions")
-        self.assertEqual(payload["calls"][1][2], "/#sessions-subagents")
-        self.assertEqual(payload["drilldown"]["filters"]["role"], "token_meter_reviewer")
-        self.assertEqual(payload["drilldown"]["filters"]["kind"], "spawned")
-        self.assertEqual(payload["restored"]["view"], "roles")
-        self.assertEqual(payload["restored"]["filters"]["window"], "30d")
-        self.assertEqual(payload["sessionScope"], "all")
-
-    @unittest.skipUnless(shutil.which("node"), "Node.js is required for dashboard JavaScript")
-    def test_subagents_have_a_primary_page_and_canonical_return_route(self):
+    def test_subagents_have_a_primary_page_and_merged_sessions_route(self):
         self.assertIn("id=tab-subagents", self.page)
         self.assertIn("id=view-subagents", self.page)
-        self.assertIn("id=session-scope-subagents", self.page)
-        script = f"""
-const fs=require('fs');
-const page=fs.readFileSync({json.dumps(str(Path(DASHBOARD_PAGE)))},'utf8');
-function extract(name){{let start=page.indexOf(`function ${{name}}(`);if(start<0)throw Error(`missing ${{name}}`);let i=page.indexOf('{{',start),depth=0;for(;i<page.length;i++){{if(page[i]==='{{')depth++;else if(page[i]==='}}'&&--depth===0)return page.slice(start,i+1);}}throw Error(`unclosed ${{name}}`);}}
-const SESSION_SCOPES=['current','all','subagents'];
-eval(extract('normalizeSessionScope'));
-eval(extract('sessionScopeRoute'));
-process.stdout.write(JSON.stringify({{subagents:sessionScopeRoute('subagents'),all:sessionScopeRoute('all'),current:sessionScopeRoute('current')}}));
-"""
-        payload = json.loads(subprocess.run(
-            ["node", "-e", script], capture_output=True, text=True, check=True,
-        ).stdout)
-        self.assertEqual(payload, {
-            "subagents": "sessions-subagents", "all": "sessions-all", "current": "sessions",
-        })
+        # Sessions → Subagents merged into All sessions; its route lists sessions with subagents.
+        self.assertNotIn("id=session-scope-subagents", self.page)
+        route = self.page[self.page.index(" if(h==='sessions-subagents'){"):]
+        route = route[:route.index("\n  return;")]
+        self.assertIn("history.replaceState(null,'','/#sessions-all');", route)
+        self.assertIn("setGlobalSubagentFilter('presence','with');", route)
+        self.assertIn("setSessionScope('all');", route)
 
     @unittest.skipUnless(shutil.which("node"), "Node.js is required for dashboard JavaScript")
     def test_subagent_role_runs_model_distribution_is_exact_and_runtime_scoped(self):
@@ -925,7 +904,7 @@ process.stdout.write(JSON.stringify(out));
         self.assertNotIn(".innerHTML=", explorer)
 
     def test_subagent_rows_show_an_inset_focus_ring(self):
-        for row in ("agentRow", "subagentInventoryRow", "subagentChildRow", "subagentRow"):
+        for row in ("agentRow", "subagentInventoryRow", "subagentChildRow", "sessionChild"):
             with self.subTest(row=row):
                 self.assertIn(f":is(body,body.spectrumApp) .{row}:focus-visible{{outline:2px solid var(--signal-hi);outline-offset:-2px}}", self.page)
 

@@ -39,6 +39,7 @@ js/work-insights.js
 js/efficiency.js
 js/models.js
 js/session-logs-compare.js
+js/session-groups.js
 js/subagents.js
 js/subagents-explorer.js
 js/all-sessions.js

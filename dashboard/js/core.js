@@ -432,7 +432,7 @@ function openSelectedSessionRoute(route='summary'){
  }
  setHashRoute(route);
 }
-const SESSION_SCOPES=['current','all','compare','branches','subagents'];
+const SESSION_SCOPES=['current','all','compare','branches'];
 let sessionScope='current',sessionReturnScope='current';
 const COMPARE_MAX=4,COMPARE_LETTERS='ABCD',COMPARE_COLORS=THEME.compare;
 function loadCompareIds(){
@@ -441,14 +441,38 @@ function loadCompareIds(){
   return Array.isArray(stored)?[...new Set(stored.map(String).filter(id=>id&&id.length<=240))].slice(0,COMPARE_MAX):[];
  }catch(error){return [];}
 }
+// All sessions subagent, role, model, branch, and signal filters (rendered by session-groups.js). Declared here, before
+// the router, because a route can set them on first paint..
+const GLOBAL_SUBAGENT_FILTERS={
+ presence:['tm_global_subagents',['','with','without']],
+ role:['tm_global_role',null],
+ model:['tm_global_model',null],
+ branch:['tm_global_branch',null],
+ signal:['tm_global_signal',['','issue','incomplete','attention']],
+};
+const GLOBAL_SUBAGENT_FILTER_IDS={presence:'g-subagents',role:'g-role',model:'g-model',branch:'g-branch',signal:'g-signal'};
+let globalSubagentFilter=Object.fromEntries(Object.entries(GLOBAL_SUBAGENT_FILTERS).map(([key,[storage,allowed]])=>{
+ const value=localStorage.getItem(storage)||'';
+ return [key,!allowed||allowed.includes(value)?value:''];
+}));
+let globalMoreOpen=Object.values(globalSubagentFilter).some(Boolean);
+const expandedSessionGroups=new Set();
+function setGlobalSubagentFilter(key,value){
+ const [storage]=GLOBAL_SUBAGENT_FILTERS[key]||[];
+ if(!storage)return;
+ globalSubagentFilter[key]=String(value||'');
+ if(globalSubagentFilter[key])localStorage.setItem(storage,globalSubagentFilter[key]);else localStorage.removeItem(storage);
+}
+function clearGlobalSubagentFilters(){Object.keys(GLOBAL_SUBAGENT_FILTERS).forEach(key=>setGlobalSubagentFilter(key,''));}
+function globalSubagentFilterActive(){return Object.values(globalSubagentFilter).some(Boolean);}
 let compareIds=loadCompareIds(),compareBaseline=localStorage.getItem('tm_compare_baseline')||'';
 let compareChartMetric=localStorage.getItem('tm_compare_chart')==='tokens'?'tokens':'cost';
 let compareMissing=[],compareData=null,compareError='',compareLoading=false,compareRequestSeq=0,compareLoadedKey='',compareLoadedAt=0,compareNotice='';
 const compareTitles=new Map();
 let compareUiReady=false,branchUiReady=false;
 function normalizeSessionScope(scope){return SESSION_SCOPES.includes(scope)?scope:'current';}
-function sessionScopeRoute(scope){scope=normalizeSessionScope(scope);return scope==='all'?'sessions-all':scope==='compare'?'sessions-compare':scope==='branches'?'sessions-branches':scope==='subagents'?'sessions-subagents':'sessions';}
-function sessionScopeLabel(scope){return {all:'All sessions',compare:'Compare',branches:'By branch',subagents:'Subagents'}[normalizeSessionScope(scope)]||'Current sessions';}
+function sessionScopeRoute(scope){scope=normalizeSessionScope(scope);return scope==='all'?'sessions-all':scope==='compare'?'sessions-compare':scope==='branches'?'sessions-branches':'sessions';}
+function sessionScopeLabel(scope){return {all:'All sessions',compare:'Compare',branches:'By branch'}[normalizeSessionScope(scope)]||'Current sessions';}
 function sessionListBackAvailable(scope){return !routedSessionId()&&(location.hash||'').replace(/^#/,'')===sessionScopeRoute(scope);}
 function renderSessionBack(){
  const label=sessionScopeLabel(sessionReturnScope);
@@ -462,23 +486,20 @@ function openSessionBack(){
 }
 function sessionScopeCopy(scope){
  return {
-  all:['Local session history.','Search, filter, and compare local session history.'],
+  all:['Local session history and the subagents each session ran.','Search, filter, and compare sessions. Open a session\u2019s subagents from its row.'],
   compare:['Selected sessions side by side.','Compare up to four selected sessions and see which is cheapest and fastest.'],
   branches:['Spend grouped by the Git branch each session ran on.','Branch names come from each app\u2019s session files. Select a branch to see its sessions.'],
-  subagents:['Investigate child-agent spend, completion, and role patterns.','Filter child agents, inspect incomplete work, and open their parent sessions.'],
  }[scope]||['Last 30 minutes','Select a card to inspect it. Drag a card or press ⌥ and an arrow key to reorder.'];
 }
 function renderSessionScope(){
- const all=sessionScope==='all',subagents=sessionScope==='subagents',compare=sessionScope==='compare',branches=sessionScope==='branches',overview=currentPanel==='sessions';
+ const all=sessionScope==='all',compare=sessionScope==='compare',branches=sessionScope==='branches',overview=currentPanel==='sessions';
  $('view-session').classList.toggle('sessionAll',all);
- $('view-session').classList.toggle('sessionSubagents',subagents);
  $('view-session').classList.toggle('sessionCompare',compare);
  $('view-session').classList.toggle('sessionBranches',branches);
- $('current-sessions-overview').hidden=all||subagents||compare||branches;
+ $('current-sessions-overview').hidden=all||compare||branches;
  $('all-session-history').hidden=!all;
  $('session-compare').hidden=!compare;
  $('branch-spend').hidden=!branches;
- if($('subagent-explorer').parentElement===$('preview-surface-sessions'))$('subagent-explorer').hidden=!subagents;
  [...$('session-scope-tabs').querySelectorAll('[data-session-scope]')].forEach(button=>{
   const selected=button.dataset.sessionScope===sessionScope;
   button.setAttribute('aria-selected',String(selected));
@@ -500,7 +521,6 @@ function renderSessionScope(){
   renderAllSessions(LATEST.xsession);
   loadAllSessions();
  }
- if(subagents&&LATEST){renderSubagentExplorer(LATEST.xsession?.agent_usage);loadAllSessions();}
  if(branchUiReady&&branches&&overview)openBranchSpend();
 }
 function setSessionScope(scope){
@@ -508,7 +528,6 @@ function setSessionScope(scope){
  renderSessionScope();
 }
 function openSessionScope(scope,{replace=false}={}){
- if(scope==='subagents')mountSubagentExplorer('sessions');
  sessionRequest++;
  pinned=null;
  CURRENT=LATEST;
@@ -518,5 +537,5 @@ function openSessionScope(scope,{replace=false}={}){
  if(history.pushState)history[replace?'replaceState':'pushState'](null,'',`/#${route}`);
  else location.hash=route;
  applyHashRoute();
- return sessionScope==='all'||sessionScope==='branches'?allSessionInventory||[]:sessionScope==='compare'?compareData?.sessions||[]:sessionScope==='subagents'?LATEST?.xsession?.agent_usage?.inventory||[]:LATEST?.xsession?.current_sessions||[];
+ return sessionScope==='all'||sessionScope==='branches'?allSessionInventory||[]:sessionScope==='compare'?compareData?.sessions||[]:LATEST?.xsession?.current_sessions||[];
 }

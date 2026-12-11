@@ -147,7 +147,6 @@
 @media(max-width:1100px){.subagentFilterPrimary{grid-template-columns:minmax(220px,1.2fr) repeat(2,minmax(125px,.7fr));}.subagentFilterPrimary .filterControl:nth-child(4){grid-column:1/2}.subagentFilterMore{grid-column:3/4}.subagentEvidenceGrid{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media(max-width:760px){.subagentFilterPrimary,.subagentFilterAdvanced{grid-template-columns:1fr 1fr}.subagentFilterPrimary .filterControl:first-child{grid-column:1/-1}.subagentFilterPrimary .filterControl:nth-child(4),.subagentFilterMore{grid-column:auto}.subagentEvidenceGrid{grid-template-columns:repeat(2,minmax(0,1fr))}.subagentEvidenceActions{align-items:flex-start;flex-direction:column}}
 /* subagent-investigation-v3 */
-body.sessionRoute #view-session.sessionSubagents .currentDaySummary{display:none}
 .subagentCommand{overflow:hidden;padding:0;box-shadow:var(--shadow-soft)}
 .subagentViewTabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));border-bottom:1px solid var(--line);background:rgb(var(--bg-rgb)/.26)}
 .subagentViewTabs{grid-template-columns:repeat(2,minmax(0,1fr))}

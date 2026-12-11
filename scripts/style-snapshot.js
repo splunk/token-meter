@@ -9,7 +9,7 @@
 // Snapshots key elements by a class-path signature. Signatures present on only
 // one side (live data or renamed classes) are counted separately from style changes.
 (() => {
-  const ROUTES = ['sessions', 'sessions-all', 'sessions-compare', 'sessions-subagents',
+  const ROUTES = ['sessions', 'sessions-all', 'sessions-compare', 'sessions-branches',
     'spend', 'models', 'subagents', 'efficiency', 'git', 'learn', 'capabilities', 'settings'];
   const PROPS = ['color', 'background-color', 'background-image', 'border-top-color',
     'border-right-color', 'border-bottom-color', 'border-left-color', 'border-top-left-radius',

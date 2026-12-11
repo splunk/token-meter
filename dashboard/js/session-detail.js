@@ -308,8 +308,6 @@ function renderAgentActivity(s){
   const heat=agent.kind==='root'?'':subagentCostHeat(agent.cost,maximumChildCost,agent.cost_available);
   return `<button class="agentRow${agent.kind==='root'?'':' agentChildRow'}${selectedRow?' selected':''}" type=button role=treeitem aria-level="${Math.max(1,Number(agent.depth||0)+1)}" aria-selected="${selectedRow?'true':'false'}" style="--agent-depth:${Math.max(0,Number(agent.depth)||0)}" data-agent-id="${esc(agent.id)}"${destination} title="${esc(tip)}"><span class=agentIdentity><strong><span>${esc(label)}</span>${profile?subagentRoleTagHtml(profile):''}</strong><small>${esc(secondary+kind)}</small></span><span class=agentMetric>${esc(model)}</span><span class="agentState ${esc(state)}">${esc(state)}</span><span class=agentMetric>${esc(tokenValue)}</span><span class="agentMetric${heat?' subagentCostHeat':''}"${heat?` style="${heat}" title="Relative child cost in this session"`:''}>${esc(costValue)}</span><span class=agentMetric>${esc(share)}</span><span class=agentMetric>${esc(workTime)}</span></button>`;
  }).join('');
- const summary=subagentSummaryLine(childAgents,{partial:hidden>0});
- $('agent-activity-summary').hidden=!summary;$('agent-activity-summary').textContent=summary;
  setLiveHtml($('agent-activity-tree'),'<div class=agentTreeHeader><span>Agent</span><span>Model</span><span>Status</span><span>Tokens</span><span class=fieldtip tabindex=0 aria-description="Cost color compares children in this session; it does not judge their work." data-tip="Cost color compares children in this session; it does not judge their work.">Cost</span><span>Share</span><span class=fieldtip tabindex=0 data-tip="Cumulative completed prompt-to-response time. Includes reasoning and tool use; excludes gaps between prompts.">Work time</span></div>'+rows);
  const selectedAttention=attentionByAgent.get(String(selected.id));
  const attentionHtml=selectedAttention?`<b>${esc(selectedLabel)} · Cost and retry evidence</b><ul>${selectedAttention.reasons.map(reason=>`<li>${esc(reason.explanation)}</li>`).join('')}</ul>`:'';
@@ -326,6 +324,17 @@ $('agent-activity-tree').addEventListener('click',event=>{
  renderAgentActivity(CURRENT);
 });
 
+// A root session with subagents leads with its group cost: Codex child threads
+// are priced apart from the parent, so its own cost alone understates the run.
+// Claude already folds its subagents into the session cost, so only the note changes.
+function sessionHeaderGroupCost(s){
+ const group=s?.agent_group,agents=Array.isArray(group?.agents)?group.agents:[];
+ if(!group||agents.length<2)return null;
+ const selected=agents.find(agent=>String(agent.id)===String(group.selected_agent_id))||agents.find(agent=>agent.kind==='root');
+ if(selected?.kind!=='root')return null;
+ const totals=group.totals||{},children=agents.length-1+(Number(group.hidden_agent_count)||0);
+ return {children,cost:totals.cost_available===true?Number(totals.cost)||0:null};
+}
 function renderCurrentRun(s){
 	 const source=s.source||{},throughput=sessionDisplayThroughput(s),wait=s.wait_time||{},context=s.context||{},tools=s.tools||{},cache=s.cache||{},timing=s.timing||{};
  const costAvailable=metricAvailable(s,'cost'),cacheAvailable=metricAvailable(s,'cache'),throughputAvailable=metricAvailable(s,'throughput'),cacheSavingsAvailable=costAvailable&&cacheAvailable&&cache.savings_available!==false;
@@ -342,8 +351,11 @@ function renderCurrentRun(s){
  renderDesktopSessionLink(s);
  $('preview-state').textContent=pinned?'Pinned':(frozen?'Complete':'Live');
  $('preview-idle').textContent=frozen?'frozen':idleLabel(s.idle_s);
- setCostValue('preview-cost',money(s.total_cost)+(s.cost_approx?' est':''),costAvailable);
- $('preview-cost-note').textContent=alert.msg?alert.msg:(capSpend.available&&Number.isFinite(cap)?`${capSpend.partial?'At most ':''}${money(Math.max(0,cap-capSpend.spend))} before the ${money(cap)} session cap`:source.pricing_note||'Cost evidence unavailable.');
+ const groupCost=costAvailable?sessionHeaderGroupCost(s):null,groupAdds=groupCost?.cost!=null&&groupCost.cost-Number(s.total_cost||0)>0.005;
+ setCostValue('preview-cost',money(groupAdds?groupCost.cost:s.total_cost)+(s.cost_approx?' est':''),costAvailable);
+ const groupNote=groupCost?`Includes ${f(groupCost.children)} ${countWord(groupCost.children,'subagent')}${groupAdds?` · this session alone ${money(s.total_cost)}`:groupCost.cost==null?' · some subagent cost unavailable':''}`:'';
+ const costNote=capSpend.available&&Number.isFinite(cap)?`${capSpend.partial?'At most ':''}${money(Math.max(0,cap-capSpend.spend))} before the ${money(cap)} session cap`:groupNote?'':source.pricing_note||'Cost evidence unavailable.';
+ $('preview-cost-note').textContent=alert.msg?alert.msg:[groupNote,costNote].filter(Boolean).join(' · ');
  $('preview-status-card').classList.toggle('warn',!!alert.msg);
  $('preview-context-pct').textContent=context.window&&contextPct!=null?pct(contextPct):'--';
  // An unmeasured share leaves the bar empty and its value unknown, not 0%.

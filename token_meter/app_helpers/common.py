@@ -1439,6 +1439,25 @@ def _is_child_agent_row(row):
     return bool(records) and all(r.get("parent_id") for r in records)
 
 
+def _attach_child_agent_identity(row):
+    """Copy a child run's bounded nickname and role from its one agent record.
+
+    Codex child threads repeat the parent's title, so All sessions names them by
+    nickname and role instead. Rows that already carry a role keep it.
+    """
+    records = [r for r in row.get("_agent_records") or () if isinstance(r, dict)]
+    if len(records) != 1:
+        return row
+    record = records[0]
+    label = str(record.get("label") or "").strip()[:80]
+    role = str(record.get("role") or "").strip()[:64]
+    if label and not row.get("child_agent_label"):
+        row["child_agent_label"] = label
+    if role and not row.get("child_agent_role"):
+        row["child_agent_role"] = role
+    return row
+
+
 _index_worker_pressure = {"event": None, "yielding": False}
 
 
