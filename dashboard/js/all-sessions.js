@@ -144,6 +144,8 @@ $('slist').onclick=event=>{
   if(LATEST)renderAllSessions(LATEST.xsession);
   return;
  }
+ const roleLink=event.target.closest('[data-subagent-role-link]');
+ if(roleLink){event.stopPropagation();event.preventDefault();openSubagentRolePage(roleLink.dataset.subagentRoleLink,roleLink.dataset.subagentRoleRuntime);return;}
  const childButton=event.target.closest('[data-open-session]');
  if(childButton){
   event.stopPropagation();

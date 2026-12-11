@@ -90,12 +90,17 @@
 .sessionGroupToggle[aria-expanded=true] svg{transform:rotate(90deg)}
 .sessionGroupToggle>span:first-of-type{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sessionChildren{display:grid;margin-top:6px;min-width:0}
-.sessionChildHeader,.sessionChild{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,180px) minmax(0,160px) 64px 88px 72px;gap:12px;align-items:center;padding:6px 0 6px 8px}
+.sessionChildHeader,.sessionChild{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr) minmax(0,1.2fr) 64px 88px 72px;gap:12px;align-items:center;padding:6px 0 6px 8px}
 .sessionChildHeader{font-size:var(--fs-11);font-weight:var(--fw-bold);text-transform:uppercase;letter-spacing:.06em;color:var(--faint)}
 .sessionChildHeader>span:nth-child(n+4),.sessionChild>span:nth-child(n+4){text-align:right}
-.sessionChild{width:100%;text-align:left;font:inherit;font-size:var(--fs-13);color:inherit;background:none;border:0;border-top:1px solid var(--line);cursor:pointer;min-width:0}
-.sessionChild:hover,.sessionChild:focus-visible{background:rgb(var(--signal-rgb)/.07);outline:none}
-:is(body,body.spectrumApp) .sessionChild:focus-visible{outline:2px solid var(--signal-hi);outline-offset:-2px}
+.sessionChild{font-size:var(--fs-13);border-top:1px solid var(--line);cursor:pointer;min-width:0}
+.sessionChild:hover,.sessionChild:focus-within{background:rgb(var(--signal-rgb)/.07)}
+.sessionChildOpen,.sessionChildRoleLink{padding:0;border:0;background:none;font:inherit;color:inherit;text-align:left;cursor:pointer}
+.sessionChildOpen:focus-visible,.sessionChildRoleLink:focus-visible{outline:none}
+.sessionChildRoleLink{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-decoration:underline;text-decoration-color:var(--line2);text-underline-offset:3px}
+.sessionChildRoleLink:hover,.sessionChildRoleLink:focus-visible{color:var(--fg);text-decoration-color:currentColor}
+:is(body,body.spectrumApp) .sessionChildOpen:focus-visible{outline:2px solid var(--signal-hi);outline-offset:-2px}
+:is(body,body.spectrumApp) .sessionChildRoleLink:focus-visible{outline:2px solid var(--signal-hi);outline-offset:-2px}
 .sessionChild.matched{background:rgb(var(--signal-rgb)/.05)}
 .sessionChild.dimmed .sessionChildTitle{color:var(--dim)}
 .sessionChildName{display:flex;align-items:center;gap:6px;min-width:0}

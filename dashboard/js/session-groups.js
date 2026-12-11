@@ -70,7 +70,7 @@ function separateChildShape(child,index,parentTitle){
  const role=String(child.child_agent_role||'').trim(),label=String(child.child_agent_label||'').trim(),title=String(child.title||'').trim();
  const models=(child.models||[]).filter(Boolean),effort=String(child.reasoning_effort||'').trim();
  return {
-  id:sessionRowKey(child),openKey:sessionRowKey(child),additive:true,
+  id:sessionRowKey(child),openKey:sessionRowKey(child),additive:true,runtime:String(child.provider||''),
   title:title&&title!==parentTitle?title:label||role||`Subagent ${index+1}`,
   role,models,modelLabel:models.length?models.map(subagentModelName).join(', '):'unknown',effort,
   tokens:metricAvailable(child,'tokens')?Number(child.tokens||0):null,
@@ -87,7 +87,7 @@ function sessionGroupChildren(s){
   const profile=subagentProfile(row),run=subagentRunMetrics(row),task=subagentTaskText(row.root_session_id,row.id),label=String(row.label||'').trim(),role=profile.role==='unknown'?'':profile.role;
   const state=String(row.activity_state||'unknown'),attention=Array.isArray(row.attention)&&row.attention.length>0;
   return {
-   id:String(row.id||''),openKey:sessionRowKey(s),additive:false,agentId:String(row.id||''),
+   id:String(row.id||''),openKey:sessionRowKey(s),additive:false,agentId:String(row.id||''),runtime:String(row.runtime||''),
    title:String(task?.title||'').trim()||label||role||`Subagent ${index+1}`,
    role,models:profile.models,modelLabel:profile.modelLabel,effort:profile.effort==='unknown'?'':profile.effort,
    tokens:run.tokens,cost:run.cost,costApprox:false,last:Number(row.last_activity_at)||0,
@@ -182,13 +182,26 @@ function sessionGroupHtml(s,children,matchIds){
   const matched=filtered&&matchIds.has(child.id),dim=filtered&&!matched;
   // A measured $0 is a free-tier price, not missing billing; only unknown cost reads --.
   const costHtml=child.cost==null?'<span class=sessionChildMuted title="Cost unavailable">--</span>':child.cost===0?`<span title="Measured free-tier price">${money(0)}</span>`:costValueHtml(money(child.cost)+(child.costApprox?' est':''),true);
-  const signal=child.attention?'<span class=sessionChildSignal role=img aria-label="Cost or retry signal" title="Cost or retry signal"></span>':'';
+  const signal=child.attention?'<span class=sessionChildSignal aria-hidden=true></span>':'';
   const model=[child.modelLabel,child.effort].filter(Boolean).join(' · ');
-  const tip=[child.title,child.role,child.state&&child.state!=='unknown'?child.state:''].filter(Boolean).join(' · ');
-  return `<button class="sessionChild${matched?' matched':''}${dim?' dimmed':''}" type=button data-open-session="${esc(child.openKey)}"${child.agentId?` data-open-agent="${esc(child.agentId)}"`:''} aria-label="Open ${esc(child.title)}" title="${esc(tip)}"><span class=sessionChildName>${signal}<span class=sessionChildTitle>${esc(child.title)}</span></span><span class=sessionChildCell>${child.role&&child.role!==child.title?esc(child.role):''}</span><span class=sessionChildCell>${esc(model||'--')}</span><span class="sessionChildCell mono">${child.tokens==null?'--':compactNumber(child.tokens)}</span><span class="sessionChildCell mono">${child.last?esc(subagentAgoLabel(child.last)):'--'}</span><span class="sessionChildCost mono">${costHtml}</span></button>`;
+  const tip=[child.title,child.role,child.state&&child.state!=='unknown'?child.state:'',child.attention?'cost or retry signal':''].filter(Boolean).join(' · ');
+  const openLabel=`Open ${child.title}${child.role&&child.role!==child.title?`, ${child.role}`:''}${child.attention?', cost or retry signal':''}`;
+  const open=`data-open-session="${esc(child.openKey)}"${child.agentId?` data-open-agent="${esc(child.agentId)}"`:''}`;
+  // The role opens the Subagents page on that role; the rest of the row opens the run.
+  const roleLink=child.role?`<button class=sessionChildRoleLink type=button data-subagent-role-link="${esc(child.role)}" data-subagent-role-runtime="${esc(child.runtime)}" aria-label="Show ${esc(child.role)} on the Subagents page" title="Show ${esc(child.role)} on the Subagents page">${esc(child.role)}</button>`:'';
+  return `<div class="sessionChild${matched?' matched':''}${dim?' dimmed':''}" ${open} title="${esc(tip)}"><span class=sessionChildName>${signal}<button class="sessionChildOpen sessionChildTitle" type=button ${open} aria-label="${esc(openLabel)}">${esc(child.title)}</button></span><span class=sessionChildCell>${child.role&&child.role!==child.title?roleLink:''}</span><span class=sessionChildCell>${esc(model||'--')}</span><span class="sessionChildCell mono">${child.tokens==null?'--':compactNumber(child.tokens)}</span><span class="sessionChildCell mono">${child.last?esc(subagentAgoLabel(child.last)):'--'}</span><span class="sessionChildCost mono">${costHtml}</span></div>`;
  }).join('');
  const more=hidden>0?`<button class=sessionChildMore type=button data-open-session="${esc(key)}">${f(hidden)} more ${countWord(hidden,'subagent')} · open the session to see all</button>`:'';
  return `<div class="sessionGroup open">${head}<div class=sessionChildren role=group aria-label="Subagents"><div class=sessionChildHeader aria-hidden=true><span>Subagent</span><span>Role</span><span>Model</span><span>Tokens</span><span>Last run</span><span>Cost</span></div>${rows}${more}</div></div>`;
+}
+// A subagent's role opens the Subagents page on that role: the Roles page has no
+// role filter, so the role goes into its "Find a role" search, with the app set
+// and all history shown so older runs of the role count.
+function openSubagentRolePage(role,runtime){
+ subagentFilters={...subagentFilterDefaults,query:String(role||''),runtime:String(runtime||''),window:'all'};
+ Object.keys(subagentFilterDefaults).forEach(persistSubagentFilter);
+ resetSubagentResultView();
+ location.hash='#subagents';
 }
 function openAllSessionsFiltered(filters={}){
  clearGlobalSubagentFilters();

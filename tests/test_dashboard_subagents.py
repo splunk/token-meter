@@ -906,7 +906,7 @@ process.stdout.write(JSON.stringify(out));
         self.assertNotIn(".innerHTML=", explorer)
 
     def test_subagent_rows_show_an_inset_focus_ring(self):
-        for row in ("agentRow", "subagentInventoryRow", "subagentChildRow", "sessionChild"):
+        for row in ("agentRow", "subagentInventoryRow", "subagentChildRow", "sessionChildOpen", "sessionChildRoleLink"):
             with self.subTest(row=row):
                 self.assertIn(f":is(body,body.spectrumApp) .{row}:focus-visible{{outline:2px solid var(--signal-hi);outline-offset:-2px}}", self.page)
 

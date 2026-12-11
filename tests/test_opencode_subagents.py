@@ -801,13 +801,13 @@ console.log(JSON.stringify({{
         self.assertIn('class=sessionGroupToggle type=button data-session-group="${esc(key)}" aria-expanded="${open}"', self.page)
         # Children are real buttons with a complete accessible name.
         self.assertIn('data-open-session="${esc(child.openKey)}"', self.page)
-        self.assertIn('aria-label="Open ${esc(child.title)}"', self.page)
+        self.assertIn('class="sessionChildOpen sessionChildTitle" type=button ${open} aria-label="${esc(openLabel)}"', self.page)
         # Role is plain text in its own column; only a cost or retry signal is flagged.
         self.assertIn("<span>Subagent</span><span>Role</span><span>Model</span><span>Tokens</span><span>Last run</span><span>Cost</span>", self.page)
         # A role that is already the title is not repeated in the Role column.
-        self.assertIn("<span class=sessionChildCell>${child.role&&child.role!==child.title?esc(child.role):''}</span>", self.page)
+        self.assertIn("<span class=sessionChildCell>${child.role&&child.role!==child.title?roleLink:''}</span>", self.page)
         self.assertIn("const signals=children.filter(child=>child.attention).length;", self.page)
-        self.assertNotIn("sessionChildRole", self.page)
+        self.assertNotIn("chip sessionChildRole", self.page)
 
     def test_child_rows_navigate_without_double_firing_the_parent(self):
         self.assertIn("const childButton=event.target.closest('[data-open-session]');", self.page)
@@ -847,10 +847,9 @@ console.log(JSON.stringify({{
         self.assertIn("parent session record is missing", self.page)
         self.assertIn(".subagentCoverageNote[hidden]{display:none}", self.page)
 
-    def test_parent_row_with_children_uses_top_aligned_metrics(self):
-        # A parent with an open child table must not center its own headline
-        # metrics beside the middle of that table.
-        self.assertIn(".srow.hasChildren{align-items:start}", self.page)
+    def test_parent_row_with_children_keeps_centred_metrics(self):
+        # The child table sits on its own grid row, so the headline row stays centred.
+        self.assertNotIn(".srow.hasChildren{align-items:start}", self.page)
         self.assertIn("const hasChildren=sessionRowGroup(s).children.length>0;", self.page)
         self.assertIn("${hasChildren?' hasChildren':''}", self.page)
 

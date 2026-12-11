@@ -176,6 +176,19 @@ process.stdout.write(JSON.stringify({pi:sessionGroupChildren(pi).map(k=>[k.title
         self.assertEqual(out["cursor"], 0)
         self.assertTrue(out["truncated"])
 
+    def test_role_link_opens_the_subagents_page_on_that_role(self):
+        out = self.run_node(r"""
+load(['openSubagentRolePage']);
+var subagentFilterDefaults={query:'',role:'',kind:'',runtime:'',window:'30d',sort:'recent'},subagentFilters={...subagentFilterDefaults,query:'old',kind:'spawned'};
+var persisted=[],persistSubagentFilter=key=>persisted.push(key),resetSubagentResultView=()=>persisted.push('reset'),location={hash:'#sessions-all'};
+openSubagentRolePage('token-meter-reviewer','claude');
+process.stdout.write(JSON.stringify({filters:subagentFilters,hash:location.hash,persisted}));
+""")
+        # Stale search and kind narrowing are cleared; all history is shown for that role and app.
+        self.assertEqual(out["filters"], {"query": "token-meter-reviewer", "role": "", "kind": "", "runtime": "claude", "window": "all", "sort": "recent"})
+        self.assertEqual(out["hash"], "#subagents")
+        self.assertEqual(out["persisted"], ["query", "role", "kind", "runtime", "window", "sort", "reset"])
+
     def test_session_header_leads_with_group_cost_only_for_a_root_session(self):
         out = self.run_node(r"""
 load(['sessionHeaderGroupCost']);
@@ -222,6 +235,13 @@ class SessionGroupMarkupTests(unittest.TestCase):
     def test_unnested_subagent_rows_keep_their_badge_and_truncation_is_stated(self):
         self.assertIn("${s.subagent&&!childRootId(s)?'<span class=chip>Subagent</span> ':''}", self.page)
         self.assertIn("subagent detail covers only the 1,000 most recent subagent runs", self.page)
+
+    def test_child_rows_name_their_role_and_signal_to_assistive_tech(self):
+        self.assertIn("const openLabel=`Open ${child.title}${child.role&&child.role!==child.title?`, ${child.role}`:''}${child.attention?', cost or retry signal':''}`;", self.page)
+        self.assertIn("<span class=sessionChildSignal aria-hidden=true></span>", self.page)
+        self.assertIn('data-subagent-role-link="${esc(child.role)}" data-subagent-role-runtime="${esc(child.runtime)}" aria-label="Show ${esc(child.role)} on the Subagents page"', self.page)
+        # The role link is handled before the row's open-session handler.
+        self.assertIn("if(roleLink){event.stopPropagation();event.preventDefault();openSubagentRolePage(roleLink.dataset.subagentRoleLink,roleLink.dataset.subagentRoleRuntime);return;}", self.page)
 
     def test_a_filter_opened_group_can_still_be_closed(self):
         self.assertIn("open=expandedSessionGroups.has(key)||(filtered&&!collapsedSessionGroups.has(key))", self.page)
