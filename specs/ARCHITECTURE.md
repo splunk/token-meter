@@ -69,7 +69,7 @@ budget (`tests/contracts/test_source_size_budget.py`): new files stay under
 Four identities are deliberately independent:
 
 - A **runtime** produced local evidence: Claude Code, Claude Desktop, Codex,
-  Cursor, OpenCode, Kiro, Pi, Antigravity, or Grok.
+  Cursor, OpenCode, Kiro, Pi, Antigravity, Grok, or Freehand.
 - A **model provider** owns a model and its public pricing, such as Anthropic,
   OpenAI, Google, or xAI.
 - An **account provider** may expose quota information through the user's

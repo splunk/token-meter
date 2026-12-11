@@ -670,7 +670,8 @@ require `sudo` or security-control changes.
 Token Meter reads local runtime stores: JSONL traces for Claude, Codex, Cursor,
 Kiro, Pi, and Antigravity; read-only SQLite enrichment for Cursor, OpenCode,
 Hermes Agent, and Antigravity; Grok session directories plus numeric inference
-events in `~/.grok/logs/unified.jsonl`; and
+events in `~/.grok/logs/unified.jsonl`; numeric usage rows from Freehand's
+`~/.freehand/sessions/<id>/log/journal.jsonl`; and
 runtime-owned metadata needed to join a visible session to its trace.
 
 Discovery and parsing are runtime adapters. Operating-system paths are platform
@@ -788,6 +789,44 @@ are not in the log. Costs are
 estimates at xAI's published API rates, which can differ from a subscription.
 A prompt of 200,000 tokens or more uses the published long-context rates for
 every token in that request.
+
+### Freehand sessions
+
+Token Meter reads Freehand's per-session usage journal,
+`~/.freehand/sessions/<id>/log/journal.jsonl`, plus the session's
+`session.json` (identity, title, and project folder) and `config.json` (model,
+provider, and context window). Set `FREEHAND_HOME` to use another Freehand home
+directory. Token counts are measured: each `model_call` row reports input,
+cache-read, cache-write, output, and reasoning tokens. Freehand's input count
+includes cached tokens, so Token Meter subtracts cache reads and writes to show
+fresh input.
+
+Cost is a Token Meter list-price estimate for Claude and OpenAI models, with
+your discounts applied. Freehand sends Claude cache breakpoints without a TTL,
+so cache writes are priced as Anthropic's default five-minute writes. A model
+ID such as `us.anthropic.claude-opus-5-5` is priced as `claude-opus-5-5` on the
+Bedrock channel. For a model Token Meter cannot price, the session shows
+Freehand's own recorded per-call estimate; without either, cost stays
+unavailable rather than zero.
+
+The journal also holds prompts, replies, reasoning, and tool output. Token
+Meter reads only the numeric usage fields, timestamps, tool names, exit
+status, and result sizes from it, and never stores or shows the rest. Freehand
+sessions are read-only: the dashboard offers no delete action for them.
+
+Freehand reaches MCP servers and skills through bash, so Token Meter
+recognizes them from each command's shape: `freehand mcp call <server> <tool>`
+counts as a call to that MCP server (listing a server's tools does not), and
+reading a `<skill>/SKILL.md` file counts as using that skill. The loaded counts
+(marked `*`) are what Freehand is configured with now: skills in
+`~/.freehand/skills` and the project's `.agents/skills` and `.freehand/skills`,
+and the servers under `mcp_servers` in `~/.freehand/config.json`.
+
+A session's title is the name Freehand itself stores in `session.json`: the
+short title Freehand's model writes after the first exchange (unless Freehand's
+`session_titles` setting is `off`), or your own rename. Token Meter never
+derives a title from prompt text; a session without one is labeled
+"Freehand session".
 
 ### Costs and estimates
 
