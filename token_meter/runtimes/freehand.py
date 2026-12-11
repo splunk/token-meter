@@ -64,8 +64,14 @@ _SAFE_MODEL_RE = re.compile(r"^[a-z0-9][a-z0-9._:-]{0,119}$")
 _VENDOR_PREFIX_RE = re.compile(r"^[a-z]+(?:-[a-z]+)?\.(?=[a-z])")
 _VERSION_SUFFIX_RE = re.compile(r"(?:-v\d+(?::\d+)?|:\d+)$")
 _RECOGNIZED_KINDS = frozenset(("user", "model_call", "tool_call", "tool_result"))
+# Only an invocation counts: at the start of the command or after a shell
+# separator, so a quoted mention in a heredoc or an argument does not.
 _MCP_CALL_RE = re.compile(
-    r"\bfreehand\s+mcp\s+call\s+([A-Za-z0-9][A-Za-z0-9_.-]{0,63})\s+([A-Za-z0-9][A-Za-z0-9_.-]{0,95})\b"
+    r"(?:^|[;&|(\n]|\$\()\s*(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*(?:\S*/)?freehand\s+mcp\s+call\s+([A-Za-z0-9][A-Za-z0-9_.-]{0,63})\s+([A-Za-z0-9][A-Za-z0-9_.-]{0,95})\b"
+)
+_HEREDOC_RE = re.compile(
+    r"<<-?\s*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\1[^\n]*\n.*?(?:\n[ \t]*\2[ \t]*(?=\n|$)|\Z)",
+    re.DOTALL,
 )
 MAX_COMMAND_CHARS = 16_384
 MAX_SKILLS_PER_CALL = 8
@@ -213,7 +219,8 @@ def _command_text(args):
 
 def _mcp_call(command):
     """``(server, tool)`` of the first ``freehand mcp call`` in a command, else ``None``."""
-    match = _MCP_CALL_RE.search(command or "")
+    # Text written through a heredoc is file or script content, not an invocation.
+    match = _MCP_CALL_RE.search(_HEREDOC_RE.sub("<<heredoc", command or ""))
     return (match.group(1), match.group(2)) if match else None
 
 
@@ -295,9 +302,10 @@ def _read_journal(path, skill_names=None):
                     row["tool"] = _tool_name(raw.get("tool"))
                     command = _command_text(raw.get("args"))
                     row["mcp"] = _mcp_call(command)
-                    found = skill_names(command) if command and callable(skill_names) else ()
+                    run = _HEREDOC_RE.sub("<<heredoc", command)
+                    found = skill_names(run) if run and callable(skill_names) else ()
                     row["skills"] = [str(name)[:64] for name in found][:MAX_SKILLS_PER_CALL]
-                    del command
+                    del command, run
                 elif kind == "tool_result":
                     exit_code = raw.get("exit_code")
                     row.update({

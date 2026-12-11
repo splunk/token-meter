@@ -311,6 +311,11 @@ class FreehandRuntimeAdapterTests(unittest.TestCase):
                 "command": "freehand mcp call github get_pr '{\"PRIVATE_MCP_ARG\": 1}'"})},
             {"ts": 1796112008.0, "turn": 1, "kind": "tool_result", "tool": "bash", "chars": 400,
              "duration_s": 1.0, "exit_code": 0, "output": "PRIVATE_TOOL_OUTPUT"},
+            # A heredoc writes text; a SKILL.md path inside it is not a skill load.
+            {"ts": 1796112008.5, "turn": 1, "kind": "tool_call", "tool": "bash", "args": json.dumps({
+                "command": "cat > notes.md <<'EOF'\nsee ~/.freehand/skills/other-skill/SKILL.md\nEOF"})},
+            {"ts": 1796112008.7, "turn": 1, "kind": "tool_result", "tool": "bash", "chars": 0,
+             "duration_s": 0.1, "exit_code": 0, "output": ""},
             # Listing a server's tools is discovery, not use.
             {"ts": 1796112009.0, "turn": 1, "kind": "tool_call", "tool": "bash", "args": json.dumps({
                 "command": "freehand mcp tools atlassian"})},
@@ -333,8 +338,9 @@ class FreehandRuntimeAdapterTests(unittest.TestCase):
         tools = state["executions"][0]["tools"]
         self.assertEqual([(tool["name"], tool["kind"], tool["namespace"]) for tool in tools], [
             ("bash", "tool", "shell"), ("mcp__github__get_pr", "mcp", "github"),
-            ("bash", "tool", "shell"),
+            ("bash", "tool", "shell"), ("bash", "tool", "shell"),
         ])
+        self.assertEqual(tools[2]["skills"], [])
         self.assertEqual(tools[0]["skills"], ["demo-skill"])
         self.assertEqual(tools[1]["output_tokens"], 100)
         self.assertEqual(native.tools[1].category, "mcp")
@@ -346,6 +352,22 @@ class FreehandRuntimeAdapterTests(unittest.TestCase):
         self.assertEqual(capabilities["mcp_servers"]["used"], 1)
         self.assert_private_free({"state": state, "row": row, "native": repr(native)})
         self.assertNotIn("PRIVATE_MCP_ARG", json.dumps({"state": state, "row": row}, default=repr))
+
+    def test_only_an_invoked_mcp_call_counts(self):
+        from token_meter.runtimes.freehand import _mcp_call
+        self.assertEqual(_mcp_call("freehand mcp call github get_pr '{}'"), ("github", "get_pr"))
+        self.assertEqual(_mcp_call("cd x && freehand mcp call jira search"), ("jira", "search"))
+        self.assertEqual(_mcp_call("R=$(~/.local/bin/freehand mcp call miro boards)"), ("miro", "boards"))
+        self.assertEqual(_mcp_call("FOO=1 freehand mcp call a b | jq ."), ("a", "b"))
+        self.assertIsNone(_mcp_call('python3 - <<EOF\nx = "freehand mcp call github get_pr"\nEOF'))
+        self.assertIsNone(_mcp_call("grep 'freehand mcp call' notes.txt"))
+        self.assertIsNone(_mcp_call("freehand mcp tools github"))
+        self.assertIsNone(_mcp_call(
+            "python3 - <<'EOF'\nrun('cd x && freehand mcp call jira search')\nEOF"
+        ))
+        self.assertEqual(_mcp_call(
+            "cat > f <<EOF\nfreehand mcp call x y\nEOF\nfreehand mcp call github get_pr"
+        ), ("github", "get_pr"))
 
     def test_configured_capabilities_name_skills_and_mcp_servers_only(self):
         with tempfile.TemporaryDirectory() as tmp:
