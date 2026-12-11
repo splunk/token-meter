@@ -2,6 +2,9 @@ import time
 import unittest
 
 from token_meter.domain.agents import (
+    agent_category,
+    agent_models,
+    agent_role_source,
     aggregate_agent_usage,
     build_agent_graph,
     build_agent_groups,
@@ -41,6 +44,11 @@ def agent(agent_id, *, parent_id=None, session_id=None, kind="spawned",
         **extra,
     }
     return row
+
+
+def meter_projection(usage):
+    from token_meter.projections import agent_usage_projection
+    return agent_usage_projection(usage)
 
 
 def session(session_id, *records, project=None):
@@ -470,8 +478,15 @@ class AgentGroupDomainTests(unittest.TestCase):
             "depth": 1,
             "label": "Heisenberg",
             "role": "token_meter_reviewer",
+            "category": "review",
+            "role_source": "custom",
+            "effort": None,
+            "launch": None,
             "model": "model-a",
+            "models": ["model-a"],
             "activity_state": "incomplete",
+            "started_at": 10.0,
+            "ended_at": 20.0,
             "last_activity_at": 25.0,
             "tokens": 200,
             "tokens_available": True,
@@ -515,6 +530,127 @@ class AgentGroupDomainTests(unittest.TestCase):
         self.assertEqual(
             [row["id"] for row in many_usage["inventory"]],
             ["child-0003", "child-0002"],
+        )
+
+    def test_agent_category_comes_from_the_role_name_only(self):
+        cases = {
+            "Explore": "explore", "scout": "explore", "researcher": "research",
+            "Plan": "plan", "reviewer": "review", "code-review": "review",
+            "verifier": "test", "ops": "ops", "coder": "code", "worker": "code",
+            "general-purpose": "general", "claude": "general",
+            "communication-manager": "custom", "": "unassigned", None: "unassigned",
+        }
+        for role, expected in cases.items():
+            with self.subTest(role=role):
+                self.assertEqual(agent_category(role), expected)
+        self.assertIsNone(agent_category("reviewer", "root"))
+
+    def test_role_source_is_builtin_custom_or_unknown_per_runtime(self):
+        cases = (
+            ("claude", "Explore", "builtin"),
+            ("claude", "general_purpose", "builtin"),
+            ("claude", " Statusline Setup ", "builtin"),
+            ("claude", "claude-code-guide", "builtin"),
+            ("claude", "fork", "builtin"),
+            ("claude", "reviewer", "custom"),
+            ("claude", "worker", "custom"),
+            ("codex", "Explorer", "builtin"),
+            ("codex", "default", "builtin"),
+            ("codex", "worker", "builtin"),
+            ("codex", "general-purpose", "custom"),
+            ("opencode", "explore", "custom"),
+            ("claude", "", "unknown"),
+            ("claude", None, "unknown"),
+            ("codex", "   ", "unknown"),
+        )
+        for runtime, role, expected in cases:
+            with self.subTest(runtime=runtime, role=role):
+                self.assertEqual(agent_role_source(role, runtime), expected)
+        self.assertIsNone(agent_role_source("Explore", "claude", "root"))
+
+    def test_models_are_distinct_bounded_and_fall_back_to_the_own_model(self):
+        self.assertEqual(
+            agent_models(["a", "b", "a", "", None, "unknown", "c", "d", "e"]),
+            ("a", "b", "c", "d"),
+        )
+        self.assertEqual(agent_models(None, "model-x"), ("model-x",))
+        self.assertEqual(agent_models([], "unknown"), ())
+        self.assertEqual(agent_models("not-a-list", None), ())
+
+    def test_group_and_inventory_rows_carry_role_source_models_and_effort(self):
+        groups = build_agent_groups([session(
+            "root-session",
+            agent("root", session_id="root-session", kind="root", depth=0,
+                  runtime="claude"),
+            agent("a", parent_id="root", role="Explore", effort="high",
+                  models=["haiku-a", "sonnet-b", "haiku-a"], cost=1,
+                  runtime="claude"),
+            agent("b", parent_id="root", role="reviewer", cost=2,
+                  runtime="claude"),
+            agent("c", parent_id="root", cost=3, model=None, runtime="claude"),
+        )], now=30)
+        group = groups[0]
+        agents = {row["id"]: row for row in group["agents"]}
+        self.assertIsNone(agents["root"]["role_source"])
+        self.assertEqual(
+            (agents["a"]["role_source"], agents["a"]["models"], agents["a"]["effort"]),
+            ("builtin", ["haiku-a", "sonnet-b"], "high"),
+        )
+        self.assertEqual(agents["b"]["role_source"], "custom")
+        self.assertEqual(
+            (agents["c"]["role_source"], agents["c"]["model"], agents["c"]["models"]),
+            ("unknown", "unknown", []),
+        )
+        from token_meter.projections import agent_group_projection
+        projected = {
+            row["id"]: row for row in agent_group_projection(group)["agents"]
+        }
+        self.assertEqual(projected["a"]["models"], ["haiku-a", "sonnet-b"])
+        self.assertEqual(projected["a"]["role_source"], "builtin")
+
+        usage = meter_projection(aggregate_agent_usage(groups, now=30))
+        rows = {row["id"]: row for row in usage["inventory"]}
+        for agent_id in ("a", "b", "c"):
+            with self.subTest(agent_id=agent_id):
+                for key in ("role", "role_source", "model", "models", "effort"):
+                    self.assertEqual(rows[agent_id][key], projected[agent_id][key])
+
+    def test_inventory_and_categories_carry_effort_launch_and_category(self):
+        groups = build_agent_groups([session(
+            "root-session",
+            agent("root", session_id="root-session", kind="root", depth=0),
+            agent("a", parent_id="root", role="Explore", effort="HIGH",
+                  launch="background", cost=1),
+            agent("b", parent_id="root", role="scout", effort="not an effort",
+                  launch="sideways", cost=2),
+            agent("c", parent_id="root", cost=3),
+        )], now=30)
+
+        usage = aggregate_agent_usage(groups, now=30)
+        rows = {row["id"]: row for row in usage["inventory"]}
+
+        self.assertEqual(
+            (rows["a"]["category"], rows["a"]["effort"], rows["a"]["launch"]),
+            ("explore", "high", "background"),
+        )
+        self.assertEqual(
+            (rows["b"]["category"], rows["b"]["effort"], rows["b"]["launch"]),
+            ("explore", None, None),
+        )
+        self.assertEqual(rows["c"]["category"], "unassigned")
+        categories = {row["category"]: row for row in usage["categories"]}
+        self.assertEqual(set(categories), {"explore", "unassigned"})
+        self.assertEqual(categories["explore"]["agents"], 2)
+        self.assertAlmostEqual(categories["explore"]["known_cost"], 3)
+        self.assertEqual(categories["explore"]["complete_agents"], 0)
+        projected = meter_projection(usage)
+        self.assertEqual(
+            {row["category"] for row in projected["categories"]},
+            {"explore", "unassigned"},
+        )
+        self.assertEqual(
+            {row["id"]: row["category"] for row in projected["inventory"]},
+            {"a": "explore", "b": "explore", "c": "unassigned"},
         )
 
     def test_usage_statistics_support_time_runtime_and_kind_scopes(self):
@@ -824,3 +960,90 @@ class AgentGroupDomainTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class AgentViewParityTests(unittest.TestCase):
+    """The session agent tree and Sessions → Subagents read the same child rows."""
+
+    SHARED_FIELDS = (
+        "tokens", "tokens_available", "cost", "cost_available", "work_time_s",
+        "executions", "tool_calls", "started_at", "ended_at",
+        "last_activity_at", "activity_state", "model", "role", "effort",
+        "launch", "category", "depth", "kind",
+    )
+
+    def test_parent_rollup_and_child_rows_add_up_the_same_way(self):
+        from token_meter.projections import (
+            agent_group_projection, agent_usage_projection,
+        )
+        rows = [
+            session(
+                "root-a",
+                agent("a", session_id="root-a", kind="root", depth=0,
+                      cost=2.0, tokens=1000, work_time_s=60),
+                agent("a1", parent_id="a", cost=0.5, tokens=300,
+                      work_time_s=20, executions=4, tool_calls=3,
+                      role="Explore", launch="background", effort="high",
+                      last_activity_at=10),
+                agent("a2", parent_id="a", cost=0.25, tokens=200,
+                      work_time_s=15, executions=2, role="general-purpose",
+                      last_activity_at=5_000_000),
+                agent("a3", parent_id="a1", depth=2, cost=0.125, tokens=50,
+                      work_time_s=5, executions=1, last_activity_at=40),
+                project="/repo-a",
+            ),
+            session(
+                "root-b",
+                agent("b", session_id="root-b", kind="root", depth=0),
+                agent("b1", parent_id="b", cost=None, cost_available=False,
+                      tokens=10),
+                project="/repo-b",
+            ),
+        ]
+        groups, unresolved = build_agent_graph(rows, now=5_000_100)
+        usage = agent_usage_projection(aggregate_agent_usage(
+            groups, unresolved=unresolved, now=5_000_100,
+        ))
+        inventory = usage["inventory"]
+        for group in groups:
+            projected = agent_group_projection(group)
+            root = projected["root_session_id"]
+            children = [
+                item for item in projected["agents"] if item["kind"] != "root"
+            ]
+            rows_for_root = [
+                row for row in inventory if row["root_session_id"] == root
+            ]
+            # The same children, with the same per-run evidence.
+            self.assertEqual(
+                sorted(item["id"] for item in children),
+                sorted(row["id"] for row in rows_for_root),
+            )
+            by_id = {row["id"]: row for row in rows_for_root}
+            for item in children:
+                for field in self.SHARED_FIELDS:
+                    self.assertEqual(
+                        item.get(field), by_id[item["id"]].get(field),
+                        "{} differs for {}".format(field, item["id"]),
+                    )
+            # The parent rollup equals the sum of the child rows.
+            totals = projected["child_totals"]
+            self.assertEqual(totals["agents"], len(rows_for_root))
+            self.assertEqual(
+                totals["known_tokens"],
+                sum(row["tokens"] or 0 for row in rows_for_root),
+            )
+            self.assertAlmostEqual(
+                totals["known_cost"],
+                sum(row["cost"] or 0 for row in rows_for_root),
+            )
+            self.assertEqual(
+                totals["cost_available"],
+                all(row["cost_available"] for row in rows_for_root),
+            )
+            if totals["cost_available"]:
+                self.assertAlmostEqual(
+                    totals["cost"], sum(row["cost"] for row in rows_for_root),
+                )
+            else:
+                self.assertIsNone(totals["cost"])

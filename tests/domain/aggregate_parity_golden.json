@@ -1,5 +1,5 @@
 {
-  "generated_from": "main fd08706 on Python 3.9.6/3.11.15 (plain sum) and 3.12.13/3.13.14/3.14.6 (compensated sum); agent_usage regenerated on feat/work-insights-v2 (Python 3.9.6, 3.14.6) after adding model_runtimes and model_days, with all pre-existing fields digest-identical to main",
+  "generated_from": "main fd08706 on Python 3.9.6/3.11.15 (plain sum) and 3.12.13/3.13.14/3.14.6 (compensated sum); agent_usage regenerated on feat/work-insights-v2 (Python 3.9.6, 3.14.6) after adding model_runtimes and model_days, with all pre-existing fields digest-identical to main; agent_usage regenerated on t/subagent-details (Python 3.11.12, 3.14.4) after adding effort, launch, category, inventory started_at/ended_at and the categories cohort, with all pre-existing fields digest-identical; agent_usage regenerated on feat/subagent-details-and-roles (Python 3.11.12, 3.13.3, 3.14.4, 3.15.0) after adding inventory role_source and models, with those keys stripped digest-identical to the previous golden",
   "model_usage_bases": [
     "local_estimate",
     "mixed",
@@ -8,7 +8,7 @@
   ],
   "sha256": {
     "compensated_float_sum": {
-      "agent_usage": "abc8fdde69006430403a0f07ecacd5376d27568425795e0e949c499475768890",
+      "agent_usage": "4e09fcffdcbe2dbe21f83c1055a20c1fbc24271d0d3e93c257cdf73b18f7e4ff",
       "cross_session": "ac934469a177ad5848e24a3fe05a2eaf82ec847e16f82bf15150398be75b7a00",
       "daily": "c24ec7ba9a6a5a022942818afaf4e3003655ddc5b510bd1c4d34c12f43a3508b",
       "model_stats": "3d7129ca1259f1b7fd25b691a6a1b4139fb346b53b8eced4e07e6bc5f023902b",
@@ -17,7 +17,7 @@
       "usage_provenance": "e11efef1e68277b6381bec6252d6924b0114b72618fb54ecea7199f30894a097"
     },
     "plain_float_sum": {
-      "agent_usage": "74611286b34a0cd8ec5339869486b4a47fce535a986a90bacfdf8028a9235187",
+      "agent_usage": "16d7ab80335aef690847984e84cb23db878e0f5e593341cdcc9dd70064280860",
       "cross_session": "bd03b58361dc85e1487d45417416a9f840a472090e9e38bfb1a9dc37730fd473",
       "daily": "c24ec7ba9a6a5a022942818afaf4e3003655ddc5b510bd1c4d34c12f43a3508b",
       "model_stats": "3d7129ca1259f1b7fd25b691a6a1b4139fb346b53b8eced4e07e6bc5f023902b",

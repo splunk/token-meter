@@ -285,7 +285,7 @@ process.stdout.write(JSON.stringify({
 
     def test_all_sessions_search_matches_branch(self):
         out = self.run_node("""
-load(['allSessionsView','childRootId']);var metricAvailable=()=>true;
+load(['allSessionsView','childRunRootId','childRootId']);var childRootRowIds={has:()=>true},childAgentInventoryRecord=()=>null;var metricAvailable=()=>true;
 const rows=[{id:'1',title:'One',branch:'feat/needle-branch',mtime:5},{id:'2',title:'Two',mtime:5}];
 process.stdout.write(JSON.stringify(allSessionsView(rows,{query:'needle'}).rows.map(r=>r.id)));
 """)
@@ -367,13 +367,13 @@ class BranchMarkupTests(unittest.TestCase):
     def setUpClass(cls):
         cls.page = Path(DASHBOARD_PAGE).read_text(encoding="utf-8")
 
-    def test_by_branch_scope_is_registered_between_compare_and_subagents(self):
-        self.assertIn("const SESSION_SCOPES=['current','all','compare','branches','subagents'];", self.page)
+    def test_by_branch_scope_is_registered_last_after_compare(self):
+        # Sessions → Subagents merged into All sessions, so By branch is the last scope.
+        self.assertIn("const SESSION_SCOPES=['current','all','compare','branches'];", self.page)
         compare = self.page.index("id=session-scope-compare")
         branches = self.page.index("id=session-scope-branches")
-        subagents = self.page.index("id=session-scope-subagents")
         self.assertLess(compare, branches)
-        self.assertLess(branches, subagents)
+        self.assertNotIn("id=session-scope-subagents", self.page)
         tab = re.search(r"<button class=tab id=session-scope-branches [^>]*>", self.page).group(0)
         self.assertIn("role=tab", tab)
         self.assertIn("aria-selected=false", tab)
@@ -392,22 +392,22 @@ process.stdout.write(JSON.stringify({routes:SESSION_SCOPES.map(sessionScopeRoute
         result = subprocess.run(["node", "-e", script, str(DASHBOARD_PAGE)], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         out = json.loads(result.stdout)
-        self.assertEqual(out["routes"], ["sessions", "sessions-all", "sessions-compare", "sessions-branches", "sessions-subagents"])
-        self.assertEqual(out["labels"], ["Current sessions", "All sessions", "Compare", "By branch", "Subagents"])
+        self.assertEqual(out["routes"], ["sessions", "sessions-all", "sessions-compare", "sessions-branches"])
+        self.assertEqual(out["labels"], ["Current sessions", "All sessions", "Compare", "By branch"])
         self.assertEqual(out["bogus"], "sessions")
 
     def test_router_keeps_legacy_routes_and_adds_branches(self):
         self.assertIn("h==='sessions-branches'", self.page)
         self.assertIn("h==='sessions-compare'?'compare':h==='sessions-branches'?'branches':'current'", self.page)
-        for legacy in ("h==='logs'", "h==='current-sessions'", "h==='subagents'||h==='sessions-subagents'", "h==='sessions-all'"):
+        for legacy in ("h==='logs'", "h==='current-sessions'", "h==='subagents'", "h==='sessions-subagents'", "h==='sessions-all'"):
             self.assertIn(legacy, self.page)
 
-    def test_session_tabs_fit_five_columns(self):
+    def test_session_tabs_fit_four_columns(self):
         self.assertIn(
-            "body.sessionRoute #view-session .sessionScopeTabs{display:grid;grid-template-columns:repeat(5,minmax(0,1fr))",
+            "body.sessionRoute #view-session .sessionScopeTabs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr))",
             self.page,
         )
-        self.assertEqual(self.page.count('data-session-scope='), 5)
+        self.assertEqual(self.page.count('data-session-scope='), 4)
 
     def test_by_branch_toolbar_matches_all_sessions(self):
         start = self.page.index("<section id=branch-spend")
@@ -437,7 +437,7 @@ process.stdout.write(JSON.stringify({routes:SESSION_SCOPES.map(sessionScopeRoute
         self.assertIn("currentSessionBranchAnchor", cards)
         self.assertIn("branchChipHtml(", cards[:cards.index("function keepCurrentSessionFilterFocusVisible(")])
         self.assertIn("<span class=repo id=preview-project>--</span>\n   <span id=preview-branch hidden></span>", self.page)
-        row = self.page[self.page.index("function logRowContent("):self.page.index("const CHILD_SECTION_LIMIT")]
+        row = self.page[self.page.index("function logRowContent("):self.page.index("function childAgentsFor(")]
         self.assertIn("branchChipHtml(", row)
         self.assertIn("document.addEventListener('click',handleBranchChipClick,true);", self.page)
 

@@ -78,29 +78,42 @@
 .badge.opencode{color:var(--provider-opencode);border-color:rgb(var(--provider-opencode-rgb)/.42);background:rgb(var(--provider-opencode-rgb)/.08)}
 .badge.kiro{color:var(--provider-kiro);border-color:rgb(var(--provider-kiro-rgb)/.42);background:rgb(var(--provider-kiro-rgb)/.08)}
 .badge.grok{color:var(--provider-grok);border-color:rgb(var(--provider-grok-rgb)/.42);background:rgb(var(--provider-grok-rgb)/.08)}
-.srow .subagentTag{display:inline-block;margin-right:6px;padding:1px 6px;font-size:var(--fs-11);font-weight:var(--fw-bold);letter-spacing:.03em;vertical-align:1px;color:var(--aura);border-color:rgb(var(--aura-rgb)/.34);background:rgb(var(--aura-rgb)/.08)}
-/* Child-agent subsection inside a parent session card. The parent row stays a
-   single button; children are their own buttons nested in a non-interactive
-   container so a child click never double-fires the parent navigation. */
-.subagents{margin-top:10px;padding:10px 12px 8px;border:1px solid var(--line);border-radius:var(--radius-sm);background:rgb(var(--tint-rgb)/.022);display:grid;gap:6px;min-width:0}
-.subagentsHead{display:flex;align-items:center;justify-content:space-between;gap:10px;min-width:0}
-.subagentsTitle{display:inline-flex;align-items:center;gap:6px;font-size:var(--fs-11);font-weight:var(--fw-bold);text-transform:uppercase;letter-spacing:.06em;color:var(--faint);min-width:0}
-.subagentsTitle b{color:var(--dim);font-weight:var(--fw-bold);letter-spacing:0}
-.subagentsStats{font-size:var(--fs-12);color:var(--faint);white-space:nowrap;font-variant-numeric:tabular-nums}
-.subagentsStats b{color:var(--fg);font-weight:var(--fw-heavy)}
-.subagentList{display:grid;gap:4px;min-width:0}
-.subagentRow{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:10px;align-items:center;width:100%;text-align:left;font:inherit;color:inherit;background:rgb(var(--tint-rgb)/.028);border:1px solid transparent;border-radius:var(--radius-sm);padding:6px 8px;cursor:pointer;min-width:0;transition:border-color .16s,background .16s}
-.subagentRow:hover,.subagentRow:focus-visible{border-color:rgb(var(--signal-rgb)/.34);background:rgb(var(--signal-rgb)/.07);outline:none}
-:is(body,body.spectrumApp) .subagentRow:focus-visible{outline:2px solid var(--signal-hi);outline-offset:-2px}
-.subagentMain{min-width:0;overflow:hidden}
-.subagentMain .t{font-size:var(--fs-13);font-weight:var(--fw-bold);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.subagentMain .meta{font-size:var(--fs-11);color:var(--faint);margin-top:2px;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
-.subagentRole{display:inline-flex;align-items:center;border:1px solid rgb(var(--pink-rgb)/.34);background:rgb(var(--pink-rgb)/.11);color:var(--pink);border-radius:var(--radius-xs);padding:1px 6px;font-size:var(--fs-11);font-weight:var(--fw-bold);margin-right:6px;white-space:nowrap;vertical-align:1px}
-.subagentTokens{font-size:var(--fs-12);color:var(--dim);white-space:nowrap;font-variant-numeric:tabular-nums}
-.subagentCost{font-size:var(--fs-13);font-weight:var(--fw-heavy);text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
-.subagentZero{font-weight:var(--fw-semibold);color:var(--faint)}
-.subagentMore{font-size:var(--fs-11);color:var(--faint);padding:1px 2px}
-@media(max-width:1100px){.subagentRow{grid-template-columns:minmax(0,1fr) auto}.subagentTokens{display:none}}
+/* Subagents nested under a session row: a caret line under the title and, when
+   open, one aligned line per child. Children are their own buttons inside a
+   non-interactive container, so a child click never opens the parent. */
+.sessionGroupCell{grid-column:3/6;min-width:0;margin-top:-4px}
+.sessionGroup{min-width:0}
+.sessionGroupToggle{display:inline-flex;align-items:center;gap:6px;max-width:100%;padding:2px 6px 2px 2px;border:0;border-radius:var(--radius-xs);background:none;color:var(--dim);font:inherit;font-size:var(--fs-12);cursor:pointer}
+.sessionGroupToggle:hover,.sessionGroupToggle:focus-visible{color:var(--fg);background:rgb(var(--tint-rgb)/.05);outline:none}
+:is(body,body.spectrumApp) .sessionGroupToggle:focus-visible{outline:2px solid var(--signal-hi);outline-offset:0}
+.sessionGroupToggle svg{width:12px;height:12px;flex:none;fill:none;stroke:currentColor;stroke-width:1.8;transition:transform .16s}
+.sessionGroupToggle[aria-expanded=true] svg{transform:rotate(90deg)}
+.sessionGroupToggle>span:first-of-type{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sessionChildren{display:grid;margin-top:6px;min-width:0}
+.sessionChildHeader,.sessionChild{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr) minmax(0,1.2fr) 64px 88px 72px;gap:12px;align-items:center;padding:6px 0 6px 8px}
+.sessionChildHeader{font-size:var(--fs-11);font-weight:var(--fw-bold);text-transform:uppercase;letter-spacing:.06em;color:var(--faint)}
+.sessionChildHeader>span:nth-child(n+4),.sessionChild>span:nth-child(n+4){text-align:right}
+.sessionChild{font-size:var(--fs-13);border-top:1px solid var(--line);cursor:pointer;min-width:0}
+.sessionChild:hover,.sessionChild:focus-within{background:rgb(var(--signal-rgb)/.07)}
+.sessionChildOpen,.sessionChildRoleLink{padding:0;border:0;background:none;font:inherit;color:inherit;text-align:left;cursor:pointer}
+.sessionChildOpen:focus-visible,.sessionChildRoleLink:focus-visible{outline:none}
+.sessionChildRoleLink{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-decoration:underline;text-decoration-color:var(--line2);text-underline-offset:3px}
+.sessionChildRoleLink:hover,.sessionChildRoleLink:focus-visible{color:var(--fg);text-decoration-color:currentColor}
+:is(body,body.spectrumApp) .sessionChildOpen:focus-visible{outline:2px solid var(--signal-hi);outline-offset:-2px}
+:is(body,body.spectrumApp) .sessionChildRoleLink:focus-visible{outline:2px solid var(--signal-hi);outline-offset:-2px}
+.sessionChild.matched{background:rgb(var(--signal-rgb)/.05)}
+.sessionChild.dimmed .sessionChildTitle{color:var(--dim)}
+.sessionChildName{display:flex;align-items:center;gap:6px;min-width:0}
+.sessionChildSignal{width:6px;height:6px;flex:none;border-radius:var(--radius-pill);background:var(--warn)}
+.sessionChildTitle{font-weight:var(--fw-semibold);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.sessionChildCell{color:var(--dim);font-size:var(--fs-12);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sessionChildCost{font-weight:var(--fw-bold);text-align:right;white-space:nowrap}
+.sessionChildMuted{color:var(--faint)}
+.sessionChildMore{padding:6px 8px;border:0;border-top:1px solid var(--line);background:none;color:var(--dim);font:inherit;font-size:var(--fs-12);text-align:left;cursor:pointer}
+.sessionChildMore:hover,.sessionChildMore:focus-visible{color:var(--fg);outline:none}
+.sessionOwnCost{font-size:var(--fs-11);color:var(--faint);text-align:right;white-space:nowrap}
+.globalAdvanced:not([hidden]){display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px;align-items:end;margin:-4px 0 12px;padding:14px;border:1px solid var(--line);border-radius:var(--radius-lg);background:rgb(var(--panel-rgb)/.6)}
+.globalAdvanced select{width:100%}
 .signalEmpty{min-height:112px;padding:18px}
 .settingsLexicon{box-shadow:var(--shadow-soft)}
 .settingsLexiconHead{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}

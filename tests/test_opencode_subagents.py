@@ -664,29 +664,22 @@ class OpenCodeSubagentDashboardContractTests(unittest.TestCase):
             encoding="utf-8"
         )
 
-    def test_child_sessions_are_filtered_from_the_default_list(self):
-        self.assertIn("const view=allSessionsView(workRows,{showChildren:globalShowChildren", self.page)
-        self.assertIn("rows=(all||[]).filter(s=>!s.is_child_session&&", self.page)
-        self.assertIn("let globalShowChildren=localStorage.getItem('tm_global_children')", self.page)
-        self.assertIn("data-gchildren=hide", self.page)
-        self.assertIn("data-gchildren=show", self.page)
-        # The preference is a stored browser preference and is restored on load.
-        self.assertIn("paintGlobalChildren();", self.page)
-        # The control matches the g-sort segmented buttons: plain tab-reachable
-        # buttons with pressed state, not an ARIA radio group without arrow keys.
-        control = re.search(r'id=g-children[^>]*>(.*?)</div>', self.page, re.S).group(0)
-        self.assertNotIn("role=radio", control)
-        self.assertIn("type=button aria-pressed=true data-gchildren=hide", control)
-        self.assertIn("type=button aria-pressed=false data-gchildren=show", control)
-        self.assertNotIn("role=radiogroup", self.page)
-        self.assertIn("b.setAttribute('aria-pressed',on?'true':'false');", self.page)
+    def test_child_sessions_always_nest_under_their_parent(self):
+        # There is no "As rows" mode: child runs never list as their own rows.
+        self.assertIn("const view=allSessionsView(workRows,{app:globalApp", self.page)
+        self.assertIn("const nested=s=>Boolean(childRootId(s));", self.page)
+        self.assertIn("rows=(all||[]).filter(s=>!nested(s)&&", self.page)
+        self.assertNotIn("data-gchildren", self.page)
+        self.assertNotIn("globalShowChildren", self.page)
+        # The dropped preference is cleared, not left behind.
+        self.assertIn("localStorage.removeItem('tm_global_children');", self.page)
 
-    def test_hidden_child_spend_is_still_reported_in_the_row_count_line(self):
-        # Filtering rows out of a list must not imply their spend was excluded.
+    def test_nested_child_spend_is_still_reported_in_the_row_count_line(self):
+        # Nesting rows under a parent must not imply their spend was excluded.
         self.assertIn("renderAllSessionStats(view.statsRows);", self.page)
         self.assertIn("setLogText($('g-count'),allSessionsCountText(view));", self.page)
-        self.assertIn("counted, ${parentNote}", self.page)
-        self.assertIn("listed under parents", self.page)
+        self.assertIn("(${money(view.childCost)}), ${parentNote}", self.page)
+        self.assertIn("shown under parent sessions", self.page)
         self.assertIn("with no parent session", self.page)
 
     def test_current_session_card_marks_partial_family_cost_as_lower_bound(self):
@@ -755,7 +748,7 @@ const page=fs.readFileSync({json.dumps(str(page_path))},'utf8');
 function extract(name){{let start=page.indexOf(`function ${{name}}(`);if(start<0)throw Error(`missing ${{name}}`);let i=page.indexOf('{{',start),depth=0;for(;i<page.length;i++){{if(page[i]==='{{')depth++;else if(page[i]==='}}'&&--depth===0)return page.slice(start,i+1);}}throw Error(`unclosed ${{name}}`);}}
 const appFilterGroup=s=>s.provider,projectFilterValue=p=>p||'',metricAvailable=(row,key)=>row?.availability?.[key]!==false,hasLocalEstimate=()=>false;
 const f=n=>String(n),money=n=>'$'+Number(n).toFixed(2),countWord=(n,w)=>n===1?w:w+'s';
-eval(extract('childRootId'));eval(page.slice(page.indexOf('function allSessionsView('),page.indexOf('function allSessionsCountText(')));eval(extract('allSessionsCountText'));
+eval(extract('childRunRootId'));eval(extract('childRootId'));var childRootRowIds={{has:()=>true}},childAgentInventoryRecord=()=>null,sessionGroupInventoryTruncated=()=>false;eval(page.slice(page.indexOf('function allSessionsView('),page.indexOf('function allSessionsCountText(')));eval(extract('allSessionsCountText'));
 const all=[
  {{id:'root',provider:'opencode',project:'/a',title:'Root work',cost:1,mtime:100}},
  {{id:'mid',provider:'opencode',project:'/a',title:'Mid run',cost:2,mtime:200,is_child_session:true,root_session_id:'root',child_depth:1}},
@@ -764,21 +757,14 @@ const all=[
  {{id:'other',provider:'claude',project:'/b',title:'Other',cost:16,mtime:400}},
 ];
 const hidden=allSessionsView(all,{{}});
-const listed=allSessionsView(all,{{showChildren:true}});
 const project=allSessionsView(all,{{project:'/b'}});
 const search=allSessionsView(all,{{query:'needle'}});
 const spend=v=>v.statsRows.filter(r=>metricAvailable(r,'cost')).reduce((a,b)=>a+(b.cost||0),0);
-const filters={{search:{{query:'needle'}},time:{{rangeStart:250}},project:{{project:'/a'}},searchTime:{{query:'leaf',rangeStart:250}},none:{{}}}};
-const parity=Object.fromEntries(Object.entries(filters).map(([name,opts])=>{{
- const h=allSessionsView(all,opts),l=allSessionsView(all,{{...opts,showChildren:true}});
- return [name,{{hidden:spend(h),listed:spend(l),hiddenCovered:h.statsRows.length,listedCovered:l.statsRows.length}}];
-}}));
 const time=allSessionsView(all,{{rangeStart:250}});
 console.log(JSON.stringify({{
- parity,searchText:allSessionsCountText(search),listedText:allSessionsCountText(listed),
+ searchText:allSessionsCountText(search),searchSpend:spend(search),timeSpend:spend(time),
  time:{{rows:time.rows.map(r=>r.id),text:allSessionsCountText(time)}},
  hiddenRows:hidden.rows.map(r=>r.id),hiddenStatsCost:hidden.statsRows.reduce((a,b)=>a+b.cost,0),
- listedStatsCost:listed.statsRows.reduce((a,b)=>a+b.cost,0),listedRows:listed.rows.length,
  hidden:{{children:hidden.children,underParent:hidden.underParent,unparented:hidden.unparented,total:hidden.total}},
  hiddenText:allSessionsCountText(hidden),
  project:{{rows:project.rows.map(r=>r.id),children:project.children,text:allSessionsCountText(project)}},
@@ -787,68 +773,63 @@ console.log(JSON.stringify({{
 """
         result = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True)
         data = json.loads(result.stdout)
-        self.assertEqual(data["hiddenRows"], ["root", "other"])
-        # Header stats include hidden child spend, identical to Listed mode.
+        # A child run whose root is not listed stays its own row, so its spend is never hidden.
+        self.assertEqual(data["hiddenRows"], ["root", "orphan", "other"])
+        # Header stats include every nested child run's spend.
         self.assertEqual(data["hiddenStatsCost"], 31)
-        self.assertEqual(data["listedStatsCost"], 31)
-        self.assertEqual(data["listedRows"], 5)
-        # The grandchild counts under its root card even though its parent is hidden.
-        self.assertEqual(data["hidden"], {"children": 3, "underParent": 2, "unparented": 1, "total": 2})
-        self.assertIn("2 of 2 sessions · $31.00 covered spend · 5 of 5 cost-covered", data["hiddenText"])
-        # Hidden and Listed header spend and coverage are equal under every filter,
-        # and a root surfaced only by a matching child adds none of its own cost.
-        for name, row in data["parity"].items():
-            self.assertEqual(row["hidden"], row["listed"], name)
-            self.assertEqual(row["hiddenCovered"], row["listedCovered"], name)
-        self.assertEqual(data["parity"]["search"]["hidden"], 4)
-        self.assertEqual(data["parity"]["time"]["hidden"], 28)
-        self.assertEqual(data["parity"]["searchTime"]["hidden"], 4)
-        self.assertIn("0 of 2 sessions · $4.00 covered spend · 1 of 1 cost-covered", data["searchText"])
-        self.assertIn("1 parent card shown for matching runs", data["searchText"])
-        self.assertIn("2 of 2 sessions + 3 subagent runs · $31.00 covered spend · 5 of 5 cost-covered", data["listedText"])
-        self.assertNotIn("parent card shown", data["listedText"])
-        self.assertEqual(data["time"]["rows"], ["root", "other"])
-        self.assertIn("1 of 2 sessions · $28.00 covered spend · 3 of 3 cost-covered", data["time"]["text"])
-        self.assertIn("3 subagent runs ($14.00) counted, 2 shown under parent cards · 1 with no parent session", data["hiddenText"])
+        # The grandchild counts under its root card even though its parent is a child too.
+        self.assertEqual(data["hidden"], {"children": 2, "underParent": 2, "unparented": 0, "total": 3})
+        self.assertIn("3 of 3 sessions · $31.00 covered spend · 5 of 5 cost-covered", data["hiddenText"])
+        # A root surfaced only by a matching child adds none of its own cost.
+        self.assertEqual(data["searchSpend"], 4)
+        self.assertEqual(data["timeSpend"], 28)
+        self.assertIn("0 of 3 sessions · $4.00 covered spend · 1 of 1 cost-covered", data["searchText"])
+        self.assertIn("1 parent session shown for matching runs", data["searchText"])
+        self.assertEqual(data["time"]["rows"], ["root", "orphan", "other"])
+        self.assertIn("2 of 3 sessions · $28.00 covered spend · 3 of 3 cost-covered", data["time"]["text"])
+        self.assertIn("2 subagent runs ($6.00), shown under parent sessions", data["hiddenText"])
         # The hidden-children note respects the active project filter.
         self.assertEqual(data["project"]["rows"], ["other"])
         self.assertEqual(data["project"]["children"], 0)
         self.assertNotIn("subagent", data["project"]["text"])
-        # Search in Hidden mode finds a child run by surfacing its root card.
+        # Search finds a nested child run by surfacing its root card.
         self.assertEqual(data["search"], {"rows": ["root"], "children": 1, "underParent": 1})
 
-    def test_parent_card_renders_an_accessible_child_subsection(self):
-        self.assertIn("function childAgentSubsection(s)", self.page)
-        self.assertIn('class=subagents', self.page)
-        self.assertIn('class=subagentRow type=button data-open-session="${esc(sessionRowKey(child))}"', self.page)
-        # Children are real buttons with a complete accessible name, so depth
-        # and identity are never carried by indentation alone.
-        self.assertIn('aria-label="Open subagent run ${esc(title)}"', self.page)
-        # The role is provider-reported metadata, surfaced verbatim and bounded.
-        self.assertIn('class=subagentRole>${esc(child.child_agent_role)}<', self.page)
-        self.assertIn("Unreported role", self.page)
+    def test_parent_row_renders_an_accessible_nested_child_table(self):
+        self.assertIn("function sessionGroupHtml(s,children,matchIds)", self.page)
+        # The group opens from a real button that reports its state.
+        self.assertIn('class=sessionGroupToggle type=button data-session-group="${esc(key)}" aria-expanded="${open}"', self.page)
+        # Children are real buttons with a complete accessible name.
+        self.assertIn('data-open-session="${esc(child.openKey)}"', self.page)
+        self.assertIn('class="sessionChildOpen sessionChildTitle" type=button ${open} aria-label="${esc(openLabel)}"', self.page)
+        # Role is plain text in its own column; only a cost or retry signal is flagged.
+        self.assertIn("<span>Subagent</span><span>Role</span><span>Model</span><span>Tokens</span><span>Last run</span><span>Cost</span>", self.page)
+        # A role that is already the title is not repeated in the Role column.
+        self.assertIn("<span class=sessionChildCell>${child.role&&child.role!==child.title?roleLink:''}</span>", self.page)
+        self.assertIn("const signals=children.filter(child=>child.attention).length;", self.page)
+        self.assertNotIn("chip sessionChildRole", self.page)
 
     def test_child_rows_navigate_without_double_firing_the_parent(self):
         self.assertIn("const childButton=event.target.closest('[data-open-session]');", self.page)
         self.assertIn("event.stopPropagation();", self.page)
-        self.assertIn("selectSession(sessionRowKey(childRow))", self.page)
+        self.assertIn("selectSession(childRow?sessionRowKey(childRow):childButton.dataset.openSession);", self.page)
 
     def test_measured_free_tier_zero_is_not_presented_as_unavailable(self):
-        # A real free-tier price renders as $0.0, distinct from missing billing.
-        self.assertIn("child.cost>0?costValueHtml", self.page)
-        self.assertIn("Measured free-tier price", self.page)
-        self.assertIn("cost unavailable", self.page)
+        # A real free-tier price renders as $0.00, distinct from missing billing.
+        self.assertIn("child.cost===0?`<span title=\"Measured free-tier price\">${money(0)}</span>`", self.page)
+        self.assertIn('title="Cost unavailable">--</span>', self.page)
 
-    def test_child_subsection_is_bounded_and_reports_the_hidden_count(self):
-        self.assertIn("const CHILD_SECTION_LIMIT=6;", self.page)
-        self.assertIn("const shown=children.slice(0,CHILD_SECTION_LIMIT);", self.page)
-        self.assertIn("more ${countWord(hidden,'run')} not shown", self.page)
+    def test_child_table_is_bounded_and_reports_the_hidden_count(self):
+        self.assertIn("const SESSION_CHILD_LIMIT=12;", self.page)
+        self.assertIn("const shown=ordered.slice(0,SESSION_CHILD_LIMIT),hidden=ordered.length-shown.length;", self.page)
+        self.assertIn("more ${countWord(hidden,'subagent')} · open the session to see all", self.page)
 
     def test_child_changes_invalidate_the_cached_parent_row(self):
-        self.assertIn("childAgentsFor(s).map(c=>[c.id,c.cost,c.tokens", self.page)
+        self.assertIn("sessionGroupRenderKey(s)]);", self.page)
+        self.assertIn("group.children.map(c=>[c.id,c.title,c.role,c.modelLabel,c.effort,c.tokens,c.cost", self.page)
         self.assertIn("function indexChildSessions(rows)", self.page)
-        # Every descendant is keyed by its published root id, never a raw parent id.
-        self.assertIn("const key=childRootId(row);", self.page)
+        # Every OpenCode descendant is keyed by its published root id, never a raw parent id.
+        self.assertIn("if(row.is_child_session){add(`id:${root}`,row);return;}", self.page)
         self.assertNotIn("child_parent_id", self.page)
 
     def test_subagents_page_discloses_unattributed_child_runs(self):
@@ -866,24 +847,16 @@ console.log(JSON.stringify({{
         self.assertIn("parent session record is missing", self.page)
         self.assertIn(".subagentCoverageNote[hidden]{display:none}", self.page)
 
-    def test_parent_row_with_children_uses_top_aligned_metrics(self):
-        # A parent with a tall child subsection must not center its own
-        # headline metrics beside the middle of that subsection.
-        self.assertIn(".srow.hasChildren{align-items:start}", self.page)
-        self.assertIn("const hasChildren=childAgentsFor(s).length>0;", self.page)
+    def test_parent_row_with_children_keeps_centred_metrics(self):
+        # The child table sits on its own grid row, so the headline row stays centred.
+        self.assertNotIn(".srow.hasChildren{align-items:start}", self.page)
+        self.assertIn("const hasChildren=sessionRowGroup(s).children.length>0;", self.page)
         self.assertIn("${hasChildren?' hasChildren':''}", self.page)
 
-    def test_subagent_subsection_never_overflows_its_parent_at_laptop_width(self):
-        # Long role/model/time text must truncate inside the grid track rather
-        # than push the page wider at the 1024px laptop width.
-        self.assertIn(".subagentMain{min-width:0;overflow:hidden}", self.page)
-        self.assertIn(
-            ".subagentMain .meta{font-size:var(--fs-11);color:var(--faint);margin-top:2px;"
-            "display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"
-            "min-width:0}",
-            self.page,
-        )
-
+    def test_child_table_never_overflows_its_parent_at_laptop_width(self):
+        # Long titles truncate inside the grid track rather than widen the page.
+        self.assertIn(".sessionChildName{display:flex;align-items:center;gap:6px;min-width:0}", self.page)
+        self.assertIn(".sessionChildTitle{font-weight:var(--fw-semibold);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}", self.page)
 
 if __name__ == "__main__":
     unittest.main()

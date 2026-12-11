@@ -120,9 +120,9 @@ function currentSessionModelName(value){
  // Drop a provider path, a Bedrock region/vendor prefix, and Bedrock's -v1:0 suffix; real versions like deepseek-v4 stay.
  const raw=String(value||'').trim().split('/').pop().replace(/^(?:(?:[a-z]{2,4}|global)\.)?(?:anthropic|amazon|meta|mistral|cohere|openai)\./i,'').replace(/-v\d+:\d+$/i,'');
  if(!raw||/^unknown(-model)?$/i.test(raw))return 'Unknown model';
- // Claude summary rows list short names such as sonnet-4-6.
- const claude=raw.match(/^(?:claude-)?(opus|sonnet|haiku)-(\d+)-(\d+)(?:-.+)?$/i);
- if(claude)return `Claude ${claude[1][0].toUpperCase()+claude[1].slice(1).toLowerCase()} ${claude[2]}.${claude[3]}`;
+ // Claude summary rows list short names such as sonnet-4-6; keep the dotted version (Fable 5.2, not Fable 5 2).
+ const claude=raw.match(/^(?:claude-)?(opus|sonnet|haiku|fable|mythos)-(\d+)(?:-(\d{1,2}))?(?:-.+)?$/i);
+ if(claude)return `Claude ${claude[1][0].toUpperCase()+claude[1].slice(1).toLowerCase()} ${claude[2]}${claude[3]?`.${claude[3]}`:''}`;
  return raw.split(/[-_]+/).filter(Boolean).map(part=>{
   const lower=part.toLowerCase();
   if(lower==='gpt')return 'GPT';

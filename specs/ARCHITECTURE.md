@@ -534,7 +534,9 @@ reuses those same aggregate formulas for a compact Output/$ and Reasoning ratio
 module. `/session` projects that selected source's bounded model statistics
 directly, so older All Sessions entries do not depend on the 60-row cross-session
 preview. Agent activity is contained in the selected-session Run surface, and
-child-only filtering is contained in Sessions → Subagents, while exact role
+child runs nest under their parent session in Sessions → All sessions, whose
+row cost is the group total and whose More filters narrow by subagent role,
+model, branch, and signal, while exact role
 aggregate statistics are shown on the top-level Subagents page. A content-free inventory is positively allowlisted and bounded to
 1,000 child rows; the browser withholds exact filtered totals when that bound
 is reached. Server-side

@@ -59,6 +59,7 @@ PARTS = [
     ("js/efficiency.js", ("const MODEL_COUNTER_KEYS=", 0)),
     ("js/models.js", ("function filledModelDays(", 0)),
     ("js/session-logs-compare.js", ("function capabilityCounts(", 0)),
+    ("js/session-groups.js", ("// All sessions is the one session list.", 0)),
     ("js/subagents.js", ("function mergeAllSessionInventory(", 0)),
     ("js/subagents-explorer.js", ("function subagentGroupHtml(", 0)),
     ("js/all-sessions.js", ("function allSessionsView(", 0)),
@@ -76,6 +77,7 @@ LATER_PARTS = {
     "js/git-branches.js",
     "js/branches.js",
     "js/ambient-clock.js",
+    "js/session-groups.js",
 }
 
 MANIFEST_HEADER = """\

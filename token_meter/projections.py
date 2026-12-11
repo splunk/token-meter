@@ -14,7 +14,8 @@ AGENT_FIELDS = (
     "cache_write_tokens", "reasoning_tokens", "tokens", "tokens_available",
     "cost", "cost_available", "executions", "attempts", "retries",
     "failed_attempts", "tool_calls", "work_time_s", "group_cost_share",
-    "navigable", "attention_level",
+    "navigable", "attention_level", "effort", "launch", "category",
+    "role_source", "models",
 )
 AGENT_TOTAL_FIELDS = (
     "agents", "tokens", "known_tokens", "tokens_available", "cost",
@@ -34,15 +35,15 @@ AGENT_ROLE_ACTIVITY_FIELDS = (
     "complete_agents", "incomplete_agents", "working_agents",
 )
 AGENT_COHORT_IDENTITY_FIELDS = (
-    "id", "runtime", "model", "depth", "kind", "role",
+    "id", "runtime", "model", "depth", "kind", "role", "category",
 )
 MAX_AGENT_USAGE_SCOPES = 768
 MAX_AGENT_USAGE_INVENTORY = 1000
 MAX_AGENT_ROLE_DAYS = 4000
 AGENT_USAGE_INVENTORY_FIELDS = (
     "id", "root_session_id", "project", "runtime", "client", "kind",
-    "depth", "label", "role", "model", "activity_state",
-    "last_activity_at", "tokens", "tokens_available", "cost",
+    "depth", "label", "role", "category", "role_source", "effort", "launch",
+    "model", "models", "activity_state", "started_at", "ended_at", "last_activity_at", "tokens", "tokens_available", "cost",
     "cost_available", "work_time_s", "executions", "attempts", "retries",
     "failed_attempts", "tool_calls",
 )
@@ -307,6 +308,12 @@ def _nonnegative_projection_int(value):
         return 0
 
 
+def _agent_models_projection(value):
+    if not isinstance(value, (list, tuple)):
+        return []
+    return [str(item)[:120] for item in value if isinstance(item, str)][:4]
+
+
 def agent_group_projection(group):
     """Project one browser-only agent group through a strict allowlist."""
     if not isinstance(group, Mapping):
@@ -315,7 +322,9 @@ def agent_group_projection(group):
     for item in list(group.get("agents") or ())[:100]:
         if not isinstance(item, Mapping):
             continue
-        agents.append({key: item.get(key) for key in AGENT_FIELDS})
+        agent = {key: item.get(key) for key in AGENT_FIELDS}
+        agent["models"] = _agent_models_projection(item.get("models"))
+        agents.append(agent)
     coverage = group.get("coverage") if isinstance(group.get("coverage"), Mapping) else {}
     return {
         "root_session_id": str(group.get("root_session_id") or "")[:240],
@@ -358,7 +367,10 @@ def _agent_usage_body_projection(usage):
         "totals": _agent_totals_projection(usage.get("totals")),
         **{
             key: _agent_cohort_projection(usage.get(key))
-            for key in ("runtimes", "models", "model_runtimes", "depths", "kinds", "roles")
+            for key in (
+                "runtimes", "models", "model_runtimes", "depths", "kinds",
+                "roles", "categories",
+            )
         },
     }
 
@@ -445,6 +457,7 @@ def agent_usage_projection(usage):
         row = {
             key: item.get(key) for key in AGENT_USAGE_INVENTORY_FIELDS
         }
+        row["models"] = _agent_models_projection(item.get("models"))
         row["attention"] = []
         for reason in list(item.get("attention") or ())[:8]:
             if not isinstance(reason, Mapping):

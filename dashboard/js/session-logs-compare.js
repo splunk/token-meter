@@ -13,7 +13,7 @@ const CAPABILITY_SUMMARY_TIP='Used / loaded skills and MCP servers. * means conf
 function logRowRenderKey(s,active){
  // Child subagent rows are part of this row's content, so a change in the
  // children must invalidate the cached innerHTML.
- return JSON.stringify([active,compareIds.indexOf(compareKeyFor(s)),compareIds.length>=COMPARE_MAX,sessionDeleteAvailable(s,renderedAllSessionActions),s.subagent,s.client,s.provider,s.label,s.title,s.project,s.branch,s.last,s.start,s.wait_time,s.turns,s.cost,s.availability,s.models,s.model_identity,s.tokens,s.provenance,s.usage_basis,s.token_estimate,s.throughput,s.cost_approx,s.capabilities,childAgentsFor(s).map(c=>[c.id,c.cost,c.tokens,c.title,c.last,c.child_agent_role,c.child_depth,c.availability,c.models])]);
+ return JSON.stringify([active,compareIds.indexOf(compareKeyFor(s)),compareIds.length>=COMPARE_MAX,sessionDeleteAvailable(s,renderedAllSessionActions),s.subagent,s.client,s.provider,s.label,s.title,s.project,s.branch,s.last,s.start,s.wait_time,s.turns,s.cost,s.availability,s.models,s.model_identity,s.tokens,s.provenance,s.usage_basis,s.token_estimate,s.throughput,s.cost_approx,s.capabilities,sessionGroupRenderKey(s)]);
 }
 function logRowContent(s){
  const rowCost=metricAvailable(s,'cost'),localEstimate=hasLocalEstimate(s),avg=rowCost&&s.turns?money((s.cost||0)/s.turns)+estimateSuffix(s):'--';
@@ -24,63 +24,49 @@ function logRowContent(s){
  const modelText=unresolvedIdentity?unresolvedModelText:`${(s.models||[]).join(', ')||'--'}${identityLabel}`,throughput=s.throughput||{},speed=throughput.available?` · ${speedFmt(throughput.output_tps)} ${localEstimate?'visible out tok/s est':'out tok/s'}`:'';
  const identityAction=identity.assignable&&identity.key?`<button class=sessionModelAssign data-session-model-identity="${esc(identity.key)}" type=button>${assignedIdentity?'Change model':(identity.kind==='missing_model'?'Add model':'Assign model')}</button>`:'';
  return `${compareToggleHtml(s)}<div><span class="badge app ${appBadgeClass(s)}">${runtimeMarkSvg(s)}${esc(s.label||s.provider)}</span></div>
-  <div class=sMain><div class=t>${s.subagent?'<span class="badge subagentTag">Subagent</span> ':''}${esc(s.title)}</div><div class=meta title="${esc(`${waitText} · ${avg}/exec${speed} · ${CAPABILITY_SUMMARY_TIP}`)}">${esc(s.project||'local')} · ${esc(s.last||s.start||'')} · ${esc(capabilitySummaryText(s.capabilities))}${s.branch?` ${branchChipHtml(s.branch,{project:s.project})}`:''}</div><div class=sbar><i></i></div>${childAgentSubsection(s)}</div>
+  <div class=sMain><div class=t>${s.subagent&&!childRootId(s)?'<span class=chip>Subagent</span> ':''}${esc(s.title)}</div><div class=meta title="${esc(`${waitText} · ${avg}/exec${speed} · ${CAPABILITY_SUMMARY_TIP}`)}">${esc(s.project||'local')} · ${esc(s.last||s.start||'')} · ${esc(capabilitySummaryText(s.capabilities))}${s.branch?` ${branchChipHtml(s.branch,{project:s.project})}`:''}</div><div class=sbar><i></i></div></div>
   <div class="badge models">${esc(modelText)}</div>
-  <div class=smetrics><div class="c mono" title="${esc(`${rowCost?(localEstimate?'local estimate':'cost'):(unresolvedIdentity?'model unconfirmed · billing unavailable':'billing unavailable')} · ${f(s.turns)} execs`)}">${costValueHtml(money(s.cost)+(s.cost_approx?' est':''),rowCost)}</div>${identityAction}</div>
-  <div class=sactions>${sessionDeleteAvailable(s,renderedAllSessionActions)?`<button class="sessionDelete sessionDeleteIcon" data-delete-session="${esc(sessionRowKey(s))}" type=button aria-label="Delete session" title="Delete session"><svg viewBox="0 0 24 24" aria-hidden=true><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/></svg></button>`:''}</div>`;
+  <div class=smetrics>${sessionRowCostHtml(s,rowCost,localEstimate,unresolvedIdentity)}${identityAction}</div>
+  <div class=sactions>${sessionDeleteAvailable(s,renderedAllSessionActions)?`<button class="sessionDelete sessionDeleteIcon" data-delete-session="${esc(sessionRowKey(s))}" type=button aria-label="Delete session" title="Delete session"><svg viewBox="0 0 24 24" aria-hidden=true><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/></svg></button>`:''}</div>${sessionRowGroup(s).children.length?`<div class=sessionGroupCell>${sessionGroupHtml(s,sessionRowGroup(s).children,sessionRowGroup(s).childIds)}</div>`:''}`;
 }
-const CHILD_SECTION_LIMIT=6;
 function childAgentsFor(s){
- const children=childSessionMap.get(String(s?.id||''));
- return Array.isArray(children)?children:[];
+ const byKey=childSessionMap.get(`key:${sessionRowKey(s)}`)||[],byId=childSessionMap.get(`id:${String(s?.id||'')}`)||[];
+ return byKey.length&&byId.length?[...byKey,...byId]:byKey.length?byKey:byId;
 }
-function childRootId(row){return row?.is_child_session?String(row.root_session_id||''):'';}
+// Ids of the root session rows indexChildSessions last saw. A child run nests
+// only under a root that is listed; one whose root is missing stays its own row,
+// so its spend is never hidden.
+let childRootRowIds=new Set();
+// A spawned child run's root session: OpenCode names it; other runtimes name it
+// through the child's inventory record; a Codex child thread that has no
+// record shares its root thread's id.
+function childRunRootId(row){
+ if(row?.is_child_session)return String(row.root_session_id||'');
+ if(!row?.subagent)return '';
+ const record=childAgentInventoryRecord(row),root=String(record?.root_session_id||'');
+ if(root)return root;
+ return row.provider==='codex'?String(row.id||''):'';
+}
+function childRootId(row){const root=childRunRootId(row);return root&&childRootRowIds.has(root)?root:'';}
 function indexChildSessions(rows){
- // Every descendant is keyed by its root session, so a nested run still renders
- // under the root card when its intermediate parent is itself a hidden child.
+ // Every OpenCode descendant is keyed by its root session, so a nested run still
+ // renders under the root card when its intermediate parent is itself a child.
+ // Any other child attaches to one root row, the nearest in time, because
+ // resumed copies of a root share its id and each would otherwise count it.
  childSessionMap=new Map();
+ const add=(key,row)=>{if(!childSessionMap.has(key))childSessionMap.set(key,[]);childSessionMap.get(key).push(row);};
+ const roots=new Map();
+ (rows||[]).forEach(row=>{if(row&&!row.subagent&&!row.is_child_session){const id=String(row.id||'');if(!roots.has(id))roots.set(id,[]);roots.get(id).push(row);}});
+ childRootRowIds=new Set(roots.keys());
  (rows||[]).forEach(row=>{
-  if(!row?.is_child_session)return;
-  const key=childRootId(row);
-  if(!key)return;
-  if(!childSessionMap.has(key))childSessionMap.set(key,[]);
-  childSessionMap.get(key).push(row);
+  const root=childRootId(row);
+  if(!root)return;
+  if(row.is_child_session){add(`id:${root}`,row);return;}
+  const at=Number(row.mtime)||0,parent=roots.get(root).slice().sort((a,b)=>{const da=(Number(a.mtime)||0)-at,db=(Number(b.mtime)||0)-at;return (da<0)-(db<0)||Math.abs(da)-Math.abs(db);})[0];
+  add(`key:${sessionRowKey(parent)}`,row);
  });
  childSessionMap.forEach(list=>list.sort((a,b)=>(b.cost||0)-(a.cost||0)||(b.mtime||0)-(a.mtime||0)));
  return childSessionMap;
-}
-function childAgentSubsection(s){
- const children=childAgentsFor(s);
- if(!children.length)return '';
- const shown=children.slice(0,CHILD_SECTION_LIMIT);
- const hidden=children.length-shown.length;
- const coveredCost=children.filter(row=>metricAvailable(row,'cost'));
- const totalCost=coveredCost.reduce((a,b)=>a+(b.cost||0),0);
- const coveredTokens=children.filter(row=>metricAvailable(row,'tokens'));
- const totalTokens=coveredTokens.reduce((a,b)=>a+(b.tokens||0),0);
- const stats=[
-  `<b>${f(children.length)}</b> ${countWord(children.length,'run')}`,
-  coveredCost.length?`<b>${money(totalCost)}</b> covered spend`:'spend unavailable',
-  totalTokens?`<b>${f(totalTokens)}</b> tok`:'',
- ].filter(Boolean).join(' · ');
- const rows=shown.map(child=>{
-  const childCost=metricAvailable(child,'cost');
-  const childTokens=metricAvailable(child,'tokens');
-  const role=child.child_agent_role?`<span class=subagentRole>${esc(child.child_agent_role)}</span>`:'';
-  const roleText=child.child_agent_role||'Unreported role';
-  const title=child.title||'Subagent run';
-  const depth=Number(child.child_depth)||1;
-  const detail=[roleText,depth>1?`nested depth ${f(depth)}`:'',(child.models||[]).join(', ')||child.primary_model||'--',child.last||''].filter(Boolean).join(' · ');
-  const costHtml=childCost
-   ?(child.cost>0?costValueHtml(money(child.cost)+(child.cost_approx?' est':''),true):`<span class=subagentZero title="Measured free-tier price">${money(0)}</span>`)
-   :'<span class=subagentZero>cost unavailable</span>';
-  return `<button class=subagentRow type=button data-open-session="${esc(sessionRowKey(child))}" aria-label="Open subagent run ${esc(title)}">
- <span class=subagentMain><span class=t>${role}${esc(title)}</span><span class=meta>${esc(detail)}</span></span>
- <span class=subagentTokens>${childTokens?f(child.tokens)+' tok':'tokens --'}</span>
- <span class=subagentCost>${costHtml}</span></button>`;
- }).join('');
- const more=hidden>0?`<div class=subagentMore>${f(hidden)} more ${countWord(hidden,'run')} not shown</div>`:'';
- return `<div class=subagents><div class=subagentsHead><span class=subagentsTitle>Subagents <b>${f(children.length)}</b></span><span class=subagentsStats>${stats}</span></div><div class=subagentList>${rows}</div>${more}</div>`;
 }
 function reconcileLogRows(sessions,maxCost,liveSessionIds=new Set()){
  const root=$('slist');
@@ -108,7 +94,7 @@ function reconcileLogRows(sessions,maxCost,liveSessionIds=new Set()){
    row.tabIndex=0;
   }
   const live=liveSessionIds.has(key),renderKey=logRowRenderKey(s,active),restoreDeleteFocus=document.activeElement?.dataset.deleteSession===key;
-  const hasChildren=childAgentsFor(s).length>0;
+  const hasChildren=sessionRowGroup(s).children.length>0;
   const compareIndex=compareIds.indexOf(rowKey);
   const className=`srow${active?' active':''}${live?' live':''}${hasChildren?' hasChildren':''}${compareIndex>=0?' compareSelected':''}`,ariaLabel=`Open ${s.title}`;
   if(compareIndex>=0)row.style.setProperty('--compare-color',COMPARE_COLORS[compareIndex]);else row.style.removeProperty('--compare-color');
@@ -119,7 +105,7 @@ function reconcileLogRows(sessions,maxCost,liveSessionIds=new Set()){
    row._logRenderKey=renderKey;
    if(restoreDeleteFocus)requestAnimationFrame(()=>row.querySelector('[data-delete-session]')?.focus({preventScroll:true}));
   }
-  const bar=row.querySelector('.sbar i'),width=metricAvailable(s,'cost')?Math.max(2,100*(s.cost||0)/maxCost):0,widthValue=`${width}%`;
+  const groupTotal=sessionRowGroup(s).cost.total,bar=row.querySelector('.sbar i'),width=groupTotal!=null?Math.max(2,100*groupTotal/maxCost):0,widthValue=`${width}%`;
   if(bar&&bar.style.width!==widthValue)bar.style.width=widthValue;
   if(row===cursor)cursor=cursor.nextElementSibling;
   else root.insertBefore(row,cursor);

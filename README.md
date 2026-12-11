@@ -157,7 +157,9 @@ same model name in two apps is tracked as two histories.
 ### Subagents: what do helper agents cost?
 
 Cost per run, run time, and output per dollar for each child-agent role. Drill
-into individual runs and issues from **Sessions → Subagents**.
+into individual runs from **Sessions → All sessions**, where each session's
+subagents nest under it and **More filters** narrows by role, model, branch, or
+issue signal.
 
 <p align="center">
   <img src="docs/talk/img/live-subagents.jpg" alt="Subagents page with role trends and cost per run" width="900">

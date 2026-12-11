@@ -23,7 +23,34 @@ PUBLIC_AGENT_FIELDS = (
     "last_activity_at", "input_tokens", "output_tokens", "cache_read_tokens",
     "cache_write_tokens", "reasoning_tokens", "tokens", "cost", "executions",
     "attempts", "retries", "failed_attempts", "tool_calls", "work_time_s",
+    "effort", "launch", "category", "role_source", "models",
 )
+MAX_AGENT_MODELS = 4
+# Roles the agent CLIs ship as built-ins, per runtime, in normalized form.
+BUILTIN_AGENT_ROLES = {
+    "claude": frozenset({
+        "general-purpose", "explore", "plan", "fork", "statusline-setup",
+        "output-style-setup", "claude-code-guide",
+    }),
+    "codex": frozenset({"default", "worker", "explorer"}),
+}
+AGENT_ROLE_SOURCES = ("builtin", "custom", "unknown")
+AGENT_LAUNCH_MODES = frozenset({"background", "foreground"})
+# Content-free work categories derived only from the provider-reported role name.
+# Order matters: the first category whose keyword appears in the role wins.
+AGENT_CATEGORY_KEYWORDS = (
+    ("research", ("research", "analy", "investigat")),
+    ("explore", ("explore", "scout", "search", "finder", "locator", "lookup")),
+    ("plan", ("plan", "architect", "design")),
+    ("review", ("review", "audit", "critic", "security")),
+    ("test", ("verif", "test", "qa", "check", "validat")),
+    ("ops", ("ops", "deploy", "release", "git", "statusline", "setup", "install")),
+    ("code", ("code", "coder", "implement", "engineer", "develop", "worker", "build", "fix", "refactor")),
+    ("general", ("general", "default", "claude", "assistant", "agent", "task")),
+)
+AGENT_CATEGORIES = tuple(
+    name for name, _keywords in AGENT_CATEGORY_KEYWORDS
+) + ("custom", "unassigned")
 
 
 def _bounded_text(value, limit):
@@ -58,6 +85,65 @@ def _nonnegative_int(value):
 
 def _optional_timestamp(value):
     return _nonnegative_number(value)
+
+
+def agent_effort(value):
+    """A short lowercase reasoning-effort level such as ``high``, else None."""
+    if not isinstance(value, str):
+        return None
+    value = value.strip().lower()
+    return value if value.isalpha() and len(value) <= 12 else None
+
+
+def agent_category(role, kind="spawned"):
+    """Classify a child agent from its role name alone; roots have no category."""
+    if kind == "root":
+        return None
+    role = " ".join(str(role or "").split()).lower()
+    if not role:
+        return "unassigned"
+    for name, keywords in AGENT_CATEGORY_KEYWORDS:
+        if any(keyword in role for keyword in keywords):
+            return name
+    return "custom"
+
+
+def _normalized_role_name(role):
+    return "-".join(
+        str(role or "").strip().lower().replace("_", " ").replace("-", " ").split()
+    )
+
+
+def agent_role_source(role, runtime, kind="spawned"):
+    """Whether a child's role is a runtime built-in, a custom name, or unknown.
+
+    Derived from the role name alone; no agent definition is read.  Roots
+    have no role source.
+    """
+    if kind == "root":
+        return None
+    name = _normalized_role_name(role)
+    if not name:
+        return "unknown"
+    builtins = BUILTIN_AGENT_ROLES.get(str(runtime or "").strip().lower(), ())
+    return "builtin" if name in builtins else "custom"
+
+
+def agent_models(value, model=None):
+    """Distinct models one agent's own turns used, first-seen order, at most four."""
+    models = []
+    candidates = value if isinstance(value, (list, tuple)) else ()
+    for item in candidates:
+        if not isinstance(item, str):
+            continue
+        name = _bounded_text(item, 120)
+        if name and name not in ("unknown", "unknown-model") and name not in models:
+            models.append(name)
+        if len(models) >= MAX_AGENT_MODELS:
+            break
+    if not models and model and model not in ("unknown", "unknown-model"):
+        models.append(model)
+    return tuple(models)
 
 
 def _normalize_record(raw, owner_session_id, owner_project):
@@ -112,9 +198,19 @@ def _normalize_record(raw, owner_session_id, owner_project):
         "failed_attempts": _nonnegative_int(raw.get("failed_attempts")),
         "tool_calls": _nonnegative_int(raw.get("tool_calls")),
         "work_time_s": work_time_s,
+        "effort": agent_effort(raw.get("effort")),
+        "launch": (
+            raw.get("launch") if raw.get("launch") in AGENT_LAUNCH_MODES
+            else None
+        ),
         "_owner_session_id": owner_session_id,
         "_owner_project": owner_project,
     }
+    normalized["category"] = agent_category(normalized["role"], kind)
+    normalized["role_source"] = agent_role_source(
+        normalized["role"], runtime, kind,
+    )
+    normalized["models"] = agent_models(raw.get("models"), normalized["model"])
     return normalized
 
 
@@ -254,6 +350,7 @@ def _public_agent(record, totals, now, attention_ids):
     projected["attention_level"] = (
         "needs_attention" if record["id"] in attention_ids else None
     )
+    projected["models"] = list(record.get("models") or ())
     return projected
 
 
@@ -612,6 +709,11 @@ def _usage_body(entries):
             },
         ),
         "roles": _role_rows(records, attention_ids),
+        "categories": _with_activity(_cohort_rows(
+            records,
+            lambda record: (record["runtime"], record.get("category") or "unassigned"),
+            lambda key: {"id": f"{key[1]}::{key[0]}", "runtime": key[0], "category": key[1]},
+        ), records, lambda record: f"{record.get('category') or 'unassigned'}::{record['runtime']}"),
     }
 
 
@@ -649,8 +751,15 @@ def _inventory_row(record, group, attention, now):
         "depth": record["depth"],
         "label": record["label"],
         "role": record["role"],
+        "category": record.get("category"),
+        "role_source": record.get("role_source"),
+        "effort": record.get("effort"),
+        "launch": record.get("launch"),
         "model": record["model"],
+        "models": list(record.get("models") or ()),
         "activity_state": record["activity_state"],
+        "started_at": record.get("started_at"),
+        "ended_at": record.get("ended_at"),
         "last_activity_at": record["last_activity_at"],
         "tokens": record["tokens"] if record["tokens_available"] else None,
         "tokens_available": record["tokens_available"],

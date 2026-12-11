@@ -175,7 +175,7 @@ console.log(JSON.stringify([
             "rows.set(key(row),prior?.branch&&!row?.branch?{...row,branch:prior.branch}:row)",
             "const liveSessionIds=new Set((xs.current_sessions||[]).map(sessionRowKey));",
             "const live=liveSessionIds.has(key)",
-            "const hasChildren=childAgentsFor(s).length>0;",
+            "const hasChildren=sessionRowGroup(s).children.length>0;",
             "const compareIndex=compareIds.indexOf(rowKey);",
             "className=`srow${active?' active':''}${live?' live':''}${hasChildren?' hasChildren':''}${compareIndex>=0?' compareSelected':''}`",
             ".srow.active,.srow.live{border-color:rgb(var(--signal-rgb)/.62)",

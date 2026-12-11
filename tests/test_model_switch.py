@@ -221,7 +221,9 @@ console.log(JSON.stringify([
         script = match.group(0) + """
 console.log(JSON.stringify(['claude-opus-5-5','anthropic/claude-sonnet-4-5',
  'us.anthropic.claude-opus-4-6-v1:0','claude-sonnet-4-5-20250929','gpt-5.1-codex','','unknown-model','sonnet-5-5',
- 'deepseek-v4','mistral-large-v2','global.anthropic.claude-sonnet-4-5-20250929-v1:0']
+ 'deepseek-v4','mistral-large-v2','global.anthropic.claude-sonnet-4-5-20250929-v1:0',
+ 'claude-fable-5-2','claude-mythos-5-1','claude-fable-5','claude-haiku-5-5','claude-haiku-4-5-20251001',
+ 'claude-sonnet-4-20250514','gpt-6.2-astra']
  .map(currentSessionModelName)));
 """
         names = json.loads(subprocess.run(
@@ -231,7 +233,11 @@ console.log(JSON.stringify(['claude-opus-5-5','anthropic/claude-sonnet-4-5',
                                  "Claude Sonnet 4.5", "GPT 5.1 Codex", "Unknown model",
                                  "Unknown model", "Claude Sonnet 5.5",
                                  # Real versions are kept; only Bedrock's -v1:0 is stripped.
-                                 "Deepseek V4", "Mistral Large V2", "Claude Sonnet 4.5"])
+                                 "Deepseek V4", "Mistral Large V2", "Claude Sonnet 4.5",
+                                 # Dotted versions keep the dot for every Claude family.
+                                 "Claude Fable 5.2", "Claude Mythos 5.1", "Claude Fable 5",
+                                 "Claude Haiku 5.5", "Claude Haiku 4.5", "Claude Sonnet 4",
+                                 "GPT 6.2 Astra"])
 
     def test_surfaces_prefer_latest_model(self):
         self.assertIn(

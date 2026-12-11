@@ -1433,10 +1433,42 @@ def _cache_pricing_provider(facts):
     return None
 
 
+_CHILD_AGENT_STATES = frozenset({
+    "working", "waiting", "recent", "incomplete", "complete", "unknown",
+})
+
+
 def _is_child_agent_row(row):
     """A row is a child run only when every agent record names a parent."""
     records = [r for r in row.get("_agent_records") or () if isinstance(r, dict)]
     return bool(records) and all(r.get("parent_id") for r in records)
+
+
+def _attach_child_agent_identity(row):
+    """Copy a child run's bounded identity from its one agent record.
+
+    Codex child threads repeat the parent's title, so All sessions names them by
+    nickname and role instead. The agent id links the row to its inventory
+    record, and so to its root session; the activity state feeds the Signal
+    filter. Rows that already carry a role keep it.
+    """
+    records = [r for r in row.get("_agent_records") or () if isinstance(r, dict)]
+    if len(records) != 1:
+        return row
+    record = records[0]
+    label = str(record.get("label") or "").strip()[:80]
+    role = str(record.get("role") or "").strip()[:64]
+    agent_id = str(record.get("id") or "").strip()[:128]
+    state = str(record.get("activity_state") or "")
+    if agent_id:
+        row["child_agent_id"] = agent_id
+    if state in _CHILD_AGENT_STATES:
+        row["child_agent_state"] = state
+    if label and not row.get("child_agent_label"):
+        row["child_agent_label"] = label
+    if role and not row.get("child_agent_role"):
+        row["child_agent_role"] = role
+    return row
 
 
 _index_worker_pressure = {"event": None, "yielding": False}

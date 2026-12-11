@@ -255,6 +255,7 @@ from token_meter.app_helpers.common import (
     _history_scan,
     _history_scan_failed,
     _index_worker_pressure,
+    _attach_child_agent_identity,
     _is_child_agent_row,
     _is_user_input_tool,
     _kiro_native_adapters,
@@ -699,6 +700,7 @@ from token_meter.runtimes.claude import (
     ClaudeRuntimeAdapterProxy,
     _normalized_usage as _normalized_claude_usage,
 )
+from token_meter.runtimes.claude_subagent_text import subagent_task_texts as _claude_subagent_task_texts
 from token_meter.runtimes.opencode import (
     OpenCodeRuntimeAdapter,
     OpenCodeRuntimeAdapterProxy,
@@ -5719,6 +5721,7 @@ def _store_session_summary(source, signature, row, work_turns=None):
         row["session"] = str(source.get("session") or row.get("id") or "")
         if _is_child_agent_row(row):
             row["subagent"] = True
+            _attach_child_agent_identity(row)
         row["capabilities"] = with_configured_capabilities(
             row.get("capabilities") or _domain_session_capabilities(row.get("_tool_evidence")),
             source.get("provider"), source.get("project") or row.get("project") or "",
@@ -11149,6 +11152,30 @@ class H(_api_http.ApiHttpMixin, BaseHTTPRequestHandler):
         self._json({"ok": False, "error": "Unauthorized."}, 401)
         return False
 
+    def _subagent_titles(self, query):
+        """Serve child-run task text to the local dashboard only.
+
+        The text is free-form prompt content, so it is read on demand, never
+        cached or aggregated, and refused to API-token (MCP/automation)
+        callers: only the page's per-process action token unlocks it.
+        """
+        origin = self.headers.get("Origin") or ""
+        if origin and (urlparse(origin).hostname or "") not in ("localhost", "127.0.0.1", "::1"):
+            self._json({"ok": False, "error": "Forbidden."}, 403)
+            return
+        action_token = self.headers.get("X-Token-Meter-Action") or ""
+        if not action_token or not secrets.compare_digest(
+                action_token.encode("utf-8", "replace"), _ACTION_TOKEN.encode("ascii")):
+            self._json({"ok": False, "error": "Unauthorized."}, 401)
+            return
+        session_id = str((parse_qs(query).get("session") or [""])[0])[:240]
+        source = find_session(session_id) if session_id else None
+        try:
+            titles = _claude_subagent_task_texts(source) if source else {}
+        except Exception:
+            titles = {}
+        self._json({"ok": True, "session": session_id, "agents": titles})
+
     def _send_locked_page(self, head=False):
         body = _local_auth.locked_page_html().encode()
         if head:
@@ -11569,6 +11596,8 @@ class H(_api_http.ApiHttpMixin, BaseHTTPRequestHandler):
             }), "application/json")
         elif req_path == "/logs":
             self._send(json.dumps(log_sessions_state()), "application/json")
+        elif req_path == "/subagent-titles":
+            self._subagent_titles(parsed.query)
         elif req_path == "/session/compare":
             payload, status = compare_sessions_state(
                 (parse_qs(parsed.query).get("ids") or [""])[0],

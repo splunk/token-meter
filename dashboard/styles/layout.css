@@ -586,7 +586,6 @@ select option:checked{background-color:var(--panel3)}
 .compareMatchActions{display:flex;gap:6px}
 .slist{display:flex;flex-direction:column;gap:8px}
 .srow{display:grid;grid-template-columns:26px 132px minmax(0,1fr) auto auto 28px;gap:12px;align-items:center;background:linear-gradient(180deg,rgb(var(--panel-rgb)/.94),rgb(var(--bg2-rgb)/.94));border:1px solid var(--line);border-radius:var(--radius-md);padding:12px 14px;cursor:pointer;box-shadow:var(--shadow-soft);transition:border-color .16s,background .16s,transform .16s;min-width:0}
-.srow.hasChildren{align-items:start}
 .srow:hover{border-color:var(--line2);background:linear-gradient(180deg,rgb(var(--panel2-rgb)/.96),rgb(var(--bg2-rgb)/.96));transform:translateY(-1px)}
 .srow.active,.srow.live{border-color:rgb(var(--signal-rgb)/.62);box-shadow:0 0 0 1px rgb(var(--signal-rgb)/.12),var(--shadow-soft)}
 .srow.active,.srow.live{border-color:rgb(var(--edge-rgb)/.62);box-shadow:0 0 0 1px rgb(var(--edge-rgb)/.12),var(--shadow-soft)}

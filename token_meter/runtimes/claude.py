@@ -40,6 +40,8 @@ from token_meter.domain.usage import latest_model
 from token_meter.models.catalog import CLAUDE_CONTEXT_WINDOWS
 from token_meter.domain.tools import session_capabilities
 from token_meter.domain.usage import normalize_reported_token_count
+from token_meter.runtimes.claude_agent_facts import agent_identity, dominant_effort, own_models, turn_effort
+from token_meter.runtimes.claude_subagent_text import claude_child_agent_id
 
 
 DEFAULT_MODEL = "claude-sonnet-4-6"
@@ -60,14 +62,6 @@ _DESKTOP_METADATA_FIELDS = (
     "cliSessionId", "cwd", "lastActivityAt", "model", "originCwd",
     "priorCliSessionIds", "sessionId", "title", "userSelectedFolders",
 )
-
-
-def _turn_effort(value):
-    """A short lowercase effort level such as ``high``, or "" when the turn has none."""
-    if not isinstance(value, str):
-        return ""
-    value = value.strip().lower()
-    return value if value.isalpha() and len(value) <= 12 else ""
 
 
 def _file_signature(path):
@@ -341,15 +335,16 @@ def _is_subagent_owner(path):
     return bool(path) and Path(str(path)).parent.name == "subagents"
 
 
+def _main_thread_turns(owned_messages):
+    """Main-thread turns with usage; subagent turns are not the session's own."""
+    return [m for m in owned_messages if m.get("usage") and not m.get("side")
+            and not _is_subagent_owner(m.get("_owner_path"))
+            and not _zero_usage_synthetic_marker(m.get("model"), m.get("usage"))]
+
+
 def _main_thread_latest_model(owned_messages, fallback=None):
     """The model the main thread used last; subagent requests are not a model switch."""
-    pairs = [
-        (message.get("ts"), message.get("model")) for message in owned_messages
-        if message.get("usage") and not message.get("side")
-        and not _zero_usage_synthetic_marker(message.get("model"), message.get("usage"))
-        and not _is_subagent_owner(message.get("_owner_path"))
-    ]
-    return latest_model(pairs, fallback)
+    return latest_model([(m.get("ts"), m.get("model")) for m in _main_thread_turns(owned_messages)], fallback)
 
 
 def _without_zero_usage_synthetic_markers(rows):
@@ -1460,7 +1455,7 @@ class ClaudeRuntimeAdapter:
                     "side": bool(row.get("isSidechain")),
                     # Claude Code records a turn's reasoning effort as perTurnEffort (older builds: effort)
                     # when the app offers the setting; unset stays unknown.
-                    "effort": _turn_effort(row.get("perTurnEffort") or row.get("effort")),
+                    "effort": turn_effort(row.get("perTurnEffort") or row.get("effort")),
                     "content": [],
                     "_owner_path": owner,
                 }
@@ -1555,12 +1550,7 @@ class ClaudeRuntimeAdapter:
         def agent_id(path):
             if path == main_path:
                 return str(source.get("id") or "")
-            digest = hashlib.sha256(
-                ("claude-agent-v1\0{}\0{}".format(
-                    source.get("id") or "", path,
-                )).encode("utf-8", "surrogatepass")
-            ).hexdigest()[:24]
-            return "claude-agent:" + digest
+            return claude_child_agent_id(source.get("id"), path)
 
         layout = []
         for path in sorted(required, key=lambda item: (resolved[item][1], item)):
@@ -1700,8 +1690,7 @@ class ClaudeRuntimeAdapter:
                 "kind": "root" if component["depth"] == 0 else "spawned",
                 "depth": component["depth"],
                 "label": "",
-                "role": None,
-                "model": model,
+                **agent_identity(messages, component["path"], component["depth"], model),
                 "started_at": first_ts,
                 "ended_at": last_ts if terminal else None,
                 "last_activity_at": last_activity,
@@ -2394,6 +2383,9 @@ class ClaudeRuntimeAdapter:
         row["latest_model"] = _main_thread_latest_model(
             owned_msgs, latest_model(((rec["ts"], rec["model"]) for rec in msgs), primary_model),
         )
+        main_turns = _main_thread_turns(owned_msgs)
+        row["main_models"] = own_models(main_turns)[1]
+        row["reasoning_effort"] = row.get("reasoning_effort") or dominant_effort(main_turns)
         main_trace = str(source.get("path") or "")
         branch = session_branch(
             obj for obj, owner in owned_rows

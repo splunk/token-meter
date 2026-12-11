@@ -1,4 +1,4 @@
-function allSessionsView(all,{showChildren=false,app='',project='',rangeStart=0,rangeEnd=0,query=''}={}){
+function allSessionsView(all,{app='',project='',rangeStart=0,rangeEnd=0,query=''}={}){
  const baseMatch=s=>{
   if(app&&appFilterGroup(s)!==app)return false;
   if(project&&projectFilterValue(s.project)!==project)return false;
@@ -6,26 +6,26 @@ function allSessionsView(all,{showChildren=false,app='',project='',rangeStart=0,
   if(rangeEnd&&(s.mtime||0)>=rangeEnd)return false;
   return true;
  };
- const textMatch=s=>!query||[s.title,s.project,s.provider,s.label,s.child_agent_role,s.branch,(s.models||[]).join(' ')].join(' ').toLowerCase().includes(query);
+ const textMatch=s=>!query||[s.title,s.project,s.provider,s.label,s.child_agent_role,s.child_agent_label,s.branch,(s.models||[]).join(' ')].join(' ').toLowerCase().includes(query);
+ // A child run nests under its root session; one whose root is not listed
+ // stays its own row, so its spend is never hidden.
+ const nested=s=>Boolean(childRootId(s));
  const matching=(all||[]).filter(s=>baseMatch(s)&&textMatch(s));
- const children=matching.filter(s=>s.is_child_session);
- let rows=matching;
- if(!showChildren){
-  // A matching child run surfaces its root card, so search still finds it.
-  const childRoots=new Set(children.map(childRootId).filter(Boolean));
-  rows=(all||[]).filter(s=>!s.is_child_session&&((baseMatch(s)&&textMatch(s))||childRoots.has(String(s.id))));
- }
- // Header figures cover exactly the matching sessions and child runs in both
- // modes; a root card surfaced only by a matching child adds no spend of its own.
+ const children=matching.filter(nested);
+ // A matching child run surfaces its root card, so search still finds it.
+ const childRoots=new Set(children.map(childRootId).filter(Boolean));
+ const rows=(all||[]).filter(s=>!nested(s)&&((baseMatch(s)&&textMatch(s))||childRoots.has(String(s.id))));
+ // Header figures cover exactly the matching sessions and child runs; a root
+ // card surfaced only by a matching child adds no spend of its own.
  const statsRows=matching;
  const shownIds=new Set(rows.map(s=>String(s.id)));
  const underParent=children.filter(s=>shownIds.has(childRootId(s))).length;
  const matchedSessions=matching.length-children.length;
  return {
-  rows,statsRows,showChildren,
+  rows,statsRows,
   matchedSessions,
-  total:(all||[]).filter(s=>!s.is_child_session).length,
-  surfacedParents:showChildren?0:Math.max(0,rows.length-matchedSessions),
+  total:(all||[]).filter(s=>!nested(s)).length,
+  surfacedParents:Math.max(0,rows.length-matchedSessions),
   children:children.length,
   childCost:children.filter(s=>metricAvailable(s,'cost')).reduce((a,b)=>a+(b.cost||0),0),
   underParent,
@@ -35,19 +35,17 @@ function allSessionsView(all,{showChildren=false,app='',project='',rangeStart=0,
 function allSessionsCountText(view){
  const statsRows=view.statsRows;
  const cost=statsRows.reduce((a,b)=>a+(b.cost||0),0),localEstimates=statsRows.filter(row=>hasLocalEstimate(row)&&metricAvailable(row,'cost')).length,costCovered=statsRows.filter(row=>metricAvailable(row,'cost')).length;
- // Hidden subagent runs are still counted in totals, so report how many of the
- // matching runs sit under a shown parent card and how many have no parent.
+ // Child runs are counted in totals; say how many sit under a shown parent and
+ // how many have no parent session, so a coverage gap is stated.
  const parentNote=view.unparented
-  ?`${f(view.underParent)} shown under parent cards · ${f(view.unparented)} with no parent session`
-  :'listed under parents';
- const childNote=!view.showChildren&&view.children
-  ?` · includes ${f(view.children)} subagent ${countWord(view.children,'run')} (${money(view.childCost)}) counted, ${parentNote}`
+  ?`${f(view.underParent)} shown under parent sessions · ${f(view.unparented)} with no parent session`
+  :'shown under parent sessions';
+ const childNote=view.children
+  ?` · includes ${f(view.children)} subagent ${countWord(view.children,'run')} (${money(view.childCost)}), ${parentNote}`
   :'';
- // Sessions and child runs are counted separately; spend and cost coverage
- // share one denominator: the matching sessions plus matching child runs.
- const runNote=view.showChildren&&view.children?` + ${f(view.children)} subagent ${countWord(view.children,'run')}`:'';
- const surfacedNote=view.surfacedParents?` · ${f(view.surfacedParents)} parent ${countWord(view.surfacedParents,'card')} shown for matching runs`:'';
- return `${f(view.matchedSessions)} of ${f(view.total)} sessions${runNote} · ${money(cost)} covered spend · ${f(costCovered)} of ${f(statsRows.length)} cost-covered${localEstimates?` · includes ${f(localEstimates)} Cursor local ${countWord(localEstimates,'estimate')}`:''}${childNote}${surfacedNote}`;
+ const inventoryNote=sessionGroupInventoryTruncated()?' · subagent detail covers only the 1,000 most recent subagent runs, so older sessions may show fewer':'';
+ const surfacedNote=view.surfacedParents?` · ${f(view.surfacedParents)} parent ${countWord(view.surfacedParents,'session')} shown for matching runs`:'';
+ return `${f(view.matchedSessions)} of ${f(view.total)} sessions · ${money(cost)} covered spend · ${f(costCovered)} of ${f(statsRows.length)} cost-covered${localEstimates?` · includes ${f(localEstimates)} Cursor local ${countWord(localEstimates,'estimate')}`:''}${childNote}${surfacedNote}${inventoryNote}`;
 }
 function renderAllSessions(xs){
  if(!xs)return;
@@ -59,6 +57,8 @@ function renderAllSessions(xs){
  // Index every discovered child run, including the ones kept out of the list,
  // so each parent card can render its own children inline.
  indexChildSessions(allSessionInventory&&allSessionInventory.length?allSessionInventory:all);
+ resetSessionRowGroups();
+ paintGlobalSubagentFilters(all);
  renderedAllSessionActions=xs.session_actions||{};
  const apps=[...new Map(all.map(session=>[
   appFilterGroup(session),
@@ -84,6 +84,7 @@ function renderAllSessions(xs){
   globalProject&&['project',`Project: ${projectFilterLabel(globalProject)}`],
   globalTime!==DEFAULT_TIME_FILTER_WINDOW&&['time',timeLabels[globalTime]||globalTime],
   workSessionFilter&&['work',`Work: ${workSessionFilter.label}${workSessionFilter.loading?' (loading)':''}`],
+  ...globalSubagentFilterChips(),
  ].filter(Boolean);
  const hideActiveFilters=!activeFilters.length;
  if($('g-active-filters').hidden!==hideActiveFilters)$('g-active-filters').hidden=hideActiveFilters;
@@ -94,14 +95,25 @@ function renderAllSessions(xs){
  const {start:rangeStart,end:rangeEnd}=timeFilterBounds(globalTime);
  // A Work drill-down narrows the inventory to the trace files behind that Work cell.
  const workRows=workSessionFilter?all.filter(s=>workSessionFilter.keys.has(sessionRowKey(s))):all;
- const view=allSessionsView(workRows,{showChildren:globalShowChildren,app:globalApp,project:globalProject,rangeStart,rangeEnd,query:q});
+ const view=allSessionsView(workRows,{app:globalApp,project:globalProject,rangeStart,rangeEnd,query:q});
  let sessions=view.rows;
- // Header stats count every matching run, so hiding subagent rows never removes
- // their spend from the figures that the Hidden control says are still counted.
+ // Subagent, role, model, branch, and signal filters keep a session when it or
+ // its children match; the header then covers only those sessions and children.
+ if(globalSubagentFilterActive()){
+  sessions=sessions.filter(s=>{const group=sessionRowGroup(s);return sessionGroupMatch(s,group.children).match;});
+  const kept=new Set(sessions.map(s=>String(s.id)));
+  view.statsRows=view.statsRows.filter(row=>kept.has(String(row.id))||kept.has(childRootId(row)));
+  view.matchedSessions=view.statsRows.filter(row=>!childRootId(row)).length;
+  view.children=view.statsRows.length-view.matchedSessions;
+  view.childCost=view.statsRows.filter(row=>childRootId(row)&&metricAvailable(row,'cost')).reduce((a,b)=>a+(b.cost||0),0);
+  view.underParent=view.children;view.unparented=0;view.surfacedParents=Math.max(0,sessions.length-view.matchedSessions);
+ }
+ // Header stats count every matching run, including the child runs nested under parents.
  renderAllSessionStats(view.statsRows);
+ const groupTotal=s=>sessionRowGroup(s).cost.total||0;
  const sorters={
    recent:(a,b)=>(b.mtime||0)-(a.mtime||0),
-   cost:(a,b)=>(b.cost||0)-(a.cost||0)||(b.mtime||0)-(a.mtime||0),
+   cost:(a,b)=>groupTotal(b)-groupTotal(a)||(b.mtime||0)-(a.mtime||0),
    tokens:(a,b)=>(b.tokens||0)-(a.tokens||0)||(b.mtime||0)-(a.mtime||0),
 	  executions:(a,b)=>(b.turns||0)-(a.turns||0)||(b.mtime||0)-(a.mtime||0),
 	  wait:(a,b)=>Number(b.wait_time?.total_s||0)-Number(a.wait_time?.total_s||0)||(b.mtime||0)-(a.mtime||0),
@@ -110,7 +122,7 @@ function renderAllSessions(xs){
  if(workSessionFilter?.loading)setLogText($('g-count'),'Loading the sessions behind this Work filter…');
  else if(workSessionFilter?.failed)setLogText($('g-count'),'The sessions behind this Work filter could not be loaded. Clear the filter or try again.');
  else setLogText($('g-count'),allSessionsCountText(view));
- const maxCost=Math.max(.001,...sessions.map(s=>s.cost||0));
+ const maxCost=Math.max(.001,...sessions.map(groupTotal));
  reconcileLogRows(sessions,maxCost,liveSessionIds);
  if(compareIds.length)syncCompareSelectionUi();
 }
@@ -122,14 +134,28 @@ $('slist').onclick=event=>{
   toggleCompareId(compareButton.dataset.compareToggle);
   return;
  }
+ const groupToggle=event.target.closest('[data-session-group]');
+ if(groupToggle){
+  event.stopPropagation();
+  const key=groupToggle.dataset.sessionGroup;
+  const open=groupToggle.getAttribute('aria-expanded')==='true';
+  if(open){expandedSessionGroups.delete(key);collapsedSessionGroups.add(key);}else{expandedSessionGroups.add(key);collapsedSessionGroups.delete(key);}
+  forceAllSessionRowRefresh=true;
+  if(LATEST)renderAllSessions(LATEST.xsession);
+  return;
+ }
+ const roleLink=event.target.closest('[data-subagent-role-link]');
+ if(roleLink){event.stopPropagation();event.preventDefault();openSubagentRolePage(roleLink.dataset.subagentRoleLink,roleLink.dataset.subagentRoleRuntime);return;}
  const childButton=event.target.closest('[data-open-session]');
  if(childButton){
   event.stopPropagation();
   event.preventDefault();
- const childId=childButton.dataset.openSession;
- const childRow=renderedAllSessions.get(childId);
- if(childRow)selectSession(sessionRowKey(childRow));
- return;
+  // A child with its own session row opens it; a Claude child opens its parent
+  // with that agent selected in Agent activity.
+  if(childButton.dataset.openAgent)selectedAgentActivityId=childButton.dataset.openAgent;
+  const childRow=renderedAllSessions.get(childButton.dataset.openSession);
+  selectSession(childRow?sessionRowKey(childRow):childButton.dataset.openSession);
+  return;
  }
  const identityButton=event.target.closest('[data-session-model-identity]');
  if(identityButton){

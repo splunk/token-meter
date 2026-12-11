@@ -155,10 +155,11 @@ if(['claude_code','claude_desktop'].includes(globalApp)){
 }
 let globalProject=localStorage.getItem('tm_global_project')||'';
 let globalTime=localStorage.getItem('tm_global_time')||DEFAULT_TIME_FILTER_WINDOW;
-let globalShowChildren=localStorage.getItem('tm_global_children')==='show';
+// Subagent runs always nest under their parent; the old "As rows" preference is dropped.
+localStorage.removeItem('tm_global_children');
 let childSessionMap=new Map();
 let subagentUsageDimension=localStorage.getItem('tm_subagent_usage_dimension')||'runtimes';
-if(!['runtimes','models','depths','kinds','roles'].includes(subagentUsageDimension))subagentUsageDimension='runtimes';
+if(!['runtimes','models','depths','kinds','roles','categories'].includes(subagentUsageDimension))subagentUsageDimension='runtimes';
 let subagentUsageSort=localStorage.getItem('tm_subagent_usage_sort')||'cost';
 if(!['cost','tokens','agents','output'].includes(subagentUsageSort))subagentUsageSort='cost';
 let subagentView=localStorage.getItem('tm_subagent_view')||'roles';
@@ -169,6 +170,7 @@ let subagentFilters={
  query:localStorage.getItem('tm_subagent_filter_search')||'',
  role:localStorage.getItem('tm_subagent_filter_role')||'',
  kind:localStorage.getItem('tm_subagent_filter_kind')||'',
+ category:localStorage.getItem('tm_subagent_filter_category')||'',
  runtime:localStorage.getItem('tm_subagent_filter_app')||'',
  project:localStorage.getItem('tm_subagent_filter_project')||'',
  model:localStorage.getItem('tm_subagent_filter_model')||'',
@@ -219,7 +221,7 @@ async function loadAllSessions(){
   allSessionInventory=payload.sessions||[];
   allSessionInventoryAt=Number(payload.generated_at||0);
   if(LATEST&&$('view-session').classList.contains('on')&&sessionScope==='all')renderAllSessions(LATEST.xsession);
-  if(LATEST&&($('view-subagents').classList.contains('on')||($('view-session').classList.contains('on')&&sessionScope==='subagents')))renderSubagentExplorer(LATEST.xsession?.agent_usage);
+  if(LATEST&&$('view-subagents').classList.contains('on'))renderSubagentExplorer(LATEST.xsession?.agent_usage);
   if(branchUiReady)refreshBranchSurfaces();
   return allSessionInventory;
  }).catch(()=>allSessionInventory||[]).finally(()=>{allSessionsRequest=null;});
@@ -417,26 +419,10 @@ function paintGlobalSort(){
  const label={recent:'recent activity',cost:'highest cost',tokens:'most tokens',executions:'most executions'}[globalSort]||'recent activity';
  $('g-hint').textContent=label;
 }
-function paintGlobalChildren(){
- [...$('g-children').querySelectorAll('button')].forEach(b=>{
-  const on=(b.dataset.gchildren==='show')===globalShowChildren;
-  b.classList.toggle('on',on);
-  b.setAttribute('aria-pressed',on?'true':'false');
- });
-}
-$('g-children').onclick=event=>{
- const button=event.target.closest('[data-gchildren]');
- if(!button)return;
- globalShowChildren=button.dataset.gchildren==='show';
- localStorage.setItem('tm_global_children',globalShowChildren?'show':'hide');
- paintGlobalChildren();
- if(LATEST)renderAllSessions(LATEST.xsession);
-};
 $('g-search').value=globalSearch;
 $('g-time').value=globalTime;
-paintGlobalChildren();
 function paintGlobalFilters(){
- const disabled=!(globalSearch.trim()||globalApp||globalProject||globalTime!==DEFAULT_TIME_FILTER_WINDOW);
+ const disabled=!(globalSearch.trim()||globalApp||globalProject||globalTime!==DEFAULT_TIME_FILTER_WINDOW||globalSubagentFilterActive());
  if($('g-clear').disabled!==disabled)$('g-clear').disabled=disabled;
 }
 $('g-search').addEventListener('input',e=>{ globalSearch=e.target.value; localStorage.setItem('tm_global_search',globalSearch); paintGlobalFilters(); if(LATEST) renderAllSessions(LATEST.xsession); });
@@ -447,6 +433,7 @@ $('g-clear').onclick=()=>{
  globalSearch='';globalApp='';globalProject='';globalTime=DEFAULT_TIME_FILTER_WINDOW;
  $('g-search').value='';$('g-app').value='';$('g-project').value='';$('g-time').value=DEFAULT_TIME_FILTER_WINDOW;
  ['tm_global_search','tm_global_app','tm_global_project','tm_global_time'].forEach(key=>localStorage.removeItem(key));
+ clearGlobalSubagentFilters();
  paintGlobalFilters();
  if(LATEST)renderAllSessions(LATEST.xsession);
 };
@@ -458,6 +445,7 @@ $('g-active-filters').onclick=event=>{
  if(key==='project'){globalProject='';$('g-project').value='';localStorage.removeItem('tm_global_project');}
  if(key==='time'){globalTime=DEFAULT_TIME_FILTER_WINDOW;$('g-time').value=DEFAULT_TIME_FILTER_WINDOW;localStorage.removeItem('tm_global_time');}
  if(key==='work'){workSessionFilter=null;workFilterRequest++;}
+ if(key.startsWith('sub-'))setGlobalSubagentFilter(key.slice(4),'');
  paintGlobalFilters();
  if(LATEST)renderAllSessions(LATEST.xsession);
 };
