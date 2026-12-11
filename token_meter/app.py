@@ -698,8 +698,8 @@ from token_meter.runtimes.claude import (
     ClaudeRuntimeAdapter,
     ClaudeRuntimeAdapterProxy,
     _normalized_usage as _normalized_claude_usage,
-    subagent_task_texts as _claude_subagent_task_texts,
 )
+from token_meter.runtimes.claude_subagent_text import subagent_task_texts as _claude_subagent_task_texts
 from token_meter.runtimes.opencode import (
     OpenCodeRuntimeAdapter,
     OpenCodeRuntimeAdapterProxy,

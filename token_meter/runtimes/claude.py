@@ -40,12 +40,8 @@ from token_meter.domain.usage import latest_model
 from token_meter.models.catalog import CLAUDE_CONTEXT_WINDOWS
 from token_meter.domain.tools import session_capabilities
 from token_meter.domain.usage import normalize_reported_token_count
-from token_meter.runtimes.claude_subagent_text import (  # noqa: F401
-    claude_child_agent_id,
-    subagent_display_title,
-    subagent_task_text,
-    subagent_task_texts,
-)
+from token_meter.runtimes.claude_agent_facts import agent_identity, dominant_effort, own_models, turn_effort
+from token_meter.runtimes.claude_subagent_text import claude_child_agent_id
 
 
 DEFAULT_MODEL = "claude-sonnet-4-6"
@@ -66,64 +62,6 @@ _DESKTOP_METADATA_FIELDS = (
     "cliSessionId", "cwd", "lastActivityAt", "model", "originCwd",
     "priorCliSessionIds", "sessionId", "title", "userSelectedFolders",
 )
-
-
-def _turn_effort(value):
-    """A short lowercase effort level such as ``high``, or "" when the turn has none."""
-    if not isinstance(value, str):
-        return ""
-    value = value.strip().lower()
-    return value if value.isalpha() and len(value) <= 12 else ""
-
-
-_SUBAGENT_ROLE_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 _.:-]{0,63}$")
-_SUBAGENT_META_MAX_BYTES = 64 * 1024
-
-
-def _subagent_meta(path):
-    """Content-free launch facts from a subagent's ``.meta.json`` sidecar.
-
-    Only the agent type (a short definition name), the launch mode, and a
-    configured effort are kept; the free-text task description is never read
-    into the result.
-    """
-    path = str(path or "")
-    if not path.endswith(".jsonl"):
-        return {}
-    try:
-        with open(path[:-len(".jsonl")] + ".meta.json", "rb") as handle:
-            raw = handle.read(_SUBAGENT_META_MAX_BYTES + 1)
-        if len(raw) > _SUBAGENT_META_MAX_BYTES:
-            return {}
-        meta = json.loads(raw.decode("utf-8"))
-    except (OSError, UnicodeDecodeError, ValueError):
-        return {}
-    if not isinstance(meta, dict):
-        return {}
-    role = meta.get("agentType")
-    role = (
-        " ".join(role.split())
-        if isinstance(role, str) and _SUBAGENT_ROLE_PATTERN.match(role.strip())
-        else ""
-    )
-    shape = meta.get("requestShape")
-    return {
-        "role": role,
-        "launch": shape if shape in ("background", "foreground") else None,
-        "effort": _turn_effort(meta.get("effort")),
-    }
-
-
-def _dominant_effort(messages):
-    """The effort most turns of one agent ran at, "" when no turn records one."""
-    counts = defaultdict(int)
-    for message in messages:
-        effort = message.get("effort") or ""
-        if effort:
-            counts[effort] += 1
-    if not counts:
-        return ""
-    return max(sorted(counts), key=lambda effort: counts[effort])
 
 
 def _file_signature(path):
@@ -397,22 +335,16 @@ def _is_subagent_owner(path):
     return bool(path) and Path(str(path)).parent.name == "subagents"
 
 
-def _main_thread_latest_model(owned_messages, fallback=None):
-    """The model the main thread used last; subagent requests are not a model switch."""
-    pairs = [
-        (message.get("ts"), message.get("model")) for message in owned_messages
-        if message.get("usage") and not message.get("side")
-        and not _zero_usage_synthetic_marker(message.get("model"), message.get("usage"))
-        and not _is_subagent_owner(message.get("_owner_path"))
-    ]
-    return latest_model(pairs, fallback)
-
-
 def _main_thread_turns(owned_messages):
-    """Main-thread priced turns; subagent turns are not the session's own."""
+    """Main-thread turns with usage; subagent turns are not the session's own."""
     return [m for m in owned_messages if m.get("usage") and not m.get("side")
             and not _is_subagent_owner(m.get("_owner_path"))
             and not _zero_usage_synthetic_marker(m.get("model"), m.get("usage"))]
+
+
+def _main_thread_latest_model(owned_messages, fallback=None):
+    """The model the main thread used last; subagent requests are not a model switch."""
+    return latest_model([(m.get("ts"), m.get("model")) for m in _main_thread_turns(owned_messages)], fallback)
 
 
 def _without_zero_usage_synthetic_markers(rows):
@@ -1523,7 +1455,7 @@ class ClaudeRuntimeAdapter:
                     "side": bool(row.get("isSidechain")),
                     # Claude Code records a turn's reasoning effort as perTurnEffort (older builds: effort)
                     # when the app offers the setting; unset stays unknown.
-                    "effort": _turn_effort(row.get("perTurnEffort") or row.get("effort")),
+                    "effort": turn_effort(row.get("perTurnEffort") or row.get("effort")),
                     "content": [],
                     "_owner_path": owner,
                 }
@@ -1651,9 +1583,6 @@ class ClaudeRuntimeAdapter:
         records = []
         for component in self._component_layout(source, owned_messages):
             messages = component["messages"]
-            meta = (
-                _subagent_meta(component["path"]) if component["depth"] else {}
-            )
             work_samples = claude_wait_samples(
                 tuple(rows_by_path.get(component["path"]) or ()),
             )
@@ -1667,10 +1596,6 @@ class ClaudeRuntimeAdapter:
             price_complete = True
             first_ts = last_ts = None
             model = source.get("model") or "unknown-model"
-            # Models this agent's own turns reported, first-seen order; a child
-            # never inherits the parent's model for display.
-            own_models = []
-            own_latest = None
             for message in messages:
                 usage = _with_thinking_observation(
                     _normalized_usage(message.get("usage")),
@@ -1681,11 +1606,6 @@ class ClaudeRuntimeAdapter:
                 input_complete = input_complete and usage["input_available"]
                 output_complete = output_complete and usage["output_available"]
                 model = message.get("model") or model
-                own_model = str(message.get("model") or "")
-                if own_model and own_model != "<synthetic>":
-                    own_latest = own_model
-                    if own_model not in own_models:
-                        own_models.append(own_model)
                 _, missing = price_for(model, "claude", at=message.get("ts"))
                 priced = (
                     not missing
@@ -1770,14 +1690,7 @@ class ClaudeRuntimeAdapter:
                 "kind": "root" if component["depth"] == 0 else "spawned",
                 "depth": component["depth"],
                 "label": "",
-                "role": meta.get("role") or None,
-                "effort": _dominant_effort(messages) or meta.get("effort") or None,
-                "launch": meta.get("launch"),
-                "model": (
-                    model if component["depth"] == 0
-                    else own_latest
-                ),
-                "models": own_models[:4],
+                **agent_identity(messages, component["path"], component["depth"], model),
                 "started_at": first_ts,
                 "ended_at": last_ts if terminal else None,
                 "last_activity_at": last_activity,
@@ -2471,8 +2384,8 @@ class ClaudeRuntimeAdapter:
             owned_msgs, latest_model(((rec["ts"], rec["model"]) for rec in msgs), primary_model),
         )
         main_turns = _main_thread_turns(owned_msgs)
-        row["main_models"] = list(dict.fromkeys(m["model"] for m in main_turns if m.get("model")))[:4]
-        row["reasoning_effort"] = row.get("reasoning_effort") or _dominant_effort(main_turns)
+        row["main_models"] = own_models(main_turns)[1]
+        row["reasoning_effort"] = row.get("reasoning_effort") or dominant_effort(main_turns)
         main_trace = str(source.get("path") or "")
         branch = session_branch(
             obj for obj, owner in owned_rows
