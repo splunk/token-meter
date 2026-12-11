@@ -121,7 +121,12 @@ Token Meter keeps only allowlisted numeric fields, timestamps, tool names,
 exit status, and result sizes from `model_call`, `tool_call`, `tool_result`,
 and `user` rows, and reads only the `id`, `title`, `project`, and `cwd` keys of
 `session.json` and the `provider`, `model`, and `context_window` keys of
-`config.json`. Freehand session storage is read-only.
+`config.json`. Each bash command is examined in memory only to recognize a
+`freehand mcp call <server> <tool>` MCP call and `<skill>/SKILL.md` skill
+loads; only the validated server, tool, and skill names are kept. Configured
+capabilities come from skill folder names and the keys of `mcp_servers` in
+Freehand's `config.json`; server definitions are never read. Freehand session
+storage is read-only.
 
 The menu-bar quota view is a bounded exception to otherwise local processing.
 It makes read-only account-usage requests to the provider matching the local

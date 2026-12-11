@@ -814,6 +814,14 @@ Meter reads only the numeric usage fields, timestamps, tool names, exit
 status, and result sizes from it, and never stores or shows the rest. Freehand
 sessions are read-only: the dashboard offers no delete action for them.
 
+Freehand reaches MCP servers and skills through bash, so Token Meter
+recognizes them from each command's shape: `freehand mcp call <server> <tool>`
+counts as a call to that MCP server (listing a server's tools does not), and
+reading a `<skill>/SKILL.md` file counts as using that skill. The loaded counts
+(marked `*`) are what Freehand is configured with now: skills in
+`~/.freehand/skills` and the project's `.agents/skills` and `.freehand/skills`,
+and the servers under `mcp_servers` in `~/.freehand/config.json`.
+
 A session's title is the name Freehand itself stores in `session.json`: the
 short title Freehand's model writes after the first exchange (unless Freehand's
 `session_titles` setting is `off`), or your own rename. Token Meter never

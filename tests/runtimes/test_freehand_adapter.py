@@ -16,6 +16,7 @@ from token_meter.contracts import (
 from token_meter.runtimes.freehand import (
     FreehandRuntimeAdapter,
     billing_channel,
+    configured_capabilities,
     default_sessions_root,
     model_ref_for,
     normalize_model,
@@ -292,6 +293,101 @@ class FreehandRuntimeAdapterTests(unittest.TestCase):
         self.assertTrue(window["cache_reported"])
         self.assertEqual(window["window_s"], 300)
         self.assertGreater(window["prefix_tokens"], 0)
+
+    def write_capability_journal(self, target):
+        rows = [
+            {"ts": 1796112000.0, "turn": 0, "kind": "user", "text": "PRIVATE_USER_PROMPT"},
+            {"ts": 1796112004.0, "turn": 1, "kind": "model_call", "model": "claude-opus-5-5",
+             "request_model": "us.anthropic.claude-opus-5-5", "input_tokens": 1000,
+             "cached_tokens": 0, "cache_write_tokens": 0, "output_tokens": 50,
+             "reasoning_tokens": 0, "cost_usd": 0.01, "latency_s": 2.0},
+            # Freehand stores tool arguments as a JSON string.
+            {"ts": 1796112005.0, "turn": 1, "kind": "tool_call", "tool": "bash", "args": json.dumps({
+                "command": "cat ~/.freehand/skills/demo-skill/SKILL.md && echo PRIVATE_COMMAND",
+                "description": "PRIVATE_DESCRIPTION"})},
+            {"ts": 1796112006.0, "turn": 1, "kind": "tool_result", "tool": "bash", "chars": 80,
+             "duration_s": 0.2, "exit_code": 0, "output": "PRIVATE_TOOL_OUTPUT"},
+            {"ts": 1796112007.0, "turn": 1, "kind": "tool_call", "tool": "bash", "args": json.dumps({
+                "command": "freehand mcp call github get_pr '{\"PRIVATE_MCP_ARG\": 1}'"})},
+            {"ts": 1796112008.0, "turn": 1, "kind": "tool_result", "tool": "bash", "chars": 400,
+             "duration_s": 1.0, "exit_code": 0, "output": "PRIVATE_TOOL_OUTPUT"},
+            # Listing a server's tools is discovery, not use.
+            {"ts": 1796112009.0, "turn": 1, "kind": "tool_call", "tool": "bash", "args": json.dumps({
+                "command": "freehand mcp tools atlassian"})},
+            {"ts": 1796112009.5, "turn": 1, "kind": "tool_result", "tool": "bash", "chars": 40,
+             "duration_s": 0.1, "exit_code": 0, "output": "PRIVATE_TOOL_OUTPUT"},
+        ]
+        (target / "log" / "journal.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows))
+
+    def test_mcp_calls_and_skill_loads_are_recognized_by_name_only(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            target = self.install_fixture(root)
+            self.write_capability_journal(target)
+            adapter = self.adapter(root)
+            legacy = adapter.discover_legacy(DiscoveryContext(str(root)))[0]
+            state = adapter.recompute_legacy(legacy)
+            row = adapter.summarize_legacy(legacy)
+            native = adapter.load(adapter.discover(DiscoveryContext(str(root)))[0], DetailLevel.FULL)
+
+        tools = state["executions"][0]["tools"]
+        self.assertEqual([(tool["name"], tool["kind"], tool["namespace"]) for tool in tools], [
+            ("bash", "tool", "shell"), ("mcp__github__get_pr", "mcp", "github"),
+            ("bash", "tool", "shell"),
+        ])
+        self.assertEqual(tools[0]["skills"], ["demo-skill"])
+        self.assertEqual(tools[1]["output_tokens"], 100)
+        self.assertEqual(native.tools[1].category, "mcp")
+        self.assertEqual(state["tools"]["skills"], [{"name": "demo-skill", "activations": 1}])
+        evidence = row["_tool_evidence"]
+        self.assertEqual([item["name"] for item in evidence["skills"]], ["demo-skill"])
+        capabilities = meter._domain_session_capabilities(evidence)
+        self.assertEqual(capabilities["skills"]["used"], 1)
+        self.assertEqual(capabilities["mcp_servers"]["used"], 1)
+        self.assert_private_free({"state": state, "row": row, "native": repr(native)})
+        self.assertNotIn("PRIVATE_MCP_ARG", json.dumps({"state": state, "row": row}, default=repr))
+
+    def test_configured_capabilities_name_skills_and_mcp_servers_only(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp) / "home"
+            project = Path(tmp) / "project"
+            for skill_dir in (home / "skills" / "mine", project / ".agents" / "skills" / "repo-skill",
+                              project / ".freehand" / "skills" / "local-skill"):
+                skill_dir.mkdir(parents=True)
+                (skill_dir / "SKILL.md").write_text("---\nname: x\n---\nPRIVATE_SKILL_BODY\n")
+            (home / "config.json").write_text(json.dumps({"mcp_servers": {
+                "github": {"command": "npx", "env": {"TOKEN": "PRIVATE_TOKEN"}},
+                "../bad": {"command": "x"}, "not-a-server": "PRIVATE_VALUE",
+            }}))
+            skills, servers = configured_capabilities(home, str(project))
+            home_only, _ = configured_capabilities(home, "")
+
+        self.assertEqual(skills, {"mine", "repo-skill", "local-skill"})
+        self.assertEqual(home_only, {"mine"})
+        self.assertEqual(servers, {"github"})
+
+    def test_live_summary_reports_freehand_capabilities(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            target = self.install_fixture(root)
+            self.write_capability_journal(target)
+            (root / "skills" / "demo-skill").mkdir(parents=True)
+            (root / "skills" / "demo-skill" / "SKILL.md").write_text("x")
+            (root / "config.json").write_text(json.dumps({"mcp_servers": {
+                "github": {"command": "x"}, "atlassian": {"command": "y"}}}))
+            meter._freehand_native_adapters.clear()
+            meter._configured_capability_cache.clear()
+            try:
+                with mock.patch.object(meter, "FREEHAND_SESSIONS", str(root / "sessions")):
+                    summary = meter.session_summary(meter.freehand_session_sources()[0])
+            finally:
+                meter._freehand_native_adapters.clear()
+                meter._configured_capability_cache.clear()
+
+        self.assertEqual(summary["capabilities"]["skills"],
+                         {"loaded": 1, "used": 1, "basis": "configured"})
+        self.assertEqual(summary["capabilities"]["mcp_servers"],
+                         {"loaded": 2, "used": 1, "basis": "configured"})
 
     def test_freehand_sessions_are_read_only(self):
         with tempfile.TemporaryDirectory() as tmp:

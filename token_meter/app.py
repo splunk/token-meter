@@ -737,6 +737,7 @@ from token_meter.runtimes.grok import (
 from token_meter.runtimes.freehand import (
     FreehandRuntimeAdapter,
     FreehandRuntimeAdapterProxy,
+    configured_capabilities as _freehand_configured_capabilities,
     default_sessions_root as _default_freehand_sessions_root,
 )
 from token_meter.runtimes.path_cache import BoundedPathCache
@@ -3875,6 +3876,7 @@ def _freehand_compatibility():
         "cost_of": cost_of,
         "metric_availability": metric_availability,
         "price_for": price_for,
+        "skill_names_from_value": skill_names_from_value,
         "summarize_tool_evidence": summarize_tool_evidence,
         "summary_row": summary_row,
         "tool_summary": tool_summary,
@@ -6158,6 +6160,8 @@ def _scan_configured_capabilities(provider, project):
             skill_roots.append(os.path.join(project_root, "skills"))
             mcp_paths.append(os.path.join(project_root, "mcp.json"))
         return _skill_dir_names(*skill_roots), _json_mcp_server_names(*mcp_paths)
+    if provider == "freehand":
+        return _freehand_configured_capabilities(os.path.dirname(FREEHAND_SESSIONS), project)
     return None, None
 
 

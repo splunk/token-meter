@@ -8,6 +8,11 @@ adapter reads only allowlisted numeric fields, timestamps, tool names, and
 exit status from it, and only the ``id``/``title``/``project``/``cwd`` keys of
 ``session.json`` and the ``provider``/``model``/``context_window`` keys of
 ``config.json``.
+
+Bash commands are inspected in memory only to recognize two structural
+facts, keeping validated names and nothing else: an MCP call made through
+``freehand mcp call <server> <tool>``, and a skill loaded by reading a
+``<skill>/SKILL.md`` path (the rule Claude and Codex use).
 """
 
 import glob
@@ -59,6 +64,11 @@ _SAFE_MODEL_RE = re.compile(r"^[a-z0-9][a-z0-9._:-]{0,119}$")
 _VENDOR_PREFIX_RE = re.compile(r"^[a-z]+(?:-[a-z]+)?\.(?=[a-z])")
 _VERSION_SUFFIX_RE = re.compile(r"(?:-v\d+(?::\d+)?|:\d+)$")
 _RECOGNIZED_KINDS = frozenset(("user", "model_call", "tool_call", "tool_result"))
+_MCP_CALL_RE = re.compile(
+    r"\bfreehand\s+mcp\s+call\s+([A-Za-z0-9][A-Za-z0-9_.-]{0,63})\s+([A-Za-z0-9][A-Za-z0-9_.-]{0,95})\b"
+)
+MAX_COMMAND_CHARS = 16_384
+MAX_SKILLS_PER_CALL = 8
 _CHANNEL_PREFIXES = ("anthropic.", "us.", "eu.", "apac.", "global.", "jp.", "au.", "ca.")
 
 
@@ -190,7 +200,54 @@ def _tool_category(name):
     return "other"
 
 
-def _read_journal(path):
+def _command_text(args):
+    """The bounded bash command of one tool call, for in-memory recognition only."""
+    if isinstance(args, str):
+        try:
+            args = json.loads(args)
+        except ValueError:
+            return ""
+    command = args.get("command") if isinstance(args, dict) else None
+    return command[:MAX_COMMAND_CHARS] if isinstance(command, str) else ""
+
+
+def _mcp_call(command):
+    """``(server, tool)`` of the first ``freehand mcp call`` in a command, else ``None``."""
+    match = _MCP_CALL_RE.search(command or "")
+    return (match.group(1), match.group(2)) if match else None
+
+
+def configured_capabilities(freehand_home, project=""):
+    """Skill and MCP server names Freehand is configured with, by name only.
+
+    Skills: ``<home>/skills`` plus, for a project folder, its ``.agents/skills``
+    and ``.freehand/skills``.  MCP servers: the keys of ``mcp_servers`` in
+    ``<home>/config.json``; server definitions are never read.
+    """
+    home = os.path.abspath(os.path.expanduser(str(freehand_home or "~/.freehand")))
+    roots = [os.path.join(home, "skills")]
+    project = os.path.expanduser(str(project or ""))
+    if project and os.path.isabs(project):
+        roots += [os.path.join(project, ".agents", "skills"),
+                  os.path.join(project, ".freehand", "skills")]
+    skills = set()
+    for root in roots:
+        for path in glob.glob(os.path.join(root, "*", "SKILL.md"))[:256]:
+            name = os.path.basename(os.path.dirname(path))
+            if _SAFE_ID_RE.fullmatch(name):
+                skills.add(name)
+    servers = set()
+    config = _read_json(os.path.join(home, "config.json"))
+    found = config.get("mcp_servers")
+    if isinstance(found, dict):
+        servers = {
+            str(name) for name, spec in list(found.items())[:256]
+            if isinstance(spec, dict) and _SAFE_ID_RE.fullmatch(str(name))
+        }
+    return skills, servers
+
+
+def _read_journal(path, skill_names=None):
     """Yield only allowlisted, content-free facts from a Freehand journal.
 
     Returns ``(rows, corrupt, available, truncated)``.  Private ``text``,
@@ -236,6 +293,11 @@ def _read_journal(path):
                     })
                 elif kind == "tool_call":
                     row["tool"] = _tool_name(raw.get("tool"))
+                    command = _command_text(raw.get("args"))
+                    row["mcp"] = _mcp_call(command)
+                    found = skill_names(command) if command and callable(skill_names) else ()
+                    row["skills"] = [str(name)[:64] for name in found][:MAX_SKILLS_PER_CALL]
+                    del command
                 elif kind == "tool_result":
                     exit_code = raw.get("exit_code")
                     row.update({
@@ -304,15 +366,28 @@ def _executions(rows):
         if kind == "tool_call":
             if sum(len(item["tools"]) for item in executions) >= MAX_TOOLS:
                 continue
+            mcp = row.get("mcp")
+            if mcp:
+                server, leaf = mcp
+                identity = {
+                    "name": "mcp__{}__{}".format(server, leaf), "category": "mcp",
+                    "kind": "mcp", "namespace": server, "display": leaf,
+                }
+            else:
+                identity = {
+                    "name": row["tool"], "category": _tool_category(row["tool"]),
+                    "kind": "tool", "namespace": _tool_category(row["tool"]),
+                    "display": row["tool"].replace("_", " ").title(),
+                }
             tool = {
-                "name": row["tool"], "category": _tool_category(row["tool"]),
+                **identity, "source_tool": row["tool"], "skills": list(row.get("skills") or ()),
                 "output_tokens": 0, "result_available": False, "error": False,
                 "ts": row["ts"], "duration_s": 0.0,
             }
             current["tools"].append(tool)
             pending_tools.append(tool)
         elif kind == "tool_result":
-            match = next((tool for tool in pending_tools if tool["name"] == row["tool"]), None)
+            match = next((tool for tool in pending_tools if tool["source_tool"] == row["tool"]), None)
             if match is None and pending_tools:
                 match = pending_tools[0]
             if match is None:
@@ -446,7 +521,9 @@ class FreehandRuntimeAdapter:
         cached = self._parsed_cache.get(path)
         if cached and cached[0] == signature:
             return cached[1]
-        rows, corrupt, available, truncated = _read_journal(path)
+        rows, corrupt, available, truncated = _read_journal(
+            path, self.compatibility.get("skill_names_from_value"),
+        )
         executions = _executions(rows)
         parsed = {
             "executions": tuple(executions), "corrupt": corrupt,
@@ -654,12 +731,12 @@ class FreehandRuntimeAdapter:
             model = item["model"]
             tools = [{
                 "id": "{}:{}".format(item["index"], position), "call_id": "",
-                "name": tool["name"], "display": tool["name"].replace("_", " ").title(),
-                "namespace": tool["category"], "kind": "tool", "args_chars": 0,
+                "name": tool["name"], "display": tool["display"],
+                "namespace": tool["namespace"], "kind": tool["kind"], "args_chars": 0,
                 "output_chars": tool["output_tokens"] * CHARS_PER_TOKEN,
                 "output_tokens": tool["output_tokens"],
                 "result_available": tool["result_available"],
-                "error": tool["error"], "skills": [],
+                "error": tool["error"], "skills": list(tool["skills"]),
             } for position, tool in enumerate(item["tools"], 1)]
             window, pct = self._context(source, item["context_tokens"])
             total_tokens = (item["fresh_input"] + item["cache_read"] + item["cache_write"]
@@ -848,10 +925,11 @@ class FreehandRuntimeAdapter:
                 day_cost[time.strftime("%Y-%m-%d", time.localtime(stamp))] += value
             for tool in item["tools"]:
                 tool_calls.append({
-                    "name": tool["name"], "display": tool["name"].replace("_", " ").title(),
-                    "namespace": tool["category"], "kind": "tool",
+                    "name": tool["name"], "display": tool["display"],
+                    "namespace": tool["namespace"], "kind": tool["kind"],
                     "output_tokens": tool["output_tokens"], "error": tool["error"],
-                    "ts": tool.get("end") or tool.get("ts") or item["end"], "skills": [],
+                    "ts": tool.get("end") or tool.get("ts") or item["end"],
+                    "skills": list(tool["skills"]),
                 })
         if cache_tracker is None:
             cache_tracker = CacheRequestTracker()
