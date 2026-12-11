@@ -2,7 +2,6 @@
  color-scheme:dark;
  /* == Fixed palette: identical in every theme; hue hex plus rgb channels for rgb(var(--x-rgb)/alpha) tints == */
  --white:#fff; --black:#000; --tint-rgb:255 255 255; --shade-rgb:0 0 0;
- --pink:#f08cae; --pink-rgb:240 140 174;
  --orange:#ffb457; --orange-rgb:255 180 87;
  --green:#66d990; --green-rgb:102 217 144;
  --red:#ff6f6f; --red-rgb:255 111 111;

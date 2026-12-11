@@ -89,7 +89,9 @@ class DashboardToolsLayoutTests(DashboardLayoutCase):
         self.assertIn('<span class="currentSessionCaps mono" title="${esc(CAPABILITY_SUMMARY_TIP)}">${esc(capabilitySummaryText(row.capabilities))}</span>', self.page)
         self.assertIn('<div class=meta title="${esc(`${waitText} · ${avg}/exec${speed} · ${CAPABILITY_SUMMARY_TIP}`)}">${esc(s.project||\'local\')} · ${esc(s.last||s.start||\'\')} · ${esc(capabilitySummaryText(s.capabilities))}${s.branch?` ${branchChipHtml(s.branch,{project:s.project})}`:\'\'}</div>', self.page)
         self.assertIn("s.throughput,s.cost_approx,s.capabilities,sessionGroupRenderKey(s)", self.page)
-        self.assertIn("<div class=sbar><i></i></div>${sessionGroupHtml(s,sessionRowGroup(s).children,sessionRowGroup(s).childIds)}</div>", self.page)
+        self.assertIn("<div class=sbar><i></i></div></div>", self.page)
+        # Subagents get their own full-width row, so their costs line up with the session cost.
+        self.assertIn("<div class=sessionGroupCell>${sessionGroupHtml(s,sessionRowGroup(s).children,sessionRowGroup(s).childIds)}</div>", self.page)
         self.assertIn('id=ov-skills>--</div>', self.page)
         self.assertIn('id=ov-mcp>--</div>', self.page)
         self.assertIn("counts.loaded==null?'loaded list not recorded'", self.page)

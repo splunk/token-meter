@@ -81,7 +81,8 @@
 /* Subagents nested under a session row: a caret line under the title and, when
    open, one aligned line per child. Children are their own buttons inside a
    non-interactive container, so a child click never opens the parent. */
-.sessionGroup{margin-top:8px;min-width:0}
+.sessionGroupCell{grid-column:3/6;min-width:0;margin-top:-4px}
+.sessionGroup{min-width:0}
 .sessionGroupToggle{display:inline-flex;align-items:center;gap:6px;max-width:100%;padding:2px 6px 2px 2px;border:0;border-radius:var(--radius-xs);background:none;color:var(--dim);font:inherit;font-size:var(--fs-12);cursor:pointer}
 .sessionGroupToggle:hover,.sessionGroupToggle:focus-visible{color:var(--fg);background:rgb(var(--tint-rgb)/.05);outline:none}
 :is(body,body.spectrumApp) .sessionGroupToggle:focus-visible{outline:2px solid var(--signal-hi);outline-offset:0}
@@ -89,7 +90,7 @@
 .sessionGroupToggle[aria-expanded=true] svg{transform:rotate(90deg)}
 .sessionGroupToggle>span:first-of-type{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sessionChildren{display:grid;margin-top:6px;min-width:0}
-.sessionChildHeader,.sessionChild{display:grid;grid-template-columns:minmax(0,1fr) 128px 64px 72px 88px 80px;gap:12px;align-items:center;padding:6px 8px}
+.sessionChildHeader,.sessionChild{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,180px) minmax(0,160px) 64px 88px 72px;gap:12px;align-items:center;padding:6px 0 6px 8px}
 .sessionChildHeader{font-size:var(--fs-11);font-weight:var(--fw-bold);text-transform:uppercase;letter-spacing:.06em;color:var(--faint)}
 .sessionChildHeader>span:nth-child(n+4),.sessionChild>span:nth-child(n+4){text-align:right}
 .sessionChild{width:100%;text-align:left;font:inherit;font-size:var(--fs-13);color:inherit;background:none;border:0;border-top:1px solid var(--line);cursor:pointer;min-width:0}
@@ -98,9 +99,8 @@
 .sessionChild.matched{background:rgb(var(--signal-rgb)/.05)}
 .sessionChild.dimmed .sessionChildTitle{color:var(--dim)}
 .sessionChildName{display:flex;align-items:center;gap:6px;min-width:0}
-.sessionChildName .chip{flex:none}
+.sessionChildSignal{width:6px;height:6px;flex:none;border-radius:var(--radius-pill);background:var(--warn)}
 .sessionChildTitle{font-weight:var(--fw-semibold);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
-.sessionChildRole{flex:none;color:var(--pink);border-color:rgb(var(--pink-rgb)/.34);background:rgb(var(--pink-rgb)/.11)}
 .sessionChildCell{color:var(--dim);font-size:var(--fs-12);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sessionChildCost{font-weight:var(--fw-bold);text-align:right;white-space:nowrap}
 .sessionChildMuted{color:var(--faint)}

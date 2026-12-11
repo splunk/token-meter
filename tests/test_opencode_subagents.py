@@ -802,8 +802,12 @@ console.log(JSON.stringify({{
         # Children are real buttons with a complete accessible name.
         self.assertIn('data-open-session="${esc(child.openKey)}"', self.page)
         self.assertIn('aria-label="Open ${esc(child.title)}"', self.page)
-        # The provider-reported role is a bounded tag, never repeated when it is the title.
-        self.assertIn("child.role&&child.role!==child.title?`<span class=\"chip sessionChildRole\">${esc(child.role)}</span>`:''", self.page)
+        # Role is plain text in its own column; only a cost or retry signal is flagged.
+        self.assertIn("<span>Subagent</span><span>Role</span><span>Model</span><span>Tokens</span><span>Last run</span><span>Cost</span>", self.page)
+        # A role that is already the title is not repeated in the Role column.
+        self.assertIn("<span class=sessionChildCell>${child.role&&child.role!==child.title?esc(child.role):''}</span>", self.page)
+        self.assertIn("const signals=children.filter(child=>child.attention).length;", self.page)
+        self.assertNotIn("sessionChildRole", self.page)
 
     def test_child_rows_navigate_without_double_firing_the_parent(self):
         self.assertIn("const childButton=event.target.closest('[data-open-session]');", self.page)

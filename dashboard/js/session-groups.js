@@ -162,13 +162,15 @@ function sessionGroupHtml(s,children,matchIds){
  if(!children.length)return '';
  const key=sessionRowKey(s),filtered=matchIds&&matchIds.size>0,open=expandedSessionGroups.has(key)||(filtered&&!collapsedSessionGroups.has(key));
  const cost=sessionGroupCost(s,children),last=Math.max(0,...children.map(child=>child.last));
- const issues=children.filter(child=>child.issue).length;
+ // Only a cost or retry signal is flagged. Activity state stays in the Signal
+ // filter and the row tooltip: many finished Claude runs read incomplete.
+ const signals=children.filter(child=>child.attention).length;
  const summary=[
   `${f(children.length)} ${countWord(children.length,'subagent')}`,
   cost.childCovered?`${money(cost.childCost)}${cost.childCovered<children.length?'+':''}`:'cost unavailable',
   last?`last run ${subagentAgoLabel(last)}`:'',
  ].filter(Boolean).join(' · ');
- const head=`<button class=sessionGroupToggle type=button data-session-group="${esc(key)}" aria-expanded="${open}"><svg viewBox="0 0 16 16" aria-hidden=true><path d="M6 3.5l4.5 4.5L6 12.5"/></svg><span>${esc(summary)}</span>${issues?`<span class="chip tone-warn">${f(issues)} ${countWord(issues,'issue')}</span>`:''}</button>`;
+ const head=`<button class=sessionGroupToggle type=button data-session-group="${esc(key)}" aria-expanded="${open}"><svg viewBox="0 0 16 16" aria-hidden=true><path d="M6 3.5l4.5 4.5L6 12.5"/></svg><span>${esc(summary)}</span>${signals?`<span class="chip tone-warn">${f(signals)} cost or retry ${countWord(signals,'signal')}</span>`:''}</button>`;
  if(!open)return `<div class=sessionGroup>${head}</div>`;
  // Claude task titles load only for an opened group, through the action-token endpoint.
  const agentIds=new Set(children.filter(child=>child.agentId).map(child=>child.agentId));
@@ -178,15 +180,15 @@ function sessionGroupHtml(s,children,matchIds){
  const shown=ordered.slice(0,SESSION_CHILD_LIMIT),hidden=ordered.length-shown.length;
  const rows=shown.map(child=>{
   const matched=filtered&&matchIds.has(child.id),dim=filtered&&!matched;
-  // The role is a tag beside a task title or nickname; when the role is the title, no tag repeats it.
-  const roleTag=child.role&&child.role!==child.title?`<span class="chip sessionChildRole">${esc(child.role)}</span>`:'';
   // A measured $0 is a free-tier price, not missing billing; only unknown cost reads --.
   const costHtml=child.cost==null?'<span class=sessionChildMuted title="Cost unavailable">--</span>':child.cost===0?`<span title="Measured free-tier price">${money(0)}</span>`:costValueHtml(money(child.cost)+(child.costApprox?' est':''),true);
-  const state=child.state==='incomplete'?'<span class="chip tone-warn">incomplete</span>':child.attention?'<span class="chip tone-warn">signal</span>':'';
-  return `<button class="sessionChild${matched?' matched':''}${dim?' dimmed':''}" type=button data-open-session="${esc(child.openKey)}"${child.agentId?` data-open-agent="${esc(child.agentId)}"`:''} aria-label="Open ${esc(child.title)}"><span class=sessionChildName><span class=sessionChildTitle>${esc(child.title)}</span>${roleTag}${state}</span><span class="sessionChildCell mono">${esc(child.modelLabel)}</span><span class=sessionChildCell>${esc(child.effort||'--')}</span><span class="sessionChildCell mono">${child.tokens==null?'--':compactNumber(child.tokens)}</span><span class="sessionChildCell mono">${child.last?esc(subagentAgoLabel(child.last)):'--'}</span><span class="sessionChildCost mono">${costHtml}</span></button>`;
+  const signal=child.attention?'<span class=sessionChildSignal role=img aria-label="Cost or retry signal" title="Cost or retry signal"></span>':'';
+  const model=[child.modelLabel,child.effort].filter(Boolean).join(' · ');
+  const tip=[child.title,child.role,child.state&&child.state!=='unknown'?child.state:''].filter(Boolean).join(' · ');
+  return `<button class="sessionChild${matched?' matched':''}${dim?' dimmed':''}" type=button data-open-session="${esc(child.openKey)}"${child.agentId?` data-open-agent="${esc(child.agentId)}"`:''} aria-label="Open ${esc(child.title)}" title="${esc(tip)}"><span class=sessionChildName>${signal}<span class=sessionChildTitle>${esc(child.title)}</span></span><span class=sessionChildCell>${child.role&&child.role!==child.title?esc(child.role):''}</span><span class=sessionChildCell>${esc(model||'--')}</span><span class="sessionChildCell mono">${child.tokens==null?'--':compactNumber(child.tokens)}</span><span class="sessionChildCell mono">${child.last?esc(subagentAgoLabel(child.last)):'--'}</span><span class="sessionChildCost mono">${costHtml}</span></button>`;
  }).join('');
  const more=hidden>0?`<button class=sessionChildMore type=button data-open-session="${esc(key)}">${f(hidden)} more ${countWord(hidden,'subagent')} · open the session to see all</button>`:'';
- return `<div class="sessionGroup open">${head}<div class=sessionChildren role=group aria-label="Subagents"><div class=sessionChildHeader aria-hidden=true><span>Subagent</span><span>Model</span><span>Effort</span><span>Tokens</span><span>Last run</span><span>Cost</span></div>${rows}${more}</div></div>`;
+ return `<div class="sessionGroup open">${head}<div class=sessionChildren role=group aria-label="Subagents"><div class=sessionChildHeader aria-hidden=true><span>Subagent</span><span>Role</span><span>Model</span><span>Tokens</span><span>Last run</span><span>Cost</span></div>${rows}${more}</div></div>`;
 }
 function openAllSessionsFiltered(filters={}){
  clearGlobalSubagentFilters();
