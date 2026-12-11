@@ -7,7 +7,7 @@
 //   row's cost, so they add detail but no spend.
 // A spawned child whose root session is not listed stays its own row with a
 // Subagent badge, and the subagent filters match it as its own child.
-function isNestedChildRow(row){return Boolean(row?.is_child_session||childRootId(row));}
+function isNestedChildRow(row){return Boolean(childRootId(row));}
 // Per-render cache of each shown row's children, matched children, and group cost.
 let sessionRowGroups=new Map();
 function resetSessionRowGroups(){sessionRowGroups=new Map();}

@@ -51,8 +51,8 @@ function childRootId(row){const root=childRunRootId(row);return root&&childRootR
 function indexChildSessions(rows){
  // Every OpenCode descendant is keyed by its root session, so a nested run still
  // renders under the root card when its intermediate parent is itself a child.
- // A child that shares its root's id (Codex) attaches to the nearest root row in
- // time, because resumed copies of a thread share the id.
+ // Any other child attaches to one root row, the nearest in time, because
+ // resumed copies of a root share its id and each would otherwise count it.
  childSessionMap=new Map();
  const add=(key,row)=>{if(!childSessionMap.has(key))childSessionMap.set(key,[]);childSessionMap.get(key).push(row);};
  const roots=new Map();
@@ -61,7 +61,7 @@ function indexChildSessions(rows){
  (rows||[]).forEach(row=>{
   const root=childRootId(row);
   if(!root)return;
-  if(row.is_child_session||String(row.id||'')!==root){add(`id:${root}`,row);return;}
+  if(row.is_child_session){add(`id:${root}`,row);return;}
   const at=Number(row.mtime)||0,parent=roots.get(root).slice().sort((a,b)=>{const da=(Number(a.mtime)||0)-at,db=(Number(b.mtime)||0)-at;return (da<0)-(db<0)||Math.abs(da)-Math.abs(db);})[0];
   add(`key:${sessionRowKey(parent)}`,row);
  });

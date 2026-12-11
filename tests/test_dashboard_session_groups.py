@@ -138,6 +138,29 @@ process.stdout.write(JSON.stringify({root:childRootId(orphan),parentKids:session
         self.assertTrue(out["incomplete"]["match"])
         self.assertTrue(out["model"]["match"])
 
+    def test_orphan_children_list_as_rows_and_a_child_counts_under_one_root_copy(self):
+        out = self.run_node(r"""
+var appFilterGroup=s=>s.provider,projectFilterValue=p=>p||'';(0,eval)(page.slice(page.indexOf('function allSessionsView('),page.indexOf('function allSessionsCountText(')));
+LATEST.xsession.agent_usage.inventory=[{id:'agent-child',root_session_id:'parent-public',runtime:'codex'}];
+const rows=[
+ {id:'parent-public',session:'p',provider:'codex',title:'Incident',cost:4,mtime:100},
+ {id:'parent-public',session:'p2',provider:'codex',title:'Incident',cost:1,mtime:300},
+ {id:'child-public',session:'c',provider:'codex',subagent:true,child_agent_id:'agent-child',cost:2,mtime:110},
+ {id:'lost-child',session:'lc',provider:'codex',subagent:true,cost:3,mtime:120},
+ {id:'oc',session:'oc',provider:'opencode',is_child_session:true,root_session_id:'gone',cost:5,mtime:130},
+];
+indexChildSessions(rows);
+const view=allSessionsView(rows,{});
+process.stdout.write(JSON.stringify({rows:view.rows.map(sessionRowKey),p:sessionGroupChildren(rows[0]).map(k=>k.id),p2:sessionGroupChildren(rows[1]).map(k=>k.id),statsCost:view.statsRows.reduce((a,b)=>a+b.cost,0)}));
+""")
+        # Children whose root is not listed (Codex or OpenCode) stay rows of their own.
+        self.assertEqual(out["rows"], ["p", "p2", "lc", "oc"])
+        # A child counts under one resumed copy of its root: the nearest copy still
+        # active after the child ran.
+        self.assertEqual(out["p"], [])
+        self.assertEqual(out["p2"], ["c"])
+        self.assertEqual(out["statsCost"], 15)
+
     def test_pi_inventory_children_nest_like_claude_and_truncation_is_reported(self):
         out = self.run_node(r"""
 LATEST.xsession.agent_usage={inventory_truncated:true,inventory:[

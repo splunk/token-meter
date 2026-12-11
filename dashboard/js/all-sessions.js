@@ -7,8 +7,9 @@ function allSessionsView(all,{app='',project='',rangeStart=0,rangeEnd=0,query=''
   return true;
  };
  const textMatch=s=>!query||[s.title,s.project,s.provider,s.label,s.child_agent_role,s.child_agent_label,s.branch,(s.models||[]).join(' ')].join(' ').toLowerCase().includes(query);
- // Child runs never list as rows: they nest under their root session.
- const nested=s=>Boolean(s?.is_child_session||childRootId(s));
+ // A child run nests under its root session; one whose root is not listed
+ // stays its own row, so its spend is never hidden.
+ const nested=s=>Boolean(childRootId(s));
  const matching=(all||[]).filter(s=>baseMatch(s)&&textMatch(s));
  const children=matching.filter(nested);
  // A matching child run surfaces its root card, so search still finds it.
@@ -102,9 +103,9 @@ function renderAllSessions(xs){
   sessions=sessions.filter(s=>{const group=sessionRowGroup(s);return sessionGroupMatch(s,group.children).match;});
   const kept=new Set(sessions.map(s=>String(s.id)));
   view.statsRows=view.statsRows.filter(row=>kept.has(String(row.id))||kept.has(childRootId(row)));
-  view.matchedSessions=view.statsRows.filter(row=>!row.is_child_session&&!childRootId(row)).length;
+  view.matchedSessions=view.statsRows.filter(row=>!childRootId(row)).length;
   view.children=view.statsRows.length-view.matchedSessions;
-  view.childCost=view.statsRows.filter(row=>(row.is_child_session||childRootId(row))&&metricAvailable(row,'cost')).reduce((a,b)=>a+(b.cost||0),0);
+  view.childCost=view.statsRows.filter(row=>childRootId(row)&&metricAvailable(row,'cost')).reduce((a,b)=>a+(b.cost||0),0);
   view.underParent=view.children;view.unparented=0;view.surfacedParents=Math.max(0,sessions.length-view.matchedSessions);
  }
  // Header stats count every matching run, including the child runs nested under parents.

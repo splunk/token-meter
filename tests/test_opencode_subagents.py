@@ -667,7 +667,7 @@ class OpenCodeSubagentDashboardContractTests(unittest.TestCase):
     def test_child_sessions_always_nest_under_their_parent(self):
         # There is no "As rows" mode: child runs never list as their own rows.
         self.assertIn("const view=allSessionsView(workRows,{app:globalApp", self.page)
-        self.assertIn("const nested=s=>Boolean(s?.is_child_session||childRootId(s));", self.page)
+        self.assertIn("const nested=s=>Boolean(childRootId(s));", self.page)
         self.assertIn("rows=(all||[]).filter(s=>!nested(s)&&", self.page)
         self.assertNotIn("data-gchildren", self.page)
         self.assertNotIn("globalShowChildren", self.page)
@@ -773,20 +773,21 @@ console.log(JSON.stringify({{
 """
         result = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True)
         data = json.loads(result.stdout)
-        self.assertEqual(data["hiddenRows"], ["root", "other"])
+        # A child run whose root is not listed stays its own row, so its spend is never hidden.
+        self.assertEqual(data["hiddenRows"], ["root", "orphan", "other"])
         # Header stats include every nested child run's spend.
         self.assertEqual(data["hiddenStatsCost"], 31)
         # The grandchild counts under its root card even though its parent is a child too.
-        self.assertEqual(data["hidden"], {"children": 3, "underParent": 2, "unparented": 1, "total": 2})
-        self.assertIn("2 of 2 sessions · $31.00 covered spend · 5 of 5 cost-covered", data["hiddenText"])
+        self.assertEqual(data["hidden"], {"children": 2, "underParent": 2, "unparented": 0, "total": 3})
+        self.assertIn("3 of 3 sessions · $31.00 covered spend · 5 of 5 cost-covered", data["hiddenText"])
         # A root surfaced only by a matching child adds none of its own cost.
         self.assertEqual(data["searchSpend"], 4)
         self.assertEqual(data["timeSpend"], 28)
-        self.assertIn("0 of 2 sessions · $4.00 covered spend · 1 of 1 cost-covered", data["searchText"])
+        self.assertIn("0 of 3 sessions · $4.00 covered spend · 1 of 1 cost-covered", data["searchText"])
         self.assertIn("1 parent session shown for matching runs", data["searchText"])
-        self.assertEqual(data["time"]["rows"], ["root", "other"])
-        self.assertIn("1 of 2 sessions · $28.00 covered spend · 3 of 3 cost-covered", data["time"]["text"])
-        self.assertIn("3 subagent runs ($14.00), 2 shown under parent sessions · 1 with no parent session", data["hiddenText"])
+        self.assertEqual(data["time"]["rows"], ["root", "orphan", "other"])
+        self.assertIn("2 of 3 sessions · $28.00 covered spend · 3 of 3 cost-covered", data["time"]["text"])
+        self.assertIn("2 subagent runs ($6.00), shown under parent sessions", data["hiddenText"])
         # The hidden-children note respects the active project filter.
         self.assertEqual(data["project"]["rows"], ["other"])
         self.assertEqual(data["project"]["children"], 0)
@@ -824,7 +825,7 @@ console.log(JSON.stringify({{
         self.assertIn("group.children.map(c=>[c.id,c.title,c.role,c.modelLabel,c.effort,c.tokens,c.cost", self.page)
         self.assertIn("function indexChildSessions(rows)", self.page)
         # Every OpenCode descendant is keyed by its published root id, never a raw parent id.
-        self.assertIn("if(row.is_child_session||String(row.id||'')!==root){add(`id:${root}`,row);return;}", self.page)
+        self.assertIn("if(row.is_child_session){add(`id:${root}`,row);return;}", self.page)
         self.assertNotIn("child_parent_id", self.page)
 
     def test_subagents_page_discloses_unattributed_child_runs(self):
