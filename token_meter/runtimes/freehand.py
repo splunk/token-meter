@@ -5,7 +5,7 @@ Freehand keeps one folder per session under ``$FREEHAND_HOME/sessions`` (default
 ``model_call`` row per model request with measured token counts.  The same
 journal also carries private prompt, reply, reasoning, and tool text; this
 adapter reads only allowlisted numeric fields, timestamps, tool names, and
-exit status from it, and only the ``id``/``project``/``cwd`` keys of
+exit status from it, and only the ``id``/``title``/``project``/``cwd`` keys of
 ``session.json`` and the ``provider``/``model``/``context_window`` keys of
 ``config.json``.
 """
@@ -52,6 +52,8 @@ MAX_EXECUTIONS = 5_000
 MAX_TOOLS = 5_000
 MAX_TOKENS_PER_CALL = 100_000_000
 MAX_CONTEXT_WINDOW = 100_000_000
+MAX_TITLE_CHARS = 90
+FALLBACK_TITLE = "Freehand session"
 _SAFE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$")
 _SAFE_MODEL_RE = re.compile(r"^[a-z0-9][a-z0-9._:-]{0,119}$")
 _VENDOR_PREFIX_RE = re.compile(r"^[a-z]+(?:-[a-z]+)?\.(?=[a-z])")
@@ -116,6 +118,20 @@ def _read_json(path):
     except (OSError, ValueError):
         return {}
     return value if isinstance(value, dict) else {}
+
+
+def safe_title(value):
+    """Freehand's own session name: its short model-written title or the person's rename.
+
+    Whitespace and control characters collapse to single spaces; the result is
+    bounded, and anything that is not a short single-line string is dropped.
+    """
+    if not isinstance(value, str):
+        return ""
+    text = " ".join("".join(ch if ch.isprintable() else " " for ch in value[:1000]).split())
+    if len(text) > MAX_TITLE_CHARS:
+        text = text[:MAX_TITLE_CHARS - 1].rstrip() + "…"
+    return text
 
 
 def normalize_model(value):
@@ -355,6 +371,7 @@ class FreehandRuntimeAdapter:
         window = _count(config.get("context_window"), MAX_CONTEXT_WINDOW)
         result = {
             "id": session_id if _SAFE_ID_RE.fullmatch(session_id) else "",
+            "title": safe_title(session.get("title")),
             "project": str(project) if isinstance(project, str) and project else "",
             "config_model": str(config.get("model") or "")[:160],
             "config_provider": str(config.get("provider") or "")[:64],
@@ -384,7 +401,7 @@ class FreehandRuntimeAdapter:
                 "project": self.project_resolver(metadata["project"]) if metadata["project"] else "",
                 "mtime": activity, "signature_mtime": max(activity, _mtime(config_path)),
                 "request_revision": "|".join(self._revision(path).parts),
-                "title": None, "model": model.model_id, "model_provider": model.provider_id,
+                "title": metadata["title"] or FALLBACK_TITLE, "model": model.model_id, "model_provider": model.provider_id,
                 "billing_channel": billing_channel(
                     metadata["config_provider"], metadata["config_model"],
                 ),

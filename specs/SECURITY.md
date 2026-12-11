@@ -119,7 +119,7 @@ local inference log. Grok session storage is read-only.
 Freehand journals mix usage rows with prompt, reply, reasoning, and tool text.
 Token Meter keeps only allowlisted numeric fields, timestamps, tool names,
 exit status, and result sizes from `model_call`, `tool_call`, `tool_result`,
-and `user` rows, and reads only the `id`, `project`, and `cwd` keys of
+and `user` rows, and reads only the `id`, `title`, `project`, and `cwd` keys of
 `session.json` and the `provider`, `model`, and `context_window` keys of
 `config.json`. Freehand session storage is read-only.
 

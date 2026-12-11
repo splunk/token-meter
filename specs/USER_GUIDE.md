@@ -794,7 +794,7 @@ every token in that request.
 
 Token Meter reads Freehand's per-session usage journal,
 `~/.freehand/sessions/<id>/log/journal.jsonl`, plus the session's
-`session.json` (identity and project folder) and `config.json` (model,
+`session.json` (identity, title, and project folder) and `config.json` (model,
 provider, and context window). Set `FREEHAND_HOME` to use another Freehand home
 directory. Token counts are measured: each `model_call` row reports input,
 cache-read, cache-write, output, and reasoning tokens. Freehand's input count
@@ -813,6 +813,12 @@ The journal also holds prompts, replies, reasoning, and tool output. Token
 Meter reads only the numeric usage fields, timestamps, tool names, exit
 status, and result sizes from it, and never stores or shows the rest. Freehand
 sessions are read-only: the dashboard offers no delete action for them.
+
+A session's title is the name Freehand itself stores in `session.json`: the
+short title Freehand's model writes after the first exchange (unless Freehand's
+`session_titles` setting is `off`), or your own rename. Token Meter never
+derives a title from prompt text; a session without one is labeled
+"Freehand session".
 
 ### Costs and estimates
 

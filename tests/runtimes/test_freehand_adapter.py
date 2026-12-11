@@ -90,8 +90,28 @@ class FreehandRuntimeAdapterTests(unittest.TestCase):
         self.assertEqual(source.model_ref.model_id, "claude-opus-5-5")
         self.assertNotEqual(source.runtime_id, source.model_ref.provider_id)
         self.assertEqual(legacy[0]["billing_channel"], "bedrock")
-        self.assertIsNone(legacy[0]["title"])
+        self.assertEqual(legacy[0]["title"], "Fixture demo session")
         self.assert_private_free(legacy)
+
+    def test_title_is_freehands_own_bounded_name_with_a_fallback(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            target = self.install_fixture(root)
+            adapter = self.adapter(root)
+            first = adapter.discover_legacy(DiscoveryContext(str(root)))[0]["title"]
+            metadata = json.loads((target / "session.json").read_text())
+            metadata["title"] = "Renamed\n\tby  the person " + "x" * 200
+            (target / "session.json").write_text(json.dumps(metadata))
+            renamed = adapter.discover_legacy(DiscoveryContext(str(root)))[0]["title"]
+            metadata.pop("title")
+            (target / "session.json").write_text(json.dumps(metadata))
+            untitled = adapter.discover_legacy(DiscoveryContext(str(root)))[0]["title"]
+
+        self.assertEqual(first, "Fixture demo session")
+        self.assertTrue(renamed.startswith("Renamed by the person x"))
+        self.assertLessEqual(len(renamed), 90)
+        self.assertTrue(renamed.endswith("…"))
+        self.assertEqual(untitled, "Freehand session")
 
     def test_session_without_safe_identity_falls_back_to_folder_name(self):
         with tempfile.TemporaryDirectory() as tmp:

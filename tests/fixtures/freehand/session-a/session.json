@@ -3,5 +3,6 @@
  "cwd": "/fixture/projects/demo",
  "project": "/fixture/projects/demo",
  "created": "2026-12-01T09:00:00+0100",
- "interactive": true
+ "interactive": true,
+ "title": "Fixture demo session"
 }
