@@ -347,6 +347,40 @@ class PricingTests(unittest.TestCase):
                     1_000 * (price["input"] - price["cache_read"]) * multiplier / 1e6,
                 )
 
+    def test_cursor_long_context_surcharge_covers_gpt_6_2_and_6_3(self):
+        # The OpenAI pricing page lists 2x input and 1.5x output above 272K
+        # input tokens for GPT-6.2 and GPT-6.3. Cursor has no built-in GPT-6.x
+        # row, so a custom Cursor rate carries the surcharge; Codex stays flat.
+        rate = {"input": 8.0, "output": 40.0, "cache_write": 10.0, "cache_read": 0.4}
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "settings.json"
+            with mock.patch.object(meter, "TOKEN_METER_SETTINGS", str(path)):
+                for model in ("gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.2-sol"):
+                    meter.set_model_price("cursor", model, rate)
+                    for context, (inp_x, out_x) in (
+                            (272_000, (1.0, 1.0)), (272_001, (2.0, 1.5))):
+                        with self.subTest(model=model, context=context):
+                            usage = {
+                                "input_tokens": context - 1_000,
+                                "cache_read_input_tokens": 1_000,
+                                "output_tokens": 10_000,
+                            }
+                            cost = meter.cost_of(usage, model, "cursor")
+                            self.assertAlmostEqual(
+                                cost["input"], (context - 1_000) * 8.0 * inp_x / 1e6,
+                            )
+                            self.assertAlmostEqual(
+                                cost["cache_read"], 1_000 * 0.4 * inp_x / 1e6,
+                            )
+                            self.assertAlmostEqual(
+                                cost["output"], 10_000 * 40.0 * out_x / 1e6,
+                            )
+                            codex_price, _ = meter.price_for(model, "codex")
+                            codex = meter.cost_of(usage, model, "codex")
+                            self.assertAlmostEqual(
+                                codex["output"], 10_000 * codex_price["output"] / 1e6,
+                            )
+
     def test_custom_model_price_persists_and_drives_cost_calculation(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "settings.json"
