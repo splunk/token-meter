@@ -885,6 +885,9 @@ class FreehandRuntimeAdapter:
         ) if all_cost_available else None
         source = dict(source)
         source["context_latest"] = executions[-1]["context_tokens"] if executions else 0
+        # The shared cache-savings quote does not price the `freehand` runtime, so a
+        # computed saving would be a false zero; report savings as unavailable instead.
+        source["cache_savings_available"] = False
         state = compat["build_state"](
             source, tot, cost, total_tokens, total_cost, series, executions, trace,
             {"reasoning": reasoning_total, "output": tot["output"],

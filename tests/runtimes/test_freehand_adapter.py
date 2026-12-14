@@ -356,6 +356,10 @@ class FreehandRuntimeAdapterTests(unittest.TestCase):
 
         self.assertEqual(state["provider"], "freehand")
         self.assertEqual(state["primary_model"], "claude-opus-5-5")
+        # Cache reads are measured, but savings are unavailable rather than a false zero.
+        self.assertEqual(state["cache"]["read"], 900)
+        self.assertFalse(state["cache"]["savings_available"])
+        self.assertIsNone(state["cache"]["saved"])
         self.assertEqual(summary["provider"], "freehand")
         self.assertEqual(summary["tokens"], 1000 + 50 + 1500 + 80 + 200 + 20)
         self.assertEqual(summary["turns"], 3)
