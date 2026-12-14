@@ -11818,6 +11818,7 @@ def _read_api_filesystem_available(runtime):
         "pi": ((PI_AGENT_DIR, 0), (os.path.join(PI_AGENT_DIR, "sessions"), 3)),
         "agy": ((AGY_BRAIN_DIR, 3),),
         "grok": ((GROK_SESSIONS_DIR, 2),),
+        "freehand": ((FREEHAND_SESSIONS, 2),),
     }
     return _read_api_runtime.filesystem_available(runtime, scopes)
 
