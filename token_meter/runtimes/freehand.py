@@ -587,8 +587,10 @@ class FreehandRuntimeAdapter:
         """Return ``(breakdown, cost_available, basis)`` for one model call.
 
         Token Meter's catalog prices Anthropic and OpenAI models (with
-        discounts).  Otherwise Freehand's own per-call estimate is used as a
-        labeled estimate.  Without either, cost is unavailable.
+        discounts).  Otherwise Freehand's own per-call estimate is used, as a
+        labeled and undiscounted estimate.  Freehand records ``null`` rather
+        than ``0`` when it cannot price a call, so a recorded ``0`` is a real
+        zero.  Without either, cost is unavailable.
         """
         empty = {"input": 0.0, "cache_write": 0.0, "cache_read": 0.0, "output": 0.0}
         if not execution["available"]:

@@ -246,6 +246,24 @@ class FreehandRuntimeAdapterTests(unittest.TestCase):
         self.assertEqual(session.usage.output_tokens.value, 20)
         self.assertFalse(row["availability"]["cost"])
 
+    def test_recorded_zero_cost_is_a_real_zero(self):
+        # Freehand writes null, not 0, when it cannot price a call; 0 comes from real pricing.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            target = self.install_fixture(root)
+            (target / "log" / "journal.jsonl").write_text(json.dumps({
+                "ts": 1796112105.0, "turn": 1, "kind": "model_call", "model": "local-model-1",
+                "input_tokens": 200, "cached_tokens": 0, "cache_write_tokens": 0,
+                "output_tokens": 20, "reasoning_tokens": 0, "cost_usd": 0.0, "latency_s": 2.0,
+            }) + "\n")
+            adapter = self.adapter(root)
+            session = adapter.load(adapter.discover(DiscoveryContext(str(root)))[0], DetailLevel.SUMMARY)
+            row = adapter.summarize_legacy(adapter.discover_legacy(DiscoveryContext(str(root)))[0])
+
+        self.assertEqual(session.usage.cost_usd.basis, EvidenceBasis.ESTIMATED)
+        self.assertEqual(session.usage.cost_usd.value, 0)
+        self.assertTrue(row["availability"]["cost"])
+
     def test_corrupt_partial_journal_fails_bounded_without_measured_zero(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

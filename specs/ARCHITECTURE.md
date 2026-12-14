@@ -260,13 +260,18 @@ Discounts (`token_meter/models/discounts.py`, persisted as `cost_discounts` in
 - **List-price estimates only.** Discounted figures are Token Meter catalog
   costs, cache savings, Kiro estimates, Pi `usage.cost`, OpenCode
   vendor-provider costs, and Hermes `estimated_cost_usd`. Billed amounts (Hermes
-  `actual_cost_usd`) are never discounted.
+  `actual_cost_usd`) are never discounted. Freehand's own recorded `cost_usd`,
+  used only for a model the catalog cannot price, is passed through
+  undiscounted. Freehand writes `null` rather than `0` for a call it cannot
+  price, so a recorded `0` is a real zero.
 - **The price list follows the quote actually used.** Cursor and Kiro sessions
   resolve only to their own lists. OpenCode gateway providers resolve to
   `opencode`. Vendors outside the five lists are not discountable.
 - **Channel resolution is adapter-supplied and content-free:**
-  - Pi `provider`, OpenCode `providerID`, Hermes `billing_provider`, and Codex
-    `model_provider` map to a channel; unrecognised names map to `other`.
+  - Pi `provider`, OpenCode `providerID`, Hermes `billing_provider`, Codex
+    `model_provider`, and the Freehand session config `provider` map to a
+    channel; unrecognised names map to `other`. A Bedrock-style Freehand
+    request model ID (`us.anthropic.…`) means `bedrock`.
   - Claude Code and Desktop infer it per session from the first recognisable
     request-ID shape: `req_vrtx_…` means `vertex`, other `req_…` IDs mean
     `direct`, and a UUID means `bedrock`. A
