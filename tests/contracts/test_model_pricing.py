@@ -110,6 +110,18 @@ class ModelPricingBoundaryTests(unittest.TestCase):
             with self.subTest(model_id=model_id):
                 self.assertIsNone(model_tier(model_id))
 
+    def test_gpt_6_3_astra_uses_published_openai_rates_and_tier(self):
+        # developers.openai.com/api/docs/pricing, read 2026-12-14.
+        quote = quote_for(PriceQuery(ModelRef("openai", "gpt-6.3-astra")))
+
+        self.assertTrue(quote.available)
+        self.assertEqual(quote.input_per_million, 8.0)
+        self.assertEqual(quote.output_per_million, 40.0)
+        self.assertEqual(quote.cache_write_per_million, 10.0)
+        self.assertEqual(quote.cache_read_per_million, 0.40)
+        self.assertEqual(quote.matched_rule, "gpt-6.3-astra")
+        self.assertEqual(model_tier("gpt-6.3-astra"), "frontier")
+
     def test_unknown_provider_is_explicitly_unavailable_without_cross_fallback(self):
         unknown_provider = quote_for(PriceQuery(ModelRef("unknown", "gpt-5.6")))
         wrong_provider = quote_for(PriceQuery(ModelRef("anthropic", "gpt-5.6")))
