@@ -735,6 +735,19 @@ class FreehandRuntimeAdapter:
     def _channel(self, source, execution):
         return self._call_channel(str(source.get("billing_channel") or "unknown"), execution)
 
+    @staticmethod
+    def _wait_sample(item):
+        """One measured model-call wait; bounded by ``MAX_EXECUTIONS`` per session."""
+        return {
+            "provider": "freehand", "model": item["model"],
+            "day": time.strftime("%Y-%m-%d", time.localtime(item["end"])),
+            "ts": item["end"], "start_ts": item["start"],
+            "duration_s": item["latency_s"], "tool_calls": len(item["tools"]),
+            "output_tokens": item["output_tokens"],
+            "context_tokens": item["context_tokens"], "model_calls": 1,
+            "timing_basis": "measured",
+        }
+
     def _context(self, source, tokens):
         window = _count(source.get("context_window"), MAX_CONTEXT_WINDOW) or 0
         pct = (tokens / window) if window else None
@@ -845,15 +858,7 @@ class FreehandRuntimeAdapter:
             model_tok[model] += total_tokens
             model_cost[model] += execution_cost
             if item["latency_s"]:
-                wait_samples.append({
-                    "provider": "freehand", "model": model,
-                    "day": time.strftime("%Y-%m-%d", time.localtime(item["end"])),
-                    "ts": item["end"], "start_ts": item["start"],
-                    "duration_s": item["latency_s"], "tool_calls": len(tools),
-                    "output_tokens": item["output_tokens"],
-                    "context_tokens": item["context_tokens"], "model_calls": 1,
-                    "timing_basis": "measured",
-                })
+                wait_samples.append(self._wait_sample(item))
         if not complete:
             # A bounded prefix is not the session: publish no totals rather than a short count.
             all_cost_available = False
@@ -996,7 +1001,9 @@ class FreehandRuntimeAdapter:
             source, source.get("title"), total_cost, input_tokens + output_tokens,
             len(rows), models, first_ts, last_ts, model_cost, model_tok, day_cost,
             True, {"duration_s": active, "available": bool(intervals), "basis": "measured"},
-            input_tokens, output_tokens, model_stats, list(model_daily.values()), [], [],
+            input_tokens, output_tokens, model_stats, list(model_daily.values()), [],
+            [self._wait_sample(item) for item in rows if item["latency_s"] and item["end"]]
+            if complete else [],
             availability, discount_usd=total_discount, cache_request=cache_tracker.facts(),
         )
         row["primary_model"] = max(model_tok, key=model_tok.get) if model_tok else source.get("model")

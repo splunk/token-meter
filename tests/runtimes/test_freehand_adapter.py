@@ -303,6 +303,7 @@ class FreehandRuntimeAdapterTests(unittest.TestCase):
             self.assertFalse(state["availability"][key], key)
         self.assertEqual((row["cost"], row["tokens"]), (0, 0))
         self.assertEqual(row["model_stats"], [])
+        self.assertEqual(row["_wait_samples"], [])
         self.assertEqual(state["total_cost"], 0)
         # Bounded detail stays visible for the calls that were read.
         self.assertTrue(state["executions"])
@@ -371,6 +372,11 @@ class FreehandRuntimeAdapterTests(unittest.TestCase):
         self.assertEqual(stats["claude-opus-5-5"]["cache_write_tokens"], 1400)
         self.assertEqual(stats["claude-opus-5-5"]["cache_read_tokens"], 900)
         self.assertIn("mystery-model-1", stats)
+        # Measured request latency reaches Models and Daily wait time.
+        self.assertEqual([sample["duration_s"] for sample in summary["_wait_samples"]], [4.0, 3.5, 2.0])
+        self.assertEqual({sample["model"] for sample in summary["_wait_samples"]},
+                         {"claude-opus-5-5", "mystery-model-1"})
+        self.assertTrue(all(sample["day"] for sample in summary["_wait_samples"]))
         # The latest request's model has no documented cache window.
         self.assertIsNone(summary["_cache_window"])
         self.assert_private_free({"state": state, "summary": summary})
