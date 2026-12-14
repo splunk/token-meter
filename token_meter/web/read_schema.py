@@ -280,6 +280,7 @@ _BUDGET_BODY = {
         "expected_revision": {"type": "string"},
         "allocations": {"type": "object", "propertyNames": {"enum": [
             "claude", "codex", "cursor", "opencode", "kiro", "pi", "hermes", "agy", "grok",
+            "freehand",
         ]}, "additionalProperties": {"type": "number", "minimum": 0, "maximum": 100000000}},
         "thresholds": {"type": "array", "minItems": 1, "maxItems": 10,
                        "items": {"type": "integer", "minimum": 1, "maximum": 100},

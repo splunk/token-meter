@@ -6717,7 +6717,8 @@
                   "pi",
                   "hermes",
                   "agy",
-                  "grok"
+                  "grok",
+                  "freehand"
                 ]
               },
               "type": "object"
