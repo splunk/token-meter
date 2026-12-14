@@ -326,7 +326,11 @@ def _read_journal(path, skill_names=None):
 
 
 def _executions(rows):
-    """Fold journal facts into one execution per model call; tools follow their call."""
+    """Fold journal facts into one execution per model call; tools follow their call.
+
+    Returns ``(executions, truncated)``; ``truncated`` is true when model calls
+    beyond ``MAX_EXECUTIONS`` were not kept.
+    """
     executions = []
     current = None
     turn_starts = {}
@@ -338,7 +342,7 @@ def _executions(rows):
             continue
         if kind == "model_call":
             if len(executions) >= MAX_EXECUTIONS:
-                break
+                return executions, True
             input_total = row["input_tokens"]
             cached = row["cached_tokens"] or 0
             written = row["cache_write_tokens"] or 0
@@ -409,7 +413,7 @@ def _executions(rows):
             match["error"] = row["error"]
             match["duration_s"] = max(0.0, row["duration_s"] or 0.0)
             match["end"] = row["ts"]
-    return executions
+    return executions, False
 
 
 class FreehandRuntimeAdapter:
@@ -534,11 +538,15 @@ class FreehandRuntimeAdapter:
         rows, corrupt, available, truncated = _read_journal(
             path, self.compatibility.get("skill_names_from_value"),
         )
-        executions = _executions(rows)
+        executions, more = _executions(rows)
+        truncated = truncated or more
+        unmeasured = sum(1 for item in executions if not item["available"])
         parsed = {
             "executions": tuple(executions), "corrupt": corrupt,
             "available": available, "recognized": bool(executions),
-            "truncated": truncated or len(executions) >= MAX_EXECUTIONS,
+            "truncated": truncated, "unmeasured": unmeasured,
+            # Session totals are published only when every model call was read and measured.
+            "complete": available and not truncated and not unmeasured,
         }
         self._parsed_cache[path] = (signature, parsed)
         if len(self._parsed_cache) > 64:
@@ -636,11 +644,11 @@ class FreehandRuntimeAdapter:
             raise ValueError("source belongs to another runtime")
         parsed = self._parsed(source.locator.value)
         executions = [item for item in parsed["executions"] if item["available"]]
-        available = bool(parsed["available"] and executions)
+        available = bool(parsed["complete"] and executions)
         metadata = self._metadata(os.path.dirname(os.path.dirname(source.locator.value)))
         configured = billing_channel(metadata["config_provider"], metadata["config_model"])
         costs = [self._price(item, self._call_channel(configured, item)) for item in executions]
-        cost_available = bool(costs) and all(item[1] for item in costs)
+        cost_available = available and all(item[1] for item in costs)
         intervals = self._intervals(executions)
         duration = merge_execution_intervals(intervals)
         tools = tuple(
@@ -654,10 +662,13 @@ class FreehandRuntimeAdapter:
             warning_codes.append("usage_unavailable")
         if parsed["truncated"]:
             warning_codes.append("history_truncated")
+        if parsed["unmeasured"]:
+            warning_codes.append("unmeasured_calls")
         messages = {
             "corrupt_rows": "Malformed Freehand journal rows were ignored.",
-            "usage_unavailable": "Freehand token evidence was unavailable.",
-            "history_truncated": "Detailed Freehand history was bounded.",
+            "usage_unavailable": "Freehand token evidence was unavailable or partial.",
+            "history_truncated": "Freehand history exceeded the read limit.",
+            "unmeasured_calls": "Some Freehand model calls had no token counts.",
         }
         started = min((item["start"] for item in executions if item["start"]), default=0)
         ended = max((item["end"] for item in executions if item["end"]), default=0)
@@ -711,8 +722,10 @@ class FreehandRuntimeAdapter:
         return self.compatibility
 
     def _legacy_executions(self, source):
+        """Measured calls plus whether they are the whole session (not a bounded prefix)."""
         parsed = self._parsed(source.get("path") or "")
-        return [item for item in parsed["executions"] if item["available"]]
+        rows = [item for item in parsed["executions"] if item["available"]]
+        return rows, parsed["complete"]
 
     @staticmethod
     def _call_channel(configured, execution):
@@ -729,7 +742,7 @@ class FreehandRuntimeAdapter:
 
     def recompute_legacy(self, source):
         compat = self._require_compatibility()
-        rows = self._legacy_executions(source)
+        rows, complete = self._legacy_executions(source)
         if not rows:
             return None
         tot = {"input": 0, "cache_write": 0, "cache_read": 0, "output": 0}
@@ -841,6 +854,13 @@ class FreehandRuntimeAdapter:
                     "context_tokens": item["context_tokens"], "model_calls": 1,
                     "timing_basis": "measured",
                 })
+        if not complete:
+            # A bounded prefix is not the session: publish no totals rather than a short count.
+            all_cost_available = False
+            tot = {key: 0 for key in tot}
+            cost = {key: 0.0 for key in cost}
+            reasoning_total = 0
+            model_tok, model_cost = defaultdict(int), defaultdict(float)
         total_tokens = sum(tot.values())
         total_cost = sum(cost.values())
         tool_data = compat["tool_summary"](executions)
@@ -853,6 +873,7 @@ class FreehandRuntimeAdapter:
         active = merge_execution_intervals(intervals)
         availability = compat["metric_availability"](
             "freehand", cost=all_cost_available, throughput=False,
+            tokens=complete, input_tokens=complete, output_tokens=complete, cache=complete,
             context=bool(_count(source.get("context_window"), MAX_CONTEXT_WINDOW)),
             timing=bool(intervals),
             tool_results=any(tool.get("result_available")
@@ -872,7 +893,9 @@ class FreehandRuntimeAdapter:
             max((item["end"] for item in rows if item["end"]), default=0),
             0, biggest, 0, True, primary_model,
             "Freehand-measured tokens; Token Meter list-price estimate when the model is "
-            "priced, otherwise Freehand's own recorded estimate.",
+            "priced, otherwise Freehand's own recorded estimate." if complete else
+            "This Freehand journal exceeded the read limit or has unmeasured calls, so "
+            "session totals are unavailable.",
             {"duration_s": active, "available": bool(intervals),
              "reported_executions": len(executions), "observed_executions": len(intervals),
              "execution_count": len(executions), "basis": "measured"},
@@ -885,7 +908,7 @@ class FreehandRuntimeAdapter:
     def summarize_legacy(self, source, unused=None):
         del unused
         compat = self._require_compatibility()
-        rows = self._legacy_executions(source)
+        rows, complete = self._legacy_executions(source)
         model_cost = defaultdict(float)
         model_tok = defaultdict(int)
         model_stats = {}
@@ -896,7 +919,7 @@ class FreehandRuntimeAdapter:
         total_discount = 0.0
         input_tokens = 0
         output_tokens = 0
-        all_cost_available = bool(rows)
+        all_cost_available = bool(rows) and complete
         intervals = self._intervals(rows)
         models = set()
         cache_tracker = None
@@ -920,24 +943,25 @@ class FreehandRuntimeAdapter:
             discount = float(getattr(breakdown, "discount_usd", 0.0) or 0.0)
             all_cost_available = all_cost_available and cost_available
             prompt = item["fresh_input"] + item["cache_read"] + item["cache_write"]
-            input_tokens += prompt
-            output_tokens += item["output_tokens"]
-            total_cost += value
-            total_discount += discount
-            model_cost[item["model"]] += value
-            model_tok[item["model"]] += prompt + item["output_tokens"]
             models.add(item["model"])
-            compat["add_model_summary"](
-                model_stats, item["model"], usage, value,
-                cost_available=cost_available, discount=discount,
-            )
-            compat["add_model_daily"](
-                model_daily, item["model"], usage, value, item["end"] or item["start"],
-                cost_available=cost_available, discount=discount,
-            )
-            stamp = item["end"] or item["start"]
-            if stamp:
-                day_cost[time.strftime("%Y-%m-%d", time.localtime(stamp))] += value
+            if complete:
+                input_tokens += prompt
+                output_tokens += item["output_tokens"]
+                total_cost += value
+                total_discount += discount
+                model_cost[item["model"]] += value
+                model_tok[item["model"]] += prompt + item["output_tokens"]
+                compat["add_model_summary"](
+                    model_stats, item["model"], usage, value,
+                    cost_available=cost_available, discount=discount,
+                )
+                compat["add_model_daily"](
+                    model_daily, item["model"], usage, value, item["end"] or item["start"],
+                    cost_available=cost_available, discount=discount,
+                )
+                stamp = item["end"] or item["start"]
+                if stamp:
+                    day_cost[time.strftime("%Y-%m-%d", time.localtime(stamp))] += value
             for tool in item["tools"]:
                 tool_calls.append({
                     "name": tool["name"], "display": tool["display"],
@@ -950,8 +974,9 @@ class FreehandRuntimeAdapter:
             cache_tracker = CacheRequestTracker()
         window = _count(source.get("context_window"), MAX_CONTEXT_WINDOW)
         availability = compat["metric_availability"](
-            "freehand", cost=all_cost_available, tokens=bool(rows),
-            input_tokens=bool(rows), output_tokens=bool(rows), cache=bool(rows),
+            "freehand", cost=all_cost_available, tokens=bool(rows) and complete,
+            input_tokens=bool(rows) and complete, output_tokens=bool(rows) and complete,
+            cache=bool(rows) and complete,
             throughput=False, context=bool(window and rows), timing=bool(intervals),
             tool_results=any(tool["result_available"] for item in rows for tool in item["tools"]),
         )

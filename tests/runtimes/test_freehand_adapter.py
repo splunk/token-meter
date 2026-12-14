@@ -288,6 +288,44 @@ class FreehandRuntimeAdapterTests(unittest.TestCase):
         self.assertEqual(session.usage.output_tokens.value, 50 + 80 + 20)
         self.assertEqual(row["tokens"], 1000 + 50 + 1500 + 80 + 200 + 20)
 
+    def assert_totals_unavailable(self, root, warning):
+        adapter = self.adapter(root)
+        native = adapter.load(adapter.discover(DiscoveryContext(str(root)))[0], DetailLevel.SUMMARY)
+        legacy = adapter.discover_legacy(DiscoveryContext(str(root)))[0]
+        state = adapter.recompute_legacy(legacy)
+        row = adapter.summarize_legacy(legacy)
+
+        self.assertIn(warning, {item.code for item in native.warnings})
+        for value in (native.usage.input_tokens, native.usage.output_tokens, native.usage.cost_usd):
+            self.assertEqual(value.basis, EvidenceBasis.UNAVAILABLE)
+        for key in ("cost", "tokens", "input_tokens", "output_tokens", "cache"):
+            self.assertFalse(row["availability"][key], key)
+            self.assertFalse(state["availability"][key], key)
+        self.assertEqual((row["cost"], row["tokens"]), (0, 0))
+        self.assertEqual(row["model_stats"], [])
+        self.assertEqual(state["total_cost"], 0)
+        # Bounded detail stays visible for the calls that were read.
+        self.assertTrue(state["executions"])
+
+    def test_history_beyond_the_call_limit_publishes_no_partial_total(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.install_fixture(root)
+            with mock.patch("token_meter.runtimes.freehand.MAX_EXECUTIONS", 2):
+                self.assert_totals_unavailable(root, "history_truncated")
+
+    def test_call_without_token_counts_makes_totals_unavailable(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            target = self.install_fixture(root)
+            journal = target / "log" / "journal.jsonl"
+            with journal.open("a") as handle:
+                handle.write(json.dumps({
+                    "ts": 1796112200.0, "turn": 3, "kind": "model_call",
+                    "model": "claude-opus-5-5", "cost_usd": None,
+                }) + "\n")
+            self.assert_totals_unavailable(root, "unmeasured_calls")
+
     def test_mcp_trace_views_are_structural_and_content_free(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
