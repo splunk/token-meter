@@ -429,10 +429,17 @@ class FreehandRuntimeAdapterTests(unittest.TestCase):
         ]
         (target / "log" / "journal.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows))
 
+    @staticmethod
+    def configure_mcp_servers(root, *names):
+        (root / "config.json").write_text(json.dumps({"mcp_servers": {
+            name: {"command": "PRIVATE_COMMAND"} for name in names
+        }}))
+
     def test_mcp_calls_and_skill_loads_are_recognized_by_name_only(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             target = self.install_fixture(root)
+            self.configure_mcp_servers(root, "github")
             self.write_capability_journal(target)
             adapter = self.adapter(root)
             legacy = adapter.discover_legacy(DiscoveryContext(str(root)))[0]
@@ -457,6 +464,33 @@ class FreehandRuntimeAdapterTests(unittest.TestCase):
         self.assertEqual(capabilities["mcp_servers"]["used"], 1)
         self.assert_private_free({"state": state, "row": row, "native": repr(native)})
         self.assertNotIn("PRIVATE_MCP_ARG", json.dumps({"state": state, "row": row}, default=repr))
+
+    def test_mcp_call_counts_only_for_a_configured_server(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            target = self.install_fixture(root)
+            self.configure_mcp_servers(root, "github")
+            commands = ["freehand mcp call srv sk_live_PRIVATE", "freehand mcp call github get_pr"]
+            rows = [{"ts": 1796112004.0, "turn": 1, "kind": "model_call", "model": "claude-opus-5-5",
+                     "input_tokens": 10, "output_tokens": 5}]
+            rows += [{"ts": 1796112005.0, "turn": 1, "kind": "tool_call", "tool": "bash",
+                      "args": json.dumps({"command": command})} for command in commands]
+            (target / "log" / "journal.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows))
+            adapter = self.adapter(root)
+            legacy = adapter.discover_legacy(DiscoveryContext(str(root)))[0]
+            before = adapter.current_revision(legacy)
+            names = [tool["name"] for tool in adapter.recompute_legacy(legacy)["executions"][0]["tools"]]
+            row = adapter.summarize_legacy(legacy)
+            self.configure_mcp_servers(root, "github", "srv")
+            os.utime(root / "config.json", ns=(1, 1))
+            after = adapter.current_revision(legacy)
+            refreshed = [tool["name"] for tool in adapter.recompute_legacy(legacy)["executions"][0]["tools"]]
+
+        self.assertEqual(names, ["bash", "mcp__github__get_pr"])
+        self.assertNotIn("sk_live_PRIVATE", json.dumps(row, default=repr))
+        # Configuring the server is a new revision, and its calls then count.
+        self.assertNotEqual(before, after)
+        self.assertEqual(refreshed, ["mcp__srv__sk_live_PRIVATE", "mcp__github__get_pr"])
 
     def test_only_an_invoked_mcp_call_counts(self):
         from token_meter.runtimes.freehand import _mcp_call

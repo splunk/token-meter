@@ -245,22 +245,28 @@ def configured_capabilities(freehand_home, project=""):
             name = os.path.basename(os.path.dirname(path))
             if _SAFE_ID_RE.fullmatch(name):
                 skills.add(name)
-    servers = set()
-    config = _read_json(os.path.join(home, "config.json"))
-    found = config.get("mcp_servers")
-    if isinstance(found, dict):
-        servers = {
-            str(name) for name, spec in list(found.items())[:256]
-            if isinstance(spec, dict) and _SAFE_ID_RE.fullmatch(str(name))
-        }
-    return skills, servers
+    return skills, configured_mcp_servers(home)
 
 
-def _read_journal(path, skill_names=None):
+def configured_mcp_servers(freehand_home):
+    """The keys of ``mcp_servers`` in ``<home>/config.json``; definitions are never read."""
+    home = os.path.abspath(os.path.expanduser(str(freehand_home or "~/.freehand")))
+    found = _read_json(os.path.join(home, "config.json")).get("mcp_servers")
+    if not isinstance(found, dict):
+        return frozenset()
+    return frozenset(
+        str(name) for name, spec in list(found.items())[:256]
+        if isinstance(spec, dict) and _SAFE_ID_RE.fullmatch(str(name))
+    )
+
+
+def _read_journal(path, skill_names=None, mcp_servers=()):
     """Yield only allowlisted, content-free facts from a Freehand journal.
 
     Returns ``(rows, corrupt, available, truncated)``.  Private ``text``,
-    ``args``, ``output``, and ``request`` values are never copied.
+    ``args``, ``output``, and ``request`` values are never copied.  An MCP
+    call is kept only when its server is one of ``mcp_servers``, so free-form
+    command text can never become a published tool name.
     """
     rows = []
     corrupt = 0
@@ -303,7 +309,8 @@ def _read_journal(path, skill_names=None):
                 elif kind == "tool_call":
                     row["tool"] = _tool_name(raw.get("tool"))
                     command = _command_text(raw.get("args"))
-                    row["mcp"] = _mcp_call(command)
+                    call = _mcp_call(command)
+                    row["mcp"] = call if call and call[0] in mcp_servers else None
                     run = _HEREDOC_RE.sub("<<heredoc", command)
                     found = skill_names(run) if run and callable(skill_names) else ()
                     row["skills"] = [str(name)[:64] for name in found][:MAX_SKILLS_PER_CALL]
@@ -436,6 +443,9 @@ class FreehandRuntimeAdapter:
         self.path_cache = path_cache
         self._metadata_cache = {}
         self._parsed_cache = {}
+        # Freehand's home holds `sessions/` and the `config.json` naming its MCP servers.
+        self._home_config = str(self.sessions_root.parent / "config.json")
+        self._servers_cache = None
 
     # Discovery -------------------------------------------------------------
 
@@ -488,7 +498,8 @@ class FreehandRuntimeAdapter:
                 "runtime": "Freehand", "id": metadata["id"],
                 "session": os.path.basename(session_dir), "path": path,
                 "project": self.project_resolver(metadata["project"]) if metadata["project"] else "",
-                "mtime": activity, "signature_mtime": max(activity, _mtime(config_path)),
+                "mtime": activity,
+                "signature_mtime": max(activity, _mtime(config_path), _mtime(self._home_config)),
                 "request_revision": "|".join(self._revision(path).parts),
                 "title": metadata["title"] or FALLBACK_TITLE, "model": model.model_id, "model_provider": model.provider_id,
                 "billing_channel": billing_channel(
@@ -522,6 +533,7 @@ class FreehandRuntimeAdapter:
         config_path = os.path.join(os.path.dirname(os.path.dirname(str(path))), "config.json")
         return SourceRevision((
             "freehand-journal", *_file_signature(path), *_file_signature(config_path),
+            *_file_signature(self._home_config),
         ))
 
     def current_revision(self, source):
@@ -530,13 +542,20 @@ class FreehandRuntimeAdapter:
 
     # Parsing and pricing ---------------------------------------------------
 
+    def _mcp_servers(self):
+        signature = _file_signature(self._home_config)
+        if self._servers_cache is None or self._servers_cache[0] != signature:
+            self._servers_cache = (signature, configured_mcp_servers(self.sessions_root.parent))
+        return self._servers_cache[1]
+
     def _parsed(self, path):
-        signature = _file_signature(path)
+        servers = self._mcp_servers()
+        signature = (_file_signature(path), servers)
         cached = self._parsed_cache.get(path)
         if cached and cached[0] == signature:
             return cached[1]
         rows, corrupt, available, truncated = _read_journal(
-            path, self.compatibility.get("skill_names_from_value"),
+            path, self.compatibility.get("skill_names_from_value"), servers,
         )
         executions, more = _executions(rows)
         truncated = truncated or more
