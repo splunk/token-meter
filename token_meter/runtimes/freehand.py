@@ -177,12 +177,14 @@ def model_ref_for(value):
     return ModelRef(provider_id, model_id)
 
 
+def _is_bedrock_model(request_model):
+    raw = str(request_model or "").strip().lower()
+    return raw.startswith(_CHANNEL_PREFIXES) and ".anthropic." in "." + raw
+
+
 def billing_channel(provider, request_model):
     """Bedrock-style ids (``us.anthropic.…``) are Bedrock; otherwise the provider decides."""
-    raw = str(request_model or "").strip().lower()
-    if raw.startswith(_CHANNEL_PREFIXES) and ".anthropic." in "." + raw:
-        return "bedrock"
-    return channel_from_provider_name(provider)
+    return "bedrock" if _is_bedrock_model(request_model) else channel_from_provider_name(provider)
 
 
 def _tool_name(value):
@@ -635,8 +637,9 @@ class FreehandRuntimeAdapter:
         parsed = self._parsed(source.locator.value)
         executions = [item for item in parsed["executions"] if item["available"]]
         available = bool(parsed["available"] and executions)
-        channel = billing_channel("", executions[0]["request_model"]) if executions else "unknown"
-        costs = [self._price(item, channel) for item in executions]
+        metadata = self._metadata(os.path.dirname(os.path.dirname(source.locator.value)))
+        configured = billing_channel(metadata["config_provider"], metadata["config_model"])
+        costs = [self._price(item, self._call_channel(configured, item)) for item in executions]
         cost_available = bool(costs) and all(item[1] for item in costs)
         intervals = self._intervals(executions)
         duration = merge_execution_intervals(intervals)
@@ -711,9 +714,13 @@ class FreehandRuntimeAdapter:
         parsed = self._parsed(source.get("path") or "")
         return [item for item in parsed["executions"] if item["available"]]
 
+    @staticmethod
+    def _call_channel(configured, execution):
+        """A Bedrock-style request id is Bedrock; any other call bills through the configured provider."""
+        return "bedrock" if _is_bedrock_model(execution["request_model"]) else configured
+
     def _channel(self, source, execution):
-        return billing_channel("", execution["request_model"]) if execution["request_model"] \
-            else str(source.get("billing_channel") or "unknown")
+        return self._call_channel(str(source.get("billing_channel") or "unknown"), execution)
 
     def _context(self, source, tokens):
         window = _count(source.get("context_window"), MAX_CONTEXT_WINDOW) or 0

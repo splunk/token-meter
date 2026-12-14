@@ -191,6 +191,42 @@ class FreehandRuntimeAdapterTests(unittest.TestCase):
         self.assertTrue(state["availability"]["cost"])
         self.assertFalse(state["token_estimate"])
 
+    def install_direct_fixture(self, root):
+        """The fixture session, billed straight through Anthropic with plain model ids."""
+        target = self.install_fixture(root)
+        for name in ("config.json", "log/journal.jsonl"):
+            path = target / name
+            path.write_text(path.read_text().replace("us.anthropic.claude-opus-5-5", "claude-opus-5-5"))
+        return target
+
+    def priced_through_adapter(self, root, settings, rules):
+        settings.write_text(json.dumps({"cost_discounts": {"version": 1, "rules": rules}}))
+        meter._reset_cost_discount_cache()
+        adapter = self.adapter(root)
+        native = adapter.load(adapter.discover(DiscoveryContext(str(root)))[0], DetailLevel.SUMMARY)
+        legacy = adapter.discover_legacy(DiscoveryContext(str(root)))[0]
+        state = adapter.recompute_legacy(legacy)
+        return native.usage.cost_usd.value, state["executions"][0]["cost"], legacy["billing_channel"]
+
+    def test_plain_model_ids_bill_through_the_configured_direct_channel(self):
+        rule = {"id": "d_direct10", "price_list": "anthropic", "channel": "direct",
+                "percent": 10, "start": None, "end": None}
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.install_direct_fixture(root)
+            settings = root / "settings.json"
+            meter._reset_cost_discount_cache()
+            self.addCleanup(meter._reset_cost_discount_cache)
+            with mock.patch.object(meter, "TOKEN_METER_SETTINGS", str(settings)):
+                list_native, list_call, channel = self.priced_through_adapter(root, settings, [])
+                native, call, _ = self.priced_through_adapter(root, settings, [rule])
+
+        self.assertEqual(channel, "direct")
+        self.assertGreater(list_call, 0)
+        self.assertAlmostEqual(call, list_call * 0.9)
+        # The unpriced mystery-model call keeps its recorded cost undiscounted.
+        self.assertAlmostEqual(list_native - native, (list_native - 0.005) * 0.1)
+
     def test_unpriced_call_without_recorded_cost_is_unavailable_not_zero(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
