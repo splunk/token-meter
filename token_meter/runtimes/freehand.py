@@ -131,7 +131,7 @@ def _read_json(path):
             return {}
         with open(path, encoding="utf-8") as handle:
             value = json.load(handle)
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return {}
     return value if isinstance(value, dict) else {}
 
@@ -211,7 +211,7 @@ def _command_text(args):
     if isinstance(args, str):
         try:
             args = json.loads(args)
-        except ValueError:
+        except (ValueError, RecursionError):
             return ""
     command = args.get("command") if isinstance(args, dict) else None
     return command[:MAX_COMMAND_CHARS] if isinstance(command, str) else ""
@@ -273,7 +273,7 @@ def _read_journal(path, skill_names=None):
                     continue
                 try:
                     raw = json.loads(line)
-                except ValueError:
+                except (ValueError, RecursionError):
                     corrupt += 1
                     continue
                 if not isinstance(raw, dict):

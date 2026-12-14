@@ -231,6 +231,27 @@ class FreehandRuntimeAdapterTests(unittest.TestCase):
         self.assertIn("usage_unavailable", codes)
         self.assertIsNone(state)
 
+    def test_deeply_nested_json_is_corrupt_input_not_a_crash(self):
+        nested = "[" * 200_000 + "]" * 200_000
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            target = self.install_fixture(root)
+            (target / "session.json").write_text(nested)
+            journal = target / "log" / "journal.jsonl"
+            journal.write_text(nested + "\n" + journal.read_text())
+            adapter = self.adapter(root)
+            native = adapter.discover(DiscoveryContext(str(root)))
+            legacy = adapter.discover_legacy(DiscoveryContext(str(root)))
+            session = adapter.load(native[0], DetailLevel.SUMMARY)
+            row = adapter.summarize_legacy(legacy[0])
+
+        self.assertEqual(len(native), 1)
+        self.assertEqual(len(legacy), 1)
+        self.assertEqual(legacy[0]["title"], "Freehand session")
+        self.assertIn("corrupt_rows", {warning.code for warning in session.warnings})
+        self.assertEqual(session.usage.output_tokens.value, 50 + 80 + 20)
+        self.assertEqual(row["tokens"], 1000 + 50 + 1500 + 80 + 200 + 20)
+
     def test_mcp_trace_views_are_structural_and_content_free(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
