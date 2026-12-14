@@ -492,6 +492,25 @@ class FreehandRuntimeAdapterTests(unittest.TestCase):
         self.assertNotEqual(before, after)
         self.assertEqual(refreshed, ["mcp__srv__sk_live_PRIVATE", "mcp__github__get_pr"])
 
+    def test_tool_limit_spans_the_whole_session(self):
+        from token_meter.runtimes.freehand import _executions
+        call = {"kind": "model_call", "ts": 1.0, "turn": 1, "model": "m", "request_model": "",
+                "input_tokens": 1, "cached_tokens": 0, "cache_write_tokens": 0,
+                "output_tokens": 1, "reasoning_tokens": 0, "cost_usd": None,
+                "latency_s": 0, "compaction": False}
+        tool = {"kind": "tool_call", "ts": 1.0, "turn": 1, "tool": "bash", "mcp": None, "skills": []}
+        with mock.patch("token_meter.runtimes.freehand.MAX_TOOLS", 3):
+            executions, truncated = _executions([call, tool, tool, call, tool, tool])
+        self.assertEqual([len(item["tools"]) for item in executions], [2, 1])
+        self.assertFalse(truncated)
+
+    def test_mcp_recognition_stays_correct_on_separator_dense_commands(self):
+        from token_meter.runtimes.freehand import MAX_COMMAND_CHARS, _mcp_call
+        dense = (";freehand" * 2000)[:MAX_COMMAND_CHARS - 40]
+        self.assertIsNone(_mcp_call(dense))
+        self.assertEqual(_mcp_call(dense + ";freehand mcp call github get_pr"), ("github", "get_pr"))
+        self.assertIsNone(_mcp_call("|A=" * 5000))
+
     def test_only_an_invoked_mcp_call_counts(self):
         from token_meter.runtimes.freehand import _mcp_call
         self.assertEqual(_mcp_call("freehand mcp call github get_pr '{}'"), ("github", "get_pr"))

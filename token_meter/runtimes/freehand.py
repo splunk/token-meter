@@ -65,9 +65,12 @@ _VENDOR_PREFIX_RE = re.compile(r"^[a-z]+(?:-[a-z]+)?\.(?=[a-z])")
 _VERSION_SUFFIX_RE = re.compile(r"(?:-v\d+(?::\d+)?|:\d+)$")
 _RECOGNIZED_KINDS = frozenset(("user", "model_call", "tool_call", "tool_result"))
 # Only an invocation counts: at the start of the command or after a shell
-# separator, so a quoted mention in a heredoc or an argument does not.
+# separator, so a quoted mention in a heredoc or an argument does not.  The
+# command is split at separators and each segment is matched only at its
+# start, which keeps recognition linear in the bounded command length.
+_SHELL_SEPARATOR_RE = re.compile(r"[;&|(\n]")
 _MCP_CALL_RE = re.compile(
-    r"(?:^|[;&|(\n]|\$\()\s*(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*(?:\S*/)?freehand\s+mcp\s+call\s+([A-Za-z0-9][A-Za-z0-9_.-]{0,63})\s+([A-Za-z0-9][A-Za-z0-9_.-]{0,95})\b"
+    r"\s*(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*(?:\S*/)?freehand\s+mcp\s+call\s+([A-Za-z0-9][A-Za-z0-9_.-]{0,63})\s+([A-Za-z0-9][A-Za-z0-9_.-]{0,95})\b"
 )
 _HEREDOC_RE = re.compile(
     r"<<-?\s*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\1[^\n]*\n.*?(?:\n[ \t]*\2[ \t]*(?=\n|$)|\Z)",
@@ -221,9 +224,15 @@ def _command_text(args):
 
 def _mcp_call(command):
     """``(server, tool)`` of the first ``freehand mcp call`` in a command, else ``None``."""
+    if "freehand" not in (command or ""):
+        return None
     # Text written through a heredoc is file or script content, not an invocation.
-    match = _MCP_CALL_RE.search(_HEREDOC_RE.sub("<<heredoc", command or ""))
-    return (match.group(1), match.group(2)) if match else None
+    for segment in _SHELL_SEPARATOR_RE.split(_HEREDOC_RE.sub("<<heredoc", command)):
+        if "freehand" in segment:
+            match = _MCP_CALL_RE.match(segment)
+            if match:
+                return match.group(1), match.group(2)
+    return None
 
 
 def configured_capabilities(freehand_home, project=""):
@@ -342,6 +351,7 @@ def _executions(rows):
     current = None
     turn_starts = {}
     pending_tools = []
+    tool_count = 0
     for row in rows:
         kind = row["kind"]
         if kind == "user":
@@ -385,8 +395,9 @@ def _executions(rows):
         if current is None:
             continue
         if kind == "tool_call":
-            if sum(len(item["tools"]) for item in executions) >= MAX_TOOLS:
+            if tool_count >= MAX_TOOLS:
                 continue
+            tool_count += 1
             mcp = row.get("mcp")
             if mcp:
                 server, leaf = mcp
