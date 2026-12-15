@@ -155,6 +155,26 @@ class SessionFeedTests(unittest.TestCase):
             self.assertTrue(meter._read_api_confirm_absence("codex", {missing_id}))
 
 
+    def test_freehand_removal_is_confirmed_against_its_sessions_folder(self):
+        import shutil
+        fixture = Path(__file__).resolve().parent / "fixtures" / "freehand" / "session-a"
+        sessions = self.path.parent / "freehand-sessions"
+        shutil.copytree(fixture, sessions / "session-a")
+        server = SessionFeed(self.path)
+        self.addCleanup(server.close)
+        server.reconcile([dict(observed("20261201-090000-a1b2c3"), provider="freehand",
+                               client="freehand")], now=1700002000)
+        missing_id = server.snapshot().rows[0]["session_id"]
+        meter._freehand_native_adapters.clear()
+        self.addCleanup(meter._freehand_native_adapters.clear)
+        with mock.patch.object(meter, "_local_read_feed", server), \
+                mock.patch.object(meter, "FREEHAND_SESSIONS", str(sessions)):
+            self.assertTrue(meter._read_api_filesystem_available("freehand"))
+            self.assertFalse(meter._read_api_confirm_absence("freehand", {missing_id}))
+            shutil.rmtree(sessions / "session-a")
+            self.assertTrue(meter._read_api_confirm_absence("freehand", {missing_id}))
+
+
     def test_hermes_absence_uses_restricted_read_only_database(self):
         from token_meter.runtimes.hermes import HermesRuntimeAdapter
 

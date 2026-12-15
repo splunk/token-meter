@@ -1,0 +1,8 @@
+{
+ "provider": "anthropic",
+ "model": "us.anthropic.claude-opus-5-5",
+ "api_base": "https://PRIVATE_GATEWAY.example.invalid",
+ "api_key_env": "PRIVATE_KEY_ENV",
+ "workdir": "/fixture/projects/demo",
+ "context_window": 1000000
+}
