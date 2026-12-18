@@ -68,6 +68,7 @@ from token_meter.app_helpers.agents import (
     agent_usage_tool_categories,
 )
 from token_meter.app_helpers import local_auth as _local_auth, read_api_runtime as _read_api_runtime
+from token_meter.app_helpers import server_restart as _server_restart
 from token_meter.app_helpers.capabilities import (
     SKILL_PATH_RE,
     _ACTION_TOKEN,
@@ -3084,7 +3085,8 @@ def software_update_status(settings_path=None, status_path=None):
         "next_check_at": checked_at + UPDATE_CHECK_INTERVAL_S if enabled and checked_at else 0,
         "installed_at": _safe_update_int(raw.get("installed_at")),
         "message": _update_message(state, error_code, latest_revision),
-        "actions": {"token": _ACTION_TOKEN, "check": True, "install": True},
+        "actions": {"token": _ACTION_TOKEN, "check": True, "install": True,
+                    "restart": _server_restart.supported(_PLATFORM_SERVICES)},
     }
 
 
@@ -11297,6 +11299,7 @@ class H(_api_http.ApiHttpMixin, BaseHTTPRequestHandler):
                             "/settings/menubar", "/settings/power",
                             "/settings/notifications", "/notifications/claim",
                             "/git-delivery/clear", "/updates/check", "/updates/install",
+                            "/server/restart",
                             "/settings/work-insights", "/work-insights/pause",
                             "/work-insights/clear", "/work-insights/setup",
                             "/goals", "/settings/cost-discounts", "/settings/api-v1"):
@@ -11529,6 +11532,11 @@ class H(_api_http.ApiHttpMixin, BaseHTTPRequestHandler):
             result = trigger_software_update_check()
             self._send(json.dumps(result), "application/json",
                        status=200 if result.get("ok") else 400)
+            return
+        if req_path == "/server/restart":
+            result = _server_restart.request(_PLATFORM_SERVICES)
+            self._send(json.dumps(result), "application/json",
+                       status=202 if result.get("ok") else 409)
             return
         if req_path == "/updates/install":
             result = start_software_update()

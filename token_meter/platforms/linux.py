@@ -106,6 +106,11 @@ class LinuxPlatformServices(PosixPlatformServices):
                 return "ac"
         return "battery" if seen else None
 
+    def server_restart_supported(self):
+        # The systemd user unit (Restart=on-failure) relaunches a server that
+        # exits with a non-zero status; only systemd sets INVOCATION_ID.
+        return bool(self.environment.get("INVOCATION_ID"))
+
     def update_plan(self, source_root, checkout, status_path, retry_revision="",
                     systemd_run=None):
         plan = super().update_plan(source_root, checkout, status_path, retry_revision)

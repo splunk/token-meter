@@ -151,6 +151,12 @@ class MacOSPlatformServices(PosixPlatformServices):
         type(self)._power_cache = (time.monotonic(), value)
         return value
 
+    def server_restart_supported(self):
+        # The installed LaunchAgent (KeepAlive) relaunches the server after it
+        # exits; launchd names the job in this variable. A server started any
+        # other way would stay down.
+        return self.environment.get("XPC_SERVICE_NAME") == "com.token-meter.server"
+
     def capabilities(self):
         # Cold-index workers are verified on macOS hosts only; Linux keeps the
         # sequential path until they are proven under systemd and containers.

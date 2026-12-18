@@ -123,3 +123,7 @@ class PlatformServices(Protocol):
     def cpu_activity(self) -> Optional["CpuActivity"]:
         """Cumulative host CPU ticks, or None when the host does not expose them."""
         ...
+
+    def server_restart_supported(self) -> bool:
+        """True when a service manager relaunches this server after it exits."""
+        ...

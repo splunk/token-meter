@@ -198,12 +198,69 @@ function applyLiveState(state){
  if($('welcome-dialog').open)renderWelcome(LATEST);
  maybeAutoShowWelcome();
 }
+// A server that stops answering /state used to leave every view blank with
+// no explanation. After a short grace period, say so and offer a restart.
+const BACKEND_DOWN_AFTER_MS=8000,BACKEND_RESTART_WAIT_MS=45000;
+let backendFailingSince=0,backendCheckBusy=false,backendRestartAt=0,backendReachable=false;
+function backendUpdateInProgress(){return Boolean(softwareUpdateTarget||SOFTWARE_UPDATE?.updating);}
+function renderBackendNotice(){
+ const notice=$('backend-notice'),button=$('backend-restart');
+ const restarting=backendRestartAt&&Date.now()-backendRestartAt<BACKEND_RESTART_WAIT_MS;
+ const canRestart=backendReachable&&SOFTWARE_UPDATE?.actions?.restart===true&&!backendRestartAt;
+ const menubarHint=/Mac/.test(navigator.platform||'')
+  ?'Open the Token Meter menu in the menu bar and choose Restart server, or run ./scripts/install from your Token Meter folder.'
+  :'Run the Token Meter installer again from your Token Meter folder to restart it.';
+ let title,body;
+ if(restarting){title='Restarting Token Meter server…';body='The dashboard reconnects on its own when the server is back.';}
+ else if(backendRestartAt){title='Token Meter server did not come back';body=menubarHint;}
+ else if(backendReachable){title='Token Meter stopped loading live data';body=canRestart?'The server is running but not returning data. Restarting it usually fixes this.':menubarHint;}
+ else{title='Token Meter server is not responding';body=menubarHint;}
+ $('backend-notice-title').textContent=title;
+ $('backend-notice-body').textContent=body;
+ button.hidden=!canRestart;button.disabled=false;
+ notice.hidden=false;
+}
+function noteLiveStateOk(){
+ backendFailingSince=0;
+ if($('backend-notice').hidden)return;
+ $('backend-notice').hidden=true;
+ if(backendRestartAt)showAppToast({title:'Token Meter server restarted',body:'Live data is loading again.',kind:'good'});
+ backendRestartAt=0;
+}
+async function noteLiveStateFailure(){
+ const now=Date.now();
+ if(!backendFailingSince)backendFailingSince=now;
+ if(now-backendFailingSince<BACKEND_DOWN_AFTER_MS||backendCheckBusy||backendUpdateInProgress())return;
+ backendCheckBusy=true;
+ try{
+  let reachable=false;
+  try{reachable=(await fetch('/health',{cache:'no-store'})).status>0;}catch(error){}
+  // A running server reports whether its service manager can relaunch it.
+  if(reachable)await refreshSoftwareUpdateStatus();
+  backendReachable=reachable;
+  if(!backendUpdateInProgress()&&backendFailingSince)renderBackendNotice();
+ }finally{backendCheckBusy=false;}
+}
+$('backend-restart').onclick=async()=>{
+ const button=$('backend-restart');
+ button.disabled=true;button.textContent='Restarting…';
+ try{
+  await postSoftwareUpdate('/server/restart');
+  backendRestartAt=Date.now();
+  renderBackendNotice();
+ }catch(error){
+  showAppToast({title:'Restart did not start',body:error.message||String(error),kind:'warn',sticky:true});
+  button.disabled=false;
+ }finally{button.textContent='Restart server';}
+};
 async function refreshLiveState(){
  if(statePollBusy)return;
  statePollBusy=true;
  try{
   applyLiveState(await fetchLiveJson('/state',LIVE_XSESSION.state,'State'));
+  noteLiveStateOk();
  }catch(error){
+  noteLiveStateFailure();
   if($('view-capabilities').classList.contains('on')){
    if(capabilityLastGoodAt)setCapabilityAvailability('stale');
    else setCapabilityAvailability('unavailable');
@@ -214,7 +271,7 @@ async function refreshLiveState(){
 restartLivePolls();
 setInterval(()=>{if(!document.hidden)refreshSoftwareUpdateStatus();},60000);
 setInterval(()=>{if(!document.hidden)tickCacheRings();},1000);
-document.addEventListener('visibilitychange',()=>{if(!document.hidden){refreshLiveState();refreshSelectedSession({show:true});tickCacheRings();}restartLivePolls();});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden){backendFailingSince=0;refreshLiveState();refreshSelectedSession({show:true});tickCacheRings();}restartLivePolls();});
 window.addEventListener('blur',pauseAmbientMotionSoon);
 window.addEventListener('focus',resumeAmbientMotion);
 if(!document.hasFocus())pauseAmbientMotionSoon();
