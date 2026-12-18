@@ -114,6 +114,10 @@ class WindowsPlatformServices:
     def agent_launcher(self, source_root):
         return ntpath.join(str(source_root), "scripts", "run-token-meter-mcp.cmd")
 
+    def server_restart_supported(self):
+        # The Windows launchers do not relaunch an exited server.
+        return False
+
     def capabilities(self):
         # Cold indexing stays sequential until worker processes are verified on
         # a Windows host (console inheritance, reinstall moves, parent exit).
