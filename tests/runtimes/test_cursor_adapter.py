@@ -10,7 +10,7 @@ from unittest import mock
 
 import meter
 from token_meter.contracts import DetailLevel, DiscoveryContext, EvidenceBasis
-from token_meter.runtimes.cursor import CursorRuntimeAdapter
+from token_meter.runtimes.cursor import MAX_BUBBLES, CursorRuntimeAdapter
 from tests.runtime_projection_privacy import assert_runtime_trace_privacy
 
 
@@ -192,6 +192,16 @@ class CursorRuntimeAdapterTests(unittest.TestCase):
             ),
         )
 
+    def paged_source(self):
+        self.adapter.compatibility = meter._cursor_compatibility()
+        self.adapter.compatibility.update({
+            "snapshot": self.adapter.snapshot_legacy,
+            "request_spans": self.adapter.request_spans,
+            "recompute": self.adapter.recompute_legacy,
+            "work_insights_enabled": lambda: False,
+        })
+        return self.adapter.discover_legacy(DiscoveryContext(home=str(self.root)))[0]
+
     def test_paged_headers_recover_dated_spend_once(self):
         with contextlib.closing(sqlite3.connect(self.database)) as conn, conn:
             composer = {"fullConversationHeadersOnly": [], "contextTokensUsed": 100,
@@ -206,14 +216,7 @@ class CursorRuntimeAdapterTests(unittest.TestCase):
                     json.dumps([{"bubbleId": key} for key in ids])))
             conn.execute("INSERT INTO cursorDiskKV VALUES (?,?)",
                          ("composerConvHeaders:session-1:000003", "malformed"))
-        self.adapter.compatibility = meter._cursor_compatibility()
-        self.adapter.compatibility.update({
-            "snapshot": self.adapter.snapshot_legacy,
-            "request_spans": self.adapter.request_spans,
-            "recompute": self.adapter.recompute_legacy,
-            "work_insights_enabled": lambda: False,
-        })
-        source = self.adapter.discover_legacy(DiscoveryContext(home=str(self.root)))[0]
+        source = self.paged_source()
         snapshot = self.adapter.snapshot("session-1")
         self.assertEqual([item["type"] for item in snapshot["bubbles"]], [1, 2])
         row = self.adapter.summarize_legacy(source)
@@ -224,22 +227,33 @@ class CursorRuntimeAdapterTests(unittest.TestCase):
         self.assertEqual(row["_model_daily"][0]["executions"], 1)
 
     def test_paged_fork_verifies_inheritance_before_limiting_history(self):
+        shared = [f"shared-{i}" for i in range(MAX_BUBBLES + 3)]
         header = {"subagentInfo": {"forkedFromComposerId": "parent",
-                                   "conversationLengthAtSpawn": 1}}
+                                   "conversationLengthAtSpawn": len(shared)}}
         with contextlib.closing(sqlite3.connect(self.database)) as conn, conn:
             conn.execute("UPDATE composerHeaders SET value=?", (json.dumps(header),))
             conn.execute("UPDATE cursorDiskKV SET value='{}' WHERE key='composerData:session-1'")
-            for session, ids in (("parent", ["shared"]),
-                                 ("session-1", ["shared", "user-1", "assistant-1"])):
-                conn.execute("INSERT INTO cursorDiskKV VALUES (?,?)", (
-                    f"composerConvHeaders:{session}:000000",
-                    json.dumps([{"bubbleId": key} for key in ids])))
-            conn.execute("INSERT INTO cursorDiskKV VALUES (?,?)", (
-                "bubbleId:session-1:shared", json.dumps({"type": 2})))
+            for session, ids in (("parent", shared),
+                                 ("session-1", shared + ["user-1", "assistant-1"])):
+                conn.executemany("INSERT INTO cursorDiskKV VALUES (?,?)", (
+                    (f"composerConvHeaders:{session}:{i:06d}", json.dumps([{"bubbleId": key}]))
+                    for i, key in enumerate(ids)))
         adapter = CursorRuntimeAdapter(self.projects, self.database, self.logs, max_bubbles=1)
         snapshot = adapter.snapshot("session-1")
         self.assertEqual([b["type"] for b in snapshot["bubbles"]], [1])
         self.assertTrue(snapshot["truncated"])
+
+    def test_unusable_page_preserves_transcript_fallback(self):
+        with contextlib.closing(sqlite3.connect(self.database)) as conn, conn:
+            conn.execute("UPDATE cursorDiskKV SET value='{}' WHERE key='composerData:session-1'")
+            conn.execute("INSERT INTO cursorDiskKV VALUES (?,?)", (
+                "composerConvHeaders:session-1:000000", json.dumps([{"bubbleId": "unknown"}])))
+            conn.execute("INSERT INTO cursorDiskKV VALUES (?,?)", (
+                "bubbleId:session-1:unknown", json.dumps({"type": 3})))
+        state = self.adapter.recompute_legacy(self.paged_source())
+        self.assertIsNotNone(state)
+        self.assertEqual(state["turns"], 1)
+        self.assertTrue(state["cursor_enrichment"]["transcript_fallback"])
 
     def test_inline_headers_take_precedence_over_pages(self):
         with contextlib.closing(sqlite3.connect(self.database)) as conn, conn:

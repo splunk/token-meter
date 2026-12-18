@@ -628,8 +628,8 @@ class CursorRuntimeAdapter:
         # Range scan on the key index. Page suffixes use zero-padded indexes.
         key = "composerConvHeaders:" + session_id
         pages = connection.execute(
-            "SELECT value FROM cursorDiskKV WHERE key >= ? AND key < ? ORDER BY key LIMIT ?",
-            (key + ":", key + ";", MAX_BUBBLES),
+            "SELECT value FROM cursorDiskKV WHERE key >= ? AND key < ? ORDER BY key",
+            (key + ":", key + ";"),
         )
         ordered, seen = [], set()
         for (value,) in pages:
@@ -644,7 +644,7 @@ class CursorRuntimeAdapter:
                 if not isinstance(bubble_id, str) or not bubble_id or bubble_id in seen:
                     continue
                 seen.add(bubble_id)
-                ordered.append(item)
+                ordered.append({"bubbleId": bubble_id})
                 if len(ordered) >= limit:
                     return ordered
         return ordered
@@ -667,7 +667,7 @@ class CursorRuntimeAdapter:
                 ).fetchone()
                 header = _json_object(row[6], {})
                 composer = _json_object(composer_row[0], {}) if composer_row else {}
-                inherited_limit = max(0, min(_fork_prefix_length(header), MAX_BUBBLES))
+                inherited_limit = _fork_prefix_length(header)
                 ordered = self._conversation_headers(
                     connection, session_id, composer, self.max_bubbles + 1 + inherited_limit,
                 )
@@ -907,9 +907,10 @@ class CursorRuntimeAdapter:
         trace_event = compat["trace_event"]
         transcript = load(source.get("path"))
         snapshot_data = snapshot(source.get("id"))
-        enriched = bool(snapshot_data.get("available") and snapshot_data.get("bubbles"))
-        groups = (cursor_enriched_groups(snapshot_data) if enriched else
-                  cursor_transcript_groups(transcript, source))
+        groups = cursor_enriched_groups(snapshot_data) if snapshot_data.get("available") else []
+        enriched = bool(groups)
+        if not enriched:
+            groups = cursor_transcript_groups(transcript, source)
         if not groups:
             return None
         spans = request_spans(source.get("id")) if enriched else []
