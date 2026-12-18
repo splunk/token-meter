@@ -10,18 +10,20 @@ HARNESS = r"""
 const fs=require('fs'),root=process.argv[1];
 const live=fs.readFileSync(root+'/dashboard/js/live.js','utf8');
 const part=(s,a,b)=>{const i=s.indexOf(a);if(i<0)throw Error('missing '+a);const j=s.indexOf(b,i);if(j<0)throw Error('missing '+b);return s.slice(i,j);};
-let clock=0;const realNow=Date.now;Date.now=()=>clock;
+let clock=0;let pendingTimers=[];function setTimeout(fn,ms){pendingTimers.push({fn,ms});return pendingTimers.length;}function clearTimeout(){}
+async function flushTimers(){await new Promise(r=>process.nextTick(r));for(const t of pendingTimers.splice(0))t.fn();await new Promise(r=>setImmediate(r));}const realNow=Date.now;Date.now=()=>clock;
 const nodes={};
 function $(id){return nodes[id]||(nodes[id]={id,hidden:true,disabled:false,textContent:''});}
-var navigator={platform:'MacIntel'};
-var softwareUpdateTarget='',SOFTWARE_UPDATE=null,toasts=[],posts=[],healthUp=true,restartSupported=true,postFails=false;
+Object.defineProperty(globalThis,'navigator',{value:{platform:'MacIntel'},writable:true,configurable:true});
+var softwareUpdateTarget='',SOFTWARE_UPDATE=null,toasts=[],posts=[],healthUp=true,stateReady=true,restartSupported=true,postFails=false,statusRefreshes=0;
 function showAppToast(t){toasts.push(t);}
-async function fetch(url){if(url!=='/health')throw Error('unexpected '+url);if(!healthUp)throw new TypeError('Failed to fetch');return {status:200};}
-async function refreshSoftwareUpdateStatus(){SOFTWARE_UPDATE={actions:{token:'t',restart:restartSupported}};}
+var healthHangs=false;
+async function fetch(url){if(url!=='/health')throw Error('unexpected '+url);if(healthHangs)return new Promise(()=>{});if(!healthUp)throw new TypeError('Failed to fetch');return {status:200,json:async()=>({ok:true,state_ready:stateReady})};}
+async function refreshSoftwareUpdateStatus(){statusRefreshes++;SOFTWARE_UPDATE={actions:{token:'t',restart:restartSupported}};}
 async function postSoftwareUpdate(path){posts.push(path);if(postFails)throw Error('refused');return {ok:true};}
 eval(part(live,'// A server that stops answering','async function refreshLiveState(').replace(/^const /gm,'var ').replace(/^let /gm,'var '));
 const view=()=>({hidden:$('backend-notice').hidden,title:$('backend-notice-title').textContent,body:$('backend-notice-body').textContent,button:!$('backend-restart').hidden});
-async function fail(at){clock=at;await noteLiveStateFailure();}
+async function fail(at,started){clock=at;await noteLiveStateFailure(started);}
 """
 
 
@@ -82,6 +84,35 @@ class DashboardBackendNoticeTests(unittest.TestCase):
         self.assertFalse(out["disabled"])
         self.assertEqual(out["toasts"][0]["title"], "Restart did not start")
 
+    def test_a_cold_start_never_offers_restart(self):
+        out = self.run_js("stateReady=false;await fail(1000);await fail(30000);console.log(JSON.stringify(view()));")
+        self.assertFalse(out["hidden"])
+        self.assertFalse(out["button"])
+        self.assertEqual(out["title"], "Token Meter is still starting")
+
+    def test_one_timed_out_poll_of_a_hung_server_raises_the_notice(self):
+        out = self.run_js("await fail(21000,1000);console.log(JSON.stringify(view()));")
+        self.assertFalse(out["hidden"])
+        self.assertTrue(out["button"])
+
+    def test_recovery_after_restart_fetches_the_new_action_token(self):
+        out = self.run_js(
+            "await fail(1000);await fail(9000);await $('backend-restart').onclick();const before=statusRefreshes;"
+            "noteLiveStateOk();console.log(JSON.stringify({delta:statusRefreshes-before}));")
+        self.assertEqual(out["delta"], 1)
+
+    def test_a_frozen_server_still_raises_the_notice(self):
+        out = self.run_js("healthHangs=true;await fail(1000);const probe=fail(21000,1000);await flushTimers();await probe;"
+                          "console.log(JSON.stringify(view()));")
+        self.assertFalse(out["hidden"])
+        self.assertFalse(out["button"])
+        self.assertEqual(out["title"], "Token Meter server is not responding")
+
+    def test_linux_copy_names_the_systemd_unit(self):
+        out = self.run_js("navigator.platform='Linux x86_64';healthUp=false;await fail(1000);await fail(9000);"
+                          "console.log(JSON.stringify(view()));")
+        self.assertIn("systemctl --user restart token-meter-server.service", out["body"])
+
     def test_software_update_restart_does_not_raise_the_notice(self):
         out = self.run_js("softwareUpdateTarget='abc';await fail(1000);await fail(20000);"
                           "console.log(JSON.stringify(view()));")
@@ -96,7 +127,9 @@ class DashboardBackendNoticeSourceTests(unittest.TestCase):
         self.assertIn("id=backend-restart type=button hidden", markup)
         refresh = live[live.index("async function refreshLiveState("):]
         self.assertIn("noteLiveStateOk();", refresh)
-        self.assertIn("noteLiveStateFailure();", refresh)
+        self.assertIn("noteLiveStateFailure(startedAt);", refresh)
+        self.assertIn("fetchLiveJson('/state',LIVE_XSESSION.state,'State',LIVE_STATE_TIMEOUT_MS)", refresh)
+        self.assertIn("signal:abort?.signal", live)
 
 
 if __name__ == "__main__":

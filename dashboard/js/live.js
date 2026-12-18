@@ -19,9 +19,14 @@ function adoptXsession(holder,state){
  holder.revision=holder.snapshot?String(state?.xsession_revision||''):'';
  return state;
 }
-async function fetchLiveJson(url,holder,label){
+async function fetchLiveJson(url,holder,label,timeoutMs=0){
  for(let attempt=0;attempt<2;attempt++){
-  const response=await fetch(url+(url.includes('?')?'&':'?')+'xsession='+encodeURIComponent(holder.revision),{cache:'no-store'});
+  // A hung server never settles a fetch; abort so the caller sees a failure.
+  const abort=timeoutMs&&typeof AbortController==='function'?new AbortController():null;
+  const timer=abort?setTimeout(()=>abort.abort(),timeoutMs):0;
+  let response;
+  try{response=await fetch(url+(url.includes('?')?'&':'?')+'xsession='+encodeURIComponent(holder.revision),{cache:'no-store',signal:abort?.signal});}
+  finally{if(timer)clearTimeout(timer);}
   // Signed out (token rotated elsewhere, or the session cookie expired): reload to show the locked page.
   if(response.status===401){location.reload();return new Promise(()=>{});}
   if(!response.ok)throw new Error(`${label} request failed (${response.status}).`);
@@ -200,18 +205,28 @@ function applyLiveState(state){
 }
 // A server that stops answering /state used to leave every view blank with
 // no explanation. After a short grace period, say so and offer a restart.
-const BACKEND_DOWN_AFTER_MS=8000,BACKEND_RESTART_WAIT_MS=45000;
-let backendFailingSince=0,backendCheckBusy=false,backendRestartAt=0,backendReachable=false;
+const BACKEND_DOWN_AFTER_MS=8000,BACKEND_RESTART_WAIT_MS=45000,LIVE_STATE_TIMEOUT_MS=20000;
+let backendFailingSince=0,backendCheckBusy=false,backendRestartAt=0,backendReachable=false,backendWarming=false;
+const BACKEND_PROBE_TIMEOUT_MS=5000;
+// A frozen server leaves every request pending; never wait on it longer than this.
+function withinBackendProbe(promise){
+ let timer=0;
+ return Promise.race([promise,new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error('Token Meter did not answer.')),BACKEND_PROBE_TIMEOUT_MS);})]).finally(()=>clearTimeout(timer));
+}
 function backendUpdateInProgress(){return Boolean(softwareUpdateTarget||SOFTWARE_UPDATE?.updating);}
 function renderBackendNotice(){
  const notice=$('backend-notice'),button=$('backend-restart');
  const restarting=backendRestartAt&&Date.now()-backendRestartAt<BACKEND_RESTART_WAIT_MS;
- const canRestart=backendReachable&&SOFTWARE_UPDATE?.actions?.restart===true&&!backendRestartAt;
- const menubarHint=/Mac/.test(navigator.platform||'')
+ const canRestart=backendReachable&&!backendWarming&&SOFTWARE_UPDATE?.actions?.restart===true&&!backendRestartAt;
+ const platform=navigator.platform||'';
+ const menubarHint=/Mac/.test(platform)
   ?'Open the Token Meter menu in the menu bar and choose Restart server, or run ./scripts/install from your Token Meter folder.'
+  :/Linux/.test(platform)
+  ?'Run systemctl --user restart token-meter-server.service, or run the installer again from your Token Meter folder.'
   :'Run the Token Meter installer again from your Token Meter folder to restart it.';
  let title,body;
- if(restarting){title='Restarting Token Meter server…';body='The dashboard reconnects on its own when the server is back.';}
+ if(backendWarming&&!backendRestartAt){title='Token Meter is still starting';body='It is reading your agent history. Live data appears when it finishes.';}
+ else if(restarting){title='Restarting Token Meter server…';body='The dashboard reconnects on its own when the server is back.';}
  else if(backendRestartAt){title='Token Meter server did not come back';body=menubarHint;}
  else if(backendReachable){title='Token Meter stopped loading live data';body=canRestart?'The server is running but not returning data. Restarting it usually fixes this.':menubarHint;}
  else{title='Token Meter server is not responding';body=menubarHint;}
@@ -224,20 +239,30 @@ function noteLiveStateOk(){
  backendFailingSince=0;
  if($('backend-notice').hidden)return;
  $('backend-notice').hidden=true;
- if(backendRestartAt)showAppToast({title:'Token Meter server restarted',body:'Live data is loading again.',kind:'good'});
+ if(backendRestartAt){
+  showAppToast({title:'Token Meter server restarted',body:'Live data is loading again.',kind:'good'});
+  // The new server process issues a new action token for update and settings controls.
+  refreshSoftwareUpdateStatus();
+ }
  backendRestartAt=0;
 }
-async function noteLiveStateFailure(){
+async function noteLiveStateFailure(startedAt=Date.now()){
  const now=Date.now();
- if(!backendFailingSince)backendFailingSince=now;
+ // Date the outage from when the failed request began, so one timed-out poll counts in full.
+ if(!backendFailingSince)backendFailingSince=Math.min(startedAt,now);
  if(now-backendFailingSince<BACKEND_DOWN_AFTER_MS||backendCheckBusy||backendUpdateInProgress())return;
  backendCheckBusy=true;
  try{
-  let reachable=false;
-  try{reachable=(await fetch('/health',{cache:'no-store'})).status>0;}catch(error){}
+  let reachable=false,warming=false;
+  try{
+   const response=await withinBackendProbe(fetch('/health',{cache:'no-store'}));
+   reachable=response.status>0;
+   // Before its first state is built, a slow /state is a cold start, not a stuck server.
+   try{warming=(await withinBackendProbe(response.json()))?.state_ready===false;}catch(error){}
+  }catch(error){}
   // A running server reports whether its service manager can relaunch it.
-  if(reachable)await refreshSoftwareUpdateStatus();
-  backendReachable=reachable;
+  if(reachable)await withinBackendProbe(refreshSoftwareUpdateStatus()).catch(()=>{});
+  backendReachable=reachable;backendWarming=reachable&&warming;
   if(!backendUpdateInProgress()&&backendFailingSince)renderBackendNotice();
  }finally{backendCheckBusy=false;}
 }
@@ -256,11 +281,12 @@ $('backend-restart').onclick=async()=>{
 async function refreshLiveState(){
  if(statePollBusy)return;
  statePollBusy=true;
+ const startedAt=Date.now();
  try{
-  applyLiveState(await fetchLiveJson('/state',LIVE_XSESSION.state,'State'));
+  applyLiveState(await fetchLiveJson('/state',LIVE_XSESSION.state,'State',LIVE_STATE_TIMEOUT_MS));
   noteLiveStateOk();
  }catch(error){
-  noteLiveStateFailure();
+  noteLiveStateFailure(startedAt);
   if($('view-capabilities').classList.contains('on')){
    if(capabilityLastGoodAt)setCapabilityAvailability('stale');
    else setCapabilityAvailability('unavailable');

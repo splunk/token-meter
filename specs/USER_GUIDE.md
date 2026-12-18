@@ -874,6 +874,21 @@ provider events, agent-definition paths, and trace paths are excluded.
 
 ## Troubleshooting
 
+### The dashboard is blank or stopped updating
+
+When the server stops returning live data for about 8 seconds, the dashboard
+shows a notice at the top of the page. While the server is still reading your
+agent history after a start, the notice says so and offers nothing to click.
+
+- **Restart server** in the notice appears when the server still answers but
+  is stuck, and its background service (the macOS LaunchAgent or the Linux
+  systemd user unit) will start it again. The page reconnects on its own.
+- When the server does not answer at all, restart it from outside the page:
+  on macOS open the Token Meter menu in the menu bar and choose
+  **Restart server**; on Linux run
+  `systemctl --user restart token-meter-server.service`.
+- If neither brings it back, rerun the installer from your Token Meter folder.
+
 ### Port 8722 is already in use
 
 ```bash

@@ -1,4 +1,6 @@
+import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
 import meter
@@ -27,8 +29,16 @@ class ServerRestartSupportTests(unittest.TestCase):
         self.assertFalse(MacOSPlatformServices({"XPC_SERVICE_NAME": "com.apple.Terminal"}, "/h")
                          .server_restart_supported())
         self.assertFalse(MacOSPlatformServices({}, "/h").server_restart_supported())
-        self.assertTrue(LinuxPlatformServices({"INVOCATION_ID": "abc"}, "/h").server_restart_supported())
-        self.assertFalse(LinuxPlatformServices({}, "/h").server_restart_supported())
+        with tempfile.TemporaryDirectory() as tmp:
+            unit = Path(tmp) / "unit"
+            unit.write_text("0::/user.slice/user-1000.slice/user@1000.service/app.slice/token-meter-server.service\n")
+            other = Path(tmp) / "other"
+            other.write_text("0::/user.slice/user-1000.slice/user@1000.service/app.slice/vte-spawn-1.scope\n")
+            linux = LinuxPlatformServices({"INVOCATION_ID": "abc"}, "/h")
+            self.assertTrue(linux.server_restart_supported(str(unit)))
+            self.assertFalse(linux.server_restart_supported(str(other)))
+            self.assertFalse(linux.server_restart_supported(str(Path(tmp) / "missing")))
+            self.assertFalse(LinuxPlatformServices({}, "/h").server_restart_supported(str(unit)))
         self.assertFalse(WindowsPlatformServices({}, "C:\\Users\\x").server_restart_supported())
         self.assertFalse(UnsupportedPlatformServices("plan9").server_restart_supported())
 
