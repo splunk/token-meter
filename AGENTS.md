@@ -2,10 +2,11 @@
 
 # Coding-Agent Instructions
 
-This is the maintained coding-agent instruction source. The project toolchain
-generates root `AGENTS.md` and `CLAUDE.md` discovery entry points from it; edit
-this file, then run `./scripts/setup-agent-tools`. The current engineering map
-is [ARCHITECTURE.md](specs/ARCHITECTURE.md).
+Edit `specs/AGENTS.md` as the source for these instructions. The root
+`CLAUDE.md` imports it directly. The root `AGENTS.md` is a checked-in copy
+with a generated header and an adjusted architecture link. Verify it with
+`python3 -m unittest tests.contracts.test_agent_workflow -v` from the repository
+root. The current engineering map is [ARCHITECTURE.md](specs/ARCHITECTURE.md).
 
 AI-agent context for Token Meter, a local cross-platform dashboard and native companion for Claude, Codex, Cursor, OpenCode, and Kiro usage.
 
@@ -50,8 +51,7 @@ Token Meter reads local agent traces, calculates clearly labeled usage estimates
 | `.agents/roles/` | Canonical specialist role boundaries and result contracts |
 | `.agents/workflow/` | Routing, review gates, and structured handoff contracts |
 | `agent-toolchain.lock.yaml` | Supported hosts, generated adapters, and pinned external skills |
-| `scripts/setup-agent-tools` | Generate deterministic project-local host adapters |
-| `scripts/check-agent-tools` | Read-only drift and external-skill validation |
+| `tests/contracts/test_agent_workflow.py` | Check workflow rules and the root copies of the agent and review instructions |
 
 ## Commands
 

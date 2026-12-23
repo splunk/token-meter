@@ -38,27 +38,21 @@ feature issue. The primary agent coordinates implementation, independent
 testing, and risk-based review. Review the resulting diff, handoff, and
 validation evidence before asking the agent to push or open a pull request.
 
-The canonical project skills and role contracts live under `.agents/skills/`
-and `.agents/roles/`. Codex adapters under `.codex/` and Claude adapters under
-`.claude/` are generated so there is only one maintained skill body. After
-cloning, or whenever the manifest, skills, roles, or workflow contracts change,
-run:
+The repository already includes the Codex and Claude adapters in `.codex/`
+and `.claude/`. No generation step is needed after cloning. The source files
+for project skills and roles live in `.agents/skills/` and `.agents/roles/`.
+OpenCode and Pi read `.agents/skills/` directly.
+
+Run the workflow checks from the repository root.
 
 ```bash
-./scripts/setup-agent-tools
-./scripts/check-agent-tools
+python3 -m unittest tests.contracts.test_agent_workflow -v
 ```
 
-The setup command deterministically creates repository discovery files and
-prints host-specific guidance if the pinned external Superpowers skills are not
-installed. The check command is read-only and fails on generated-file drift,
-invalid contracts, or a missing/wrong external version. On Windows, use
-`py scripts/agent_tools.py setup` and `py scripts/agent_tools.py check`.
-
-OpenCode and Pi read the canonical `.agents/skills/` tree directly. A host may
-need to be restarted after its project agent directory is created for the first
-time. The agent toolchain is optional for contributors who prefer to work
-without an AI coding agent.
+On Windows, use `py -m unittest tests.contracts.test_agent_workflow -v`.
+These tests check workflow rules and compare the root `AGENTS.md` and
+`REVIEW.md` with their sources. They do not install or verify external skills.
+You can also contribute without a coding agent.
 
 ## Local setup
 
