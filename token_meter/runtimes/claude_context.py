@@ -6,7 +6,7 @@ over that model's window. Subagents run in their own context, so their requests 
 
 from pathlib import Path
 
-from token_meter.models.catalog import claude_context_window
+from token_meter.runtimes.claude_window import claude_code_window
 
 CONTEXT_USAGE_FIELDS = ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
 
@@ -15,7 +15,7 @@ def is_subagent_owner(path):
     return bool(path) and Path(str(path)).parent.name == "subagents"
 
 
-def main_thread_context(owned_messages, normalize_usage):
+def main_thread_context(owned_messages, normalize_usage, client=None):
     """Return latest, peak, window and samples over main-thread requests only."""
 
     latest = peak = 0
@@ -31,4 +31,4 @@ def main_thread_context(owned_messages, normalize_usage):
         peak = max(peak, latest)
         model = message.get("model")
         samples.append(latest)
-    return {"latest": latest, "peak": peak, "window": claude_context_window(model), "samples": samples}
+    return {"latest": latest, "peak": peak, "window": claude_code_window(model, client), "samples": samples}

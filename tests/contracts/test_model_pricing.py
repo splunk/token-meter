@@ -84,6 +84,8 @@ class ModelPricingBoundaryTests(unittest.TestCase):
             "claude-haiku-4-5-20251001": 200_000,
             "claude-opus-4-1@20250805": 200_000,
             "claude-opus-4-1-20250805": 200_000,
+            "claude-opus-5-6-20261201": 1_000_000,
+            "us.anthropic.claude-sonnet-5-6-v1:0": 1_000_000,
             "arn:aws:bedrock:us-east-1:123456789012:inference-profile/us.anthropic.claude-opus-5-v1:0": 1_000_000,
             "arn:aws:bedrock:us-west-2:123456789012:application-inference-profile/abc[1m]": 1_000_000,
             "claude-sonnet-4-5-20250929[1m]": 1_000_000,

@@ -37,7 +37,7 @@ from token_meter.runtimes.claude_rewind import (
 from token_meter.runtimes.claude_worktrees import session_branch
 from token_meter.domain.cache_window import CacheRequestTracker
 from token_meter.domain.usage import latest_model
-from token_meter.models.catalog import claude_context_window
+from token_meter.runtimes.claude_window import claude_code_window
 from token_meter.runtimes.claude_context import is_subagent_owner as _is_subagent_owner, main_thread_context
 from token_meter.domain.tools import session_capabilities
 from token_meter.domain.usage import normalize_reported_token_count
@@ -2086,7 +2086,7 @@ class ClaudeRuntimeAdapter:
                                              native_type="user",
                                              native_subtype="tool_result"))
     
-            context_window = claude_context_window(model)
+            context_window = claude_code_window(model, source.get("client"))
             context_pct = (in_tok / context_window) if context_window else None
             series.append({
                 "i": idx,
@@ -2178,7 +2178,7 @@ class ClaudeRuntimeAdapter:
         wait_samples = claude_wait_samples(objs)
         has_executions = bool(executions)
         owned_msgs = self.owned_logical_messages(owned_rows, timestamp_parser=parse_iso)
-        source["_context_main_thread"] = main_thread_context(owned_msgs, _normalized_usage)
+        source["_context_main_thread"] = main_thread_context(owned_msgs, _normalized_usage, source.get("client"))
         state = build_state(source, tot, cost, total_tokens, total_cost, series, executions, trace, semantic,
                             analyses, insights, first_ts, last_ts, idle, biggest, side_turns, approx_cost,
                             primary_model, "exact Claude API-rate estimate", execution_timing("claude", objs),
@@ -2383,7 +2383,7 @@ class ClaudeRuntimeAdapter:
         )
         if branch:
             row["_branch"] = branch  # Dashboard-only: /logs projects it; "_" keeps it off every other surface.
-        ctx = main_thread_context(owned_msgs, _normalized_usage)
+        ctx = main_thread_context(owned_msgs, _normalized_usage, source.get("client"))
         row["context"] = {"latest": ctx["latest"], "window": ctx["window"], "estimated": False,
                           "latest_pct": ctx["latest"] / ctx["window"] if ctx["window"] else None}
         row["_context_samples"] = ctx["samples"][-CURRENT_SESSION_CONTEXT_SAMPLES:]
