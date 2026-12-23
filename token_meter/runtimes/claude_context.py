@@ -16,11 +16,15 @@ def is_subagent_owner(path):
 
 
 def main_thread_context(owned_messages, normalize_usage, client=None):
-    """Return latest, peak, window and samples over main-thread requests only."""
+    """Return latest, peak, window and samples over main-thread requests only.
 
-    latest = peak = 0
-    model = None
-    one_m = False
+    The window follows the latest run of one model and one requested model (a `/model`
+    switch starts a new run), so an earlier `[1m]` request or a larger earlier context
+    never widens the current model's window.
+    """
+
+    latest = peak = run_peak = 0
+    model = run = None
     samples = []
     for message in owned_messages:
         if message.get("side") or is_subagent_owner(message.get("_owner_path")):
@@ -31,7 +35,9 @@ def main_thread_context(owned_messages, normalize_usage, client=None):
         latest = sum(int(usage.get(field) or 0) for field in CONTEXT_USAGE_FIELDS)
         peak = max(peak, latest)
         model = message.get("model")
-        one_m = one_m or bool(message.get("one_m"))
+        if (model, message.get("one_m")) != run:
+            run, run_peak = (model, message.get("one_m")), 0
+        run_peak = max(run_peak, latest)
         samples.append(latest)
-    window = claude_code_window(model, client, one_m, peak)
+    window = claude_code_window(model, client, bool(run and run[1]), run_peak)
     return {"latest": latest, "peak": peak, "window": window, "samples": samples}

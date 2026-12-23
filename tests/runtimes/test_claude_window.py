@@ -126,7 +126,20 @@ class ClaudeWindowSettingsTests(unittest.TestCase):
             ctx = claude_context.main_thread_context(
                 [{"model": "claude-opus-4-6", "usage": {"input_tokens": 10}, "one_m": True},
                  {"model": "claude-opus-4-6", "usage": {"input_tokens": 30}}], lambda usage: usage, "claude_desktop")
-        self.assertEqual((ctx["window"], calls), (500_000, [("claude-opus-4-6", "claude_desktop", True, 30)]))
+        self.assertEqual((ctx["window"], calls), (500_000, [("claude-opus-4-6", "claude_desktop", False, 30)]))
+
+    def test_a_model_switch_starts_a_new_window_run(self):
+        def ctx(*messages):
+            rows = [{"model": model, "one_m": one_m, "usage": {"input_tokens": tokens}} for model, one_m, tokens in messages]
+            with mock.patch.object(claude_window, "_DEFAULT", ClaudeWindowSettings(
+                    home=str(self.home), managed_path=str(self.managed), ttl_s=0)):
+                return claude_context.main_thread_context(rows, lambda usage: usage)["window"]
+        sonnet, opus = "claude-sonnet-4-6", "claude-opus-5-5"
+        self.assertEqual(ctx((opus, True, 400_000), (sonnet, False, 50_000)), 200_000)
+        self.assertEqual(ctx((opus, None, 300_000), (sonnet, None, 50_000)), 200_000)
+        self.assertEqual(ctx((sonnet, True, 300_000), (sonnet, False, 50_000)), 200_000)
+        self.assertEqual(ctx((sonnet, True, 10_000), (sonnet, True, 20_000)), 1_000_000)
+        self.assertEqual(ctx((sonnet, None, 250_000), (sonnet, None, 20_000)), 1_000_000)
 
     def test_summary_and_state_cache_keys_change_with_the_window_inputs(self):
         from token_meter import app
