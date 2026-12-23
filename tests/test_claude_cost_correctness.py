@@ -92,7 +92,7 @@ class ClaudeCostCalculationTests(unittest.TestCase):
         for component, value in {
             "input": 2.2,
             "cache_write": 7.15,
-            "cache_read": 0.22,
+            "cache_read": 0.11,
             "output": 11.0,
             "server_tools": 0.0,
         }.items():
@@ -154,6 +154,48 @@ class ClaudeCostCalculationTests(unittest.TestCase):
             "server_tools": 0.0,
         }
         for component, value in expected.items():
+            self.assertAlmostEqual(cost[component], value)
+
+    def test_opus_5_6_fast_us_pricing_uses_published_multipliers(self):
+        # Fast $8/$40 (2x), then US-only inference 1.1x; 1h writes are 2x input.
+        usage = claude_usage(
+            input_tokens=1_000_000,
+            output_tokens=1_000_000,
+            cache_read=1_000_000,
+            cache_write_5m=1_000_000,
+            cache_write_1h=1_000_000,
+            speed="fast",
+            inference_geo="us",
+        )
+        self.assertTrue(meter.claude_billing_supported(usage, "claude-opus-5-6"))
+        cost = meter.cost_of(usage, "claude-opus-5-6", "claude")
+        for component, value in {
+            "input": 8.8,
+            "cache_write": 28.6,
+            "cache_read": 0.44,
+            "output": 44.0,
+            "server_tools": 0.0,
+        }.items():
+            self.assertAlmostEqual(cost[component], value)
+
+    def test_sonnet_5_6_us_inference_uses_published_multiplier(self):
+        usage = claude_usage(
+            input_tokens=1_000_000,
+            output_tokens=1_000_000,
+            cache_read=1_000_000,
+            cache_write_5m=1_000_000,
+            cache_write_1h=1_000_000,
+            inference_geo="us",
+        )
+        self.assertTrue(meter.claude_billing_supported(usage, "claude-sonnet-5-6"))
+        cost = meter.cost_of(usage, "claude-sonnet-5-6", "claude")
+        for component, value in {
+            "input": 2.2,
+            "cache_write": 7.15,
+            "cache_read": 0.11,
+            "output": 11.0,
+            "server_tools": 0.0,
+        }.items():
             self.assertAlmostEqual(cost[component], value)
 
     def test_fable_and_mythos_5_2_fast_us_pricing_uses_published_multipliers(self):
