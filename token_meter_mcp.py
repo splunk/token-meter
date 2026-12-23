@@ -404,6 +404,8 @@ def caller_context():
     return {
         "runtime": os.environ.get("TOKEN_METER_CALLER", ""),
         "project": os.environ.get("TOKEN_METER_PROJECT") or os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd(),
+        # Claude Code names the session that launched this server; it wins over project matching.
+        "session_id": os.environ.get("CLAUDE_CODE_SESSION_ID", ""),
     }
 
 
