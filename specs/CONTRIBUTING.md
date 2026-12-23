@@ -42,6 +42,8 @@ The repository already includes the Codex and Claude adapters in `.codex/`
 and `.claude/`. No generation step is needed after cloning. The source files
 for project skills and roles live in `.agents/skills/` and `.agents/roles/`.
 OpenCode and Pi read `.agents/skills/` directly.
+If a skill or role change affects an adapter in `.claude/` or `.codex/`,
+update that adapter manually.
 
 Run the workflow checks from the repository root.
 
