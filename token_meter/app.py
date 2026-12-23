@@ -70,6 +70,7 @@ from token_meter.app_helpers.agents import (
 )
 from token_meter.app_helpers import local_auth as _local_auth, read_api_runtime as _read_api_runtime
 from token_meter.app_helpers import server_restart as _server_restart
+from token_meter.app_helpers.session_context import state_context as _state_context
 from token_meter.app_helpers.capabilities import (
     SKILL_PATH_RE,
     _ACTION_TOKEN,
@@ -5151,15 +5152,7 @@ def build_state(source, tot, cost, total_tokens, total_cost, series, executions,
     )
     tool_data = tool_summary(executions)
     model_identity = public_session_model_identity(source.get("model_identity"))
-    context_window = (source.get("context_window") or
-                      max((e.get("context_window") or 0 for e in executions), default=0) or None)
-    context_peak = max(
-        int(source.get("context_latest") or 0),
-        max((e.get("context_tokens") or (e.get("tokens") or {}).get("input") or 0
-             for e in executions), default=0),
-    )
-    context_latest = int(source.get("context_latest") or
-                         (executions[-1].get("context_tokens") or 0 if executions else 0))
+    context_window, context_latest, context_peak = _state_context(source, executions)
     context_pct = (context_latest / context_window) if context_window else None
     context_peak_pct = (context_peak / context_window) if context_window else None
     tools_loaded = int(source.get("tools_loaded") or 0)
