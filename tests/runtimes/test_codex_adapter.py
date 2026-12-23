@@ -256,6 +256,26 @@ class CodexRuntimeAdapterTests(unittest.TestCase):
 
 
 
+    def test_context_counts_input_and_output_like_the_codex_cli(self):
+        # Codex's footer and /status count last_token_usage.total_tokens as the context in use.
+        self.adapter.compatibility = meter._codex_compatibility()
+        rows = list(self.rows)
+        rows[6] = json.loads(json.dumps(rows[6]))
+        rows[6]["payload"]["info"]["last_token_usage"]["total_tokens"] = 125
+        self._write(rows)
+        source = self.adapter.discover_legacy(self.context)[0]
+        detail = self.adapter.recompute_legacy(source)
+        summary = self.adapter.summarize_legacy(source)
+        self.assertEqual(detail["executions"][-1]["context_tokens"], 125)
+        self.assertEqual(detail["executions"][-1]["context_pct"], 0.125)
+        self.assertEqual(summary["context"]["latest"], 125)
+        self.assertEqual(summary["context"]["latest_pct"], 0.125)
+        # A rollout without a reported total falls back to input plus output.
+        self._write(self.rows)
+        source = self.adapter.discover_legacy(self.context)[0]
+        self.assertEqual(self.adapter.summarize_legacy(source)["context"]["latest"], 120)
+        self.assertEqual(self.adapter.recompute_legacy(source)["executions"][-1]["context_tokens"], 120)
+
     def _write_trace(self, name, rows, mtime=2):
         path = self.trace.parent / f"rollout-{name}.jsonl"
         path.write_text("".join(json.dumps(row) + "\n" for row in rows))

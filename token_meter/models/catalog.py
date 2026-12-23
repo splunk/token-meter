@@ -452,15 +452,48 @@ ZERO_PRICE = {"input": 0.0, "output": 0.0, "cache_write": 0.0, "cache_read": 0.0
 # model ids are absent on purpose: their window stays unknown, never guessed.
 CLAUDE_CONTEXT_WINDOWS_REVIEWED_ON = "2026-12-23"
 CLAUDE_CONTEXT_WINDOWS_SOURCE = "https://platform.claude.com/docs/en/about-claude/models/overview"
+# Claude Code's bundled model catalog (CLI 2.1.328, runtime.max_input_tokens) gives the same
+# windows and adds the earlier 1M models below; it is what the CLI's context meter divides by.
+CLAUDE_CONTEXT_WINDOWS_CLI_SOURCE = "Claude Code 2.1.328 bundled model catalog"
 CLAUDE_CONTEXT_WINDOWS = {
     "claude-fable-5-2": 1_000_000,
     "claude-fable-5-1": 1_000_000,
+    "claude-fable-5": 1_000_000,
     "claude-opus-5-6": 1_000_000,
     "claude-opus-5-5": 1_000_000,
+    "claude-opus-5": 1_000_000,
+    "claude-opus-4-8": 1_000_000,
+    "claude-opus-4-7": 1_000_000,
+    "claude-opus-4-6": 1_000_000,
     "claude-sonnet-5-6": 1_000_000,
     "claude-sonnet-5-5": 1_000_000,
+    "claude-sonnet-5": 1_000_000,
+    "claude-sonnet-4-6": 1_000_000,
     "claude-haiku-5-5": 1_000_000,
+    "claude-haiku-4-5": 200_000,
+    "claude-opus-4-1": 200_000,
 }
+CLAUDE_1M_CONTEXT_WINDOW = 1_000_000
+# Native spellings of one model: Bedrock ARN/region/provider prefixes, then dated and versioned suffixes.
+_CLAUDE_WINDOW_PREFIX_RE = re.compile(
+    r"^(?:arn:aws(?:-[a-z0-9-]+)?:bedrock:[a-z0-9-]+:[0-9]{12}:inference-profile/)?"
+    r"(?:(?:us|eu|apac|global|jp|au)\.)?(?:anthropic[./:])?"
+)
+_CLAUDE_WINDOW_SUFFIX_RE = re.compile(r"(?:[-@][0-9]{8})?(?:-v[0-9]+(?::[0-9]+)?)?$")
+
+
+def claude_context_window(model_id):
+    """Return the context window Claude Code shows for one native model id, or None."""
+
+    text = str(model_id or "").strip().lower()
+    if not text:
+        return None
+    # Claude Code runs any `[1m]` model id with the 1M window.
+    if re.search(r"\[1m\]$", text):
+        return CLAUDE_1M_CONTEXT_WINDOW
+    text = _CLAUDE_WINDOW_PREFIX_RE.sub("", text, count=1)
+    text = _CLAUDE_WINDOW_SUFFIX_RE.sub("", text, count=1)
+    return CLAUDE_CONTEXT_WINDOWS.get(text)
 
 CACHE_WINDOW_REVIEWED_ON = "2026-10-29"
 CACHE_WINDOW_SOURCES = (

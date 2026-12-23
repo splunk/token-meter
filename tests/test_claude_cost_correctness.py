@@ -1936,7 +1936,7 @@ class ClaudeContextWindowTests(unittest.TestCase):
         self.assertAlmostEqual(chart_row["context_pct"], 0.15)
 
     def test_undocumented_claude_model_keeps_context_unavailable(self):
-        execution, chart_row = self.executions_for("claude-opus-4-8")
+        execution, chart_row = self.executions_for("claude-mythos-5-2")
 
         self.assertIsNone(execution["context_window"])
         self.assertIsNone(execution["context_pct"])

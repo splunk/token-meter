@@ -37,7 +37,7 @@ from token_meter.runtimes.claude_rewind import (
 from token_meter.runtimes.claude_worktrees import session_branch
 from token_meter.domain.cache_window import CacheRequestTracker
 from token_meter.domain.usage import latest_model
-from token_meter.models.catalog import CLAUDE_CONTEXT_WINDOWS
+from token_meter.models.catalog import claude_context_window
 from token_meter.domain.tools import session_capabilities
 from token_meter.domain.usage import normalize_reported_token_count
 from token_meter.runtimes.claude_agent_facts import agent_identity, dominant_effort, own_models, turn_effort
@@ -2087,7 +2087,7 @@ class ClaudeRuntimeAdapter:
                                              native_type="user",
                                              native_subtype="tool_result"))
     
-            context_window = CLAUDE_CONTEXT_WINDOWS.get(str(model or "").lower())
+            context_window = claude_context_window(model)
             context_pct = (in_tok / context_window) if context_window else None
             series.append({
                 "i": idx,
@@ -2252,7 +2252,7 @@ class ClaudeRuntimeAdapter:
         day_cost = defaultdict(float)
         approx = False
         price_complete = True
-        latest_context = 0
+        latest_context, latest_context_model = 0, None
         context_samples = []
         primary_model = source.get("model") or "unknown-model"
         input_complete = True
@@ -2277,7 +2277,8 @@ class ClaudeRuntimeAdapter:
                 continue
             # Subagent requests use their own prefix; they never refresh the main thread's cache.
             # Older builds wrote subagent rows inline, marked isSidechain.
-            if not rec.get("side") and not _is_subagent_owner(owned_msgs[index].get("_owner_path")):
+            main_thread = not rec.get("side") and not _is_subagent_owner(owned_msgs[index].get("_owner_path"))
+            if main_thread:
                 position = bisect.bisect_right(request_starts, rec["ts"]) - 1
                 cache_tracker.observe(
                     rec.get("last_ts") or rec["ts"], rec["model"], usage,
@@ -2286,12 +2287,11 @@ class ClaudeRuntimeAdapter:
             input_complete = input_complete and usage["input_available"]
             output_complete = output_complete and usage["output_available"]
             primary_model = rec["model"] or primary_model
-            latest_context = (
-                int(usage.get("input_tokens") or 0)
-                + int(usage.get("cache_read_input_tokens") or 0)
-                + int(usage.get("cache_creation_input_tokens") or 0)
-            )
-            context_samples.append(latest_context)
+            if main_thread:  # Claude Code's context meter counts the main thread only.
+                latest_context = sum(int(usage.get(key) or 0) for key in (
+                    "input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
+                latest_context_model = rec["model"]
+                context_samples.append(latest_context)
             _, missing = price_for(rec["model"], "claude", at=rec["ts"])
             cost_available = (
                 not missing
@@ -2393,12 +2393,9 @@ class ClaudeRuntimeAdapter:
         )
         if branch:
             row["_branch"] = branch  # Dashboard-only: /logs projects it; "_" keeps it off every other surface.
-        row["context"] = {
-            "latest": latest_context,
-            "window": None,
-            "latest_pct": None,
-            "estimated": False,
-        }
+        window = claude_context_window(latest_context_model)
+        row["context"] = {"latest": latest_context, "window": window, "estimated": False,
+                          "latest_pct": latest_context / window if window else None}
         row["_context_samples"] = context_samples[-CURRENT_SESSION_CONTEXT_SAMPLES:]
         row["terminal"] = bool(msgs and msgs[-1].get("stop_reason") == "end_turn")
         attach_provider_work_requests(
