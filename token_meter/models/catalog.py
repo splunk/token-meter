@@ -449,30 +449,44 @@ DEFAULT_MODELS = {
 ZERO_PRICE = {"input": 0.0, "output": 0.0, "cache_write": 0.0, "cache_read": 0.0}
 
 # Context windows Claude Code divides by. Unlisted model ids are absent on purpose:
-# their window stays unknown, never guessed (Claude Code itself falls back to 200k).
+# their window stays unknown, never guessed (Claude Code itself assumes 1M for them).
 CLAUDE_CONTEXT_WINDOWS_REVIEWED_ON = "2026-12-23"
 CLAUDE_CONTEXT_WINDOWS_SOURCE = "https://platform.claude.com/docs/en/about-claude/models/overview"
 # The models overview lists the current lineup; Claude Code's bundled model catalog
-# (runtime.max_input_tokens) agrees and is the source for the earlier models below.
+# (each entry's `context.window`, CLI 2.1.328) is the source for the earlier models below.
 CLAUDE_CONTEXT_WINDOWS_CLI_SOURCE = "Claude Code 2.1.328 bundled model catalog"
 CLAUDE_CONTEXT_WINDOWS = {
     "claude-fable-5-2": 1_000_000,
     "claude-fable-5-1": 1_000_000,
     "claude-fable-5": 1_000_000,
+    "claude-mythos-5-2": 1_000_000,
+    "claude-mythos-5-1": 1_000_000,
+    "claude-mythos-5": 1_000_000,
     "claude-opus-5-6": 1_000_000,
     "claude-opus-5-5": 1_000_000,
     "claude-opus-5": 1_000_000,
     "claude-opus-4-8": 1_000_000,
     "claude-opus-4-7": 1_000_000,
-    "claude-opus-4-6": 1_000_000,
+    "claude-opus-4-6": 200_000,
+    "claude-opus-4-5": 200_000,
+    "claude-opus-4-1": 200_000,
+    "claude-opus-4-0": 200_000,
+    "claude-opus-4": 200_000,
     "claude-sonnet-5-6": 1_000_000,
     "claude-sonnet-5-5": 1_000_000,
     "claude-sonnet-5": 1_000_000,
-    "claude-sonnet-4-6": 1_000_000,
+    "claude-sonnet-4-6": 200_000,
+    "claude-sonnet-4-5": 200_000,
+    "claude-sonnet-4-0": 200_000,
+    "claude-sonnet-4": 200_000,
     "claude-haiku-5-5": 1_000_000,
     "claude-haiku-4-5": 200_000,
-    "claude-opus-4-1": 200_000,
 }
+# Claude Code gives these a 200k window with a 1M maximum: it divides by 200k, even when its
+# downloaded catalog declares 1M, unless the session runs the `[1m]` model or the 1M beta.
+CLAUDE_EXTENDABLE_CONTEXT_MODELS = frozenset({
+    "claude-opus-4-6", "claude-sonnet-4-6", "claude-sonnet-4-5", "claude-sonnet-4-0", "claude-sonnet-4",
+})
 CLAUDE_1M_CONTEXT_WINDOW = 1_000_000
 # Native spellings of one model: Bedrock ARN/region/provider prefixes, then dated and versioned suffixes.
 _CLAUDE_WINDOW_PREFIX_RE = re.compile(
@@ -482,18 +496,25 @@ _CLAUDE_WINDOW_PREFIX_RE = re.compile(
 _CLAUDE_WINDOW_SUFFIX_RE = re.compile(r"(?:[-@][0-9]{8})?(?:-v[0-9]+(?::[0-9]+)?)?$")
 
 
-def claude_context_window(model_id):
-    """Return the context window Claude Code shows for one native model id, or None."""
+def claude_window_key(model_id):
+    """Return (catalog key, has [1m] suffix) for one native Claude model id."""
 
     text = str(model_id or "").strip().lower()
-    if not text:
-        return None
-    # Claude Code runs any `[1m]` model id with the 1M window.
-    if re.search(r"\[1m\]$", text):
-        return CLAUDE_1M_CONTEXT_WINDOW
+    # Claude Code runs any `[1m]` model id with the 1M window unless 1M context is disabled,
+    # and drops a `[1m]` or `[2m]` suffix before looking a model up.
+    one_m = bool(re.search(r"\[1m\]$", text))
+    text = re.sub(r"\[[12]m\]$", "", text)
     text = _CLAUDE_WINDOW_PREFIX_RE.sub("", text, count=1)
-    text = _CLAUDE_WINDOW_SUFFIX_RE.sub("", text, count=1)
-    return CLAUDE_CONTEXT_WINDOWS.get(text)
+    return _CLAUDE_WINDOW_SUFFIX_RE.sub("", text, count=1), one_m
+
+
+def claude_context_window(model_id):
+    """Return the context window Claude Code's built-in catalog gives one native model id, or None."""
+
+    key, one_m = claude_window_key(model_id)
+    if one_m:
+        return CLAUDE_1M_CONTEXT_WINDOW
+    return CLAUDE_CONTEXT_WINDOWS.get(key) if key else None
 
 CACHE_WINDOW_REVIEWED_ON = "2026-10-29"
 CACHE_WINDOW_SOURCES = (

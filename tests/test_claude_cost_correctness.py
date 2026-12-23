@@ -2,6 +2,7 @@ import json
 import os
 import tempfile
 import unittest
+import tests  # noqa: F401  (applies the suite's Claude window isolation in a narrow discover)
 from pathlib import Path
 from unittest import mock
 
@@ -1961,7 +1962,7 @@ class ClaudeContextWindowTests(unittest.TestCase):
         self.assertAlmostEqual(summary["latest_pct"], 0.75)
 
     def test_undocumented_claude_model_keeps_context_unavailable(self):
-        execution, chart_row = self.executions_for("claude-mythos-5-2")
+        execution, chart_row = self.executions_for("claude-nova-9")
 
         self.assertIsNone(execution["context_window"])
         self.assertIsNone(execution["context_pct"])

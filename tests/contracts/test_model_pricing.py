@@ -65,9 +65,9 @@ class ModelPricingBoundaryTests(unittest.TestCase):
                 self.assertEqual(quote.matched_rule, model_id)
                 self.assertEqual(model_tier(model_id), "frontier")
 
-        # The models overview lists Fable 5.2's window; Mythos 5.2's is unpublished, so it stays unknown.
+        # The models overview lists Fable 5.2's window; Claude Code's bundled catalog gives Mythos 5.2's.
         self.assertEqual(CLAUDE_CONTEXT_WINDOWS["claude-fable-5-2"], 1_000_000)
-        self.assertNotIn("claude-mythos-5-2", CLAUDE_CONTEXT_WINDOWS)
+        self.assertEqual(CLAUDE_CONTEXT_WINDOWS["claude-mythos-5-2"], 1_000_000)
 
     def test_claude_context_window_matches_claude_code_for_every_spelling(self):
         # Claude Code 2.1.328 resolves dated, Bedrock, Vertex and [1m] ids to one model's window.
@@ -76,25 +76,29 @@ class ModelPricingBoundaryTests(unittest.TestCase):
             "claude-opus-5": 1_000_000,
             "claude-opus-4-8": 1_000_000,
             "claude-sonnet-5": 1_000_000,
-            "claude-sonnet-4-6": 1_000_000,
-            "CLAUDE-OPUS-4-6": 1_000_000,
+            "claude-sonnet-4-6": 200_000,
+            "CLAUDE-OPUS-4-6": 200_000,
+            "claude-sonnet-4-5-20250929": 200_000,
+            "claude-mythos-5-2": 1_000_000,
             "us.anthropic.claude-sonnet-5-5-v1:0": 1_000_000,
             "global.anthropic.claude-opus-4-7-v1": 1_000_000,
             "anthropic.claude-haiku-4-5-20251001-v1:0": 200_000,
             "claude-haiku-4-5-20251001": 200_000,
             "claude-opus-4-1@20250805": 200_000,
             "claude-opus-4-1-20250805": 200_000,
+            "claude-opus-5-6-20261201": 1_000_000,
+            "us.anthropic.claude-sonnet-5-6-v1:0": 1_000_000,
             "arn:aws:bedrock:us-east-1:123456789012:inference-profile/us.anthropic.claude-opus-5-v1:0": 1_000_000,
             "arn:aws:bedrock:us-west-2:123456789012:application-inference-profile/abc[1m]": 1_000_000,
             "claude-sonnet-4-5-20250929[1m]": 1_000_000,
             "arn:aws-us-gov:bedrock:us-gov-west-1:123456789012:inference-profile/"
-            "us-gov.anthropic.claude-sonnet-4-6-v1:0": 1_000_000,
+            "us-gov.anthropic.claude-sonnet-4-6-v1:0": 200_000,
         }
         for model_id, window in cases.items():
             with self.subTest(model_id=model_id):
                 self.assertEqual(claude_context_window(model_id), window)
         # Unknown and opaque ids stay unknown: an unavailable window never becomes a guess.
-        for model_id in ("", None, "claude-mythos-5-2", "claude-sonnet-4-5-20250929", "opus",
+        for model_id in ("", None, "claude-nova-9", "claude-sonnet-3-9", "opus",
                          "arn:aws:bedrock:us-west-2:123456789012:application-inference-profile/abc",
                          "claude-opus-5-5-extra"):
             with self.subTest(model_id=model_id):
