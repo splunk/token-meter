@@ -5,7 +5,8 @@ from .pricing import matching_price
 
 TIER_IDS = ("frontier", "mid_range", "efficient")
 
-# Product classifications based on provider positioning, reviewed 2026-10-08.
+# Product classifications based on provider positioning, reviewed 2026-10-08;
+# Claude rows rechecked 2026-12-23 (Opus 5.6, Sonnet 5.6, Haiku 5.5).
 # Match only these provider-scoped IDs and their bounded aliases/snapshots.
 # https://platform.claude.com/docs/en/models/overview
 # https://developers.openai.com/api/docs/models
@@ -22,16 +23,19 @@ TIER_MODELS = {
         "claude-mythos-5": "frontier",
         "claude-fable-5-1": "frontier",
         "claude-fable-5": "frontier",
+        "claude-opus-5-6": "frontier",
         "claude-opus-5-5": "frontier",
         "claude-opus-5": "frontier",
         "claude-opus-4-8": "frontier",
         "claude-opus-4-7": "frontier",
         "claude-opus-4-6": "frontier",
         "claude-opus-4-5": "frontier",
+        "claude-sonnet-5-6": "mid_range",
         "claude-sonnet-5-5": "mid_range",
         "claude-sonnet-5": "mid_range",
         "claude-sonnet-4-6": "mid_range",
         "claude-sonnet-4-5": "mid_range",
+        "claude-haiku-5-5": "efficient",
         "claude-haiku-4-5": "efficient",
         "claude-haiku-3-5": "efficient",
     },

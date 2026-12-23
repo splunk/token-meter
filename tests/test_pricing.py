@@ -116,7 +116,7 @@ class RemovedLanguageSignalTests(unittest.TestCase):
 class PricingTests(unittest.TestCase):
     def test_builtin_pricing_exposes_reviewed_primary_sources(self):
         pricing = meter.model_pricing_settings()
-        self.assertEqual(pricing["reviewed_on"], "2026-11-11")
+        self.assertEqual(pricing["reviewed_on"], "2026-12-23")
         self.assertEqual(
             [source["provider"] for source in pricing["sources"]],
             ["anthropic", "openai", "cursor", "google", "xai"],
@@ -164,7 +164,7 @@ class PricingTests(unittest.TestCase):
     def test_sonnet_5_5_uses_published_rates_in_settings_and_estimates(self):
         expected = {
             "input": 2.0, "output": 10.0,
-            "cache_write": 2.5, "cache_read": 0.2,
+            "cache_write": 2.5, "cache_read": 0.1,
         }
         with tempfile.TemporaryDirectory() as tmp:
             rows = [

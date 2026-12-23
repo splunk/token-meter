@@ -12,6 +12,7 @@ from token_meter.models.catalog import (
     GEMINI_FLASH_PRICE_UPDATE_AT,
     GPT_56_PRICE_UPDATE_AT,
     GPT_56_SOL_PRICE_UPDATE_AT,
+    CLAUDE_SONNET_55_CACHE_READ_UPDATE_AT,
     canonical_model_provider,
 )
 from token_meter.models.pricing import long_context_multipliers, quote_for
@@ -109,6 +110,51 @@ class ModelPricingBoundaryTests(unittest.TestCase):
         for model_id in ("gemini-3.9-flash", "gemini-4-hydrogenish", "gemini-4-neonish"):
             with self.subTest(model_id=model_id):
                 self.assertIsNone(model_tier(model_id))
+
+    def test_opus_and_sonnet_5_6_use_published_prices_tiers_and_windows(self):
+        # platform.claude.com/docs/en/about-claude/pricing, read 2026-12-23.
+        expected = {
+            "claude-opus-5-6": ((4.0, 20.0, 5.0, 0.20), "frontier"),
+            "claude-sonnet-5-6": ((2.0, 10.0, 2.50, 0.10), "mid_range"),
+        }
+        for model_id, (rates, tier) in expected.items():
+            with self.subTest(model_id=model_id):
+                quote = quote_for(PriceQuery(ModelRef("anthropic", model_id)))
+
+                self.assertTrue(quote.available)
+                self.assertEqual(
+                    (quote.input_per_million, quote.output_per_million,
+                     quote.cache_write_per_million, quote.cache_read_per_million),
+                    rates,
+                )
+                self.assertEqual(quote.matched_rule, model_id)
+                self.assertEqual(model_tier(model_id), tier)
+                self.assertEqual(CLAUDE_CONTEXT_WINDOWS[model_id], 1_000_000)
+
+    def test_haiku_5_5_is_an_efficient_tier_model(self):
+        self.assertEqual(model_tier("claude-haiku-5-5"), "efficient")
+
+    def test_sonnet_5_5_cache_reads_drop_on_2026_10_07(self):
+        # Release notes, 2026-10-07: cache reads $0.20 -> $0.10; other rates unchanged.
+        cutover = CLAUDE_SONNET_55_CACHE_READ_UPDATE_AT
+        self.assertEqual(
+            datetime.fromtimestamp(cutover, timezone.utc),
+            datetime(2026, 10, 7, tzinfo=timezone.utc),
+        )
+        model = ModelRef("anthropic", "claude-sonnet-5-5")
+        for observed_at, cache_read in (
+            (datetime.fromtimestamp(cutover - 1, timezone.utc), 0.20),
+            (datetime.fromtimestamp(cutover, timezone.utc), 0.10),
+            (None, 0.10),
+        ):
+            with self.subTest(observed_at=observed_at):
+                quote = quote_for(PriceQuery(model, observed_at))
+
+                self.assertTrue(quote.available)
+                self.assertEqual(quote.input_per_million, 2.0)
+                self.assertEqual(quote.output_per_million, 10.0)
+                self.assertEqual(quote.cache_write_per_million, 2.50)
+                self.assertEqual(quote.cache_read_per_million, cache_read)
 
     def test_gpt_6_3_astra_uses_published_openai_rates_and_tier(self):
         # developers.openai.com/api/docs/pricing, read 2026-12-14.
