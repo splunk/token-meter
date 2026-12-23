@@ -5,7 +5,8 @@ from .pricing import matching_price
 
 TIER_IDS = ("frontier", "mid_range", "efficient")
 
-# Product classifications based on provider positioning, reviewed 2026-10-08.
+# Product classifications based on provider positioning, reviewed 2026-10-08;
+# Claude rows rechecked 2026-12-23 (Opus 5.6, Sonnet 5.6, Haiku 5.5).
 # Match only these provider-scoped IDs and their bounded aliases/snapshots.
 # https://platform.claude.com/docs/en/models/overview
 # https://developers.openai.com/api/docs/models

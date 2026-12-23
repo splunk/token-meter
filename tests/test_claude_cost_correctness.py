@@ -98,6 +98,34 @@ class ClaudeCostCalculationTests(unittest.TestCase):
         }.items():
             self.assertAlmostEqual(cost[component], value)
 
+    def test_sonnet_5_5_cache_reads_are_priced_by_request_date(self):
+        # Release notes, 2026-10-07: cache reads $0.20 -> $0.10; nothing else changed.
+        from token_meter.app_helpers.common import _has_scheduled_builtin_prices
+        from token_meter.models.catalog import CLAUDE_SONNET_55_CACHE_READ_UPDATE_AT as cutover
+
+        usage = claude_usage(
+            input_tokens=1_000_000,
+            output_tokens=1_000_000,
+            cache_read=1_000_000,
+            cache_write_5m=1_000_000,
+            inference_geo="global",
+        )
+        for at, cache_read in ((cutover - 1, 0.20), (cutover, 0.10)):
+            with self.subTest(at=at):
+                price, unavailable = meter.price_for("claude-sonnet-5-5", "claude", at=at)
+                self.assertFalse(unavailable)
+                self.assertEqual(price, {
+                    "input": 2.0, "output": 10.0,
+                    "cache_write": 2.5, "cache_read": cache_read,
+                })
+                cost = meter.cost_of(usage, "claude-sonnet-5-5", "claude", at=at)
+                self.assertAlmostEqual(cost["cache_read"], cache_read)
+                self.assertAlmostEqual(cost["input"], 2.0)
+                self.assertAlmostEqual(cost["output"], 10.0)
+        # A saved equal rate stays an override instead of collapsing into the dated built-in.
+        self.assertTrue(_has_scheduled_builtin_prices("claude", "claude-sonnet-5-5"))
+        self.assertFalse(_has_scheduled_builtin_prices("claude", "claude-sonnet-5-6"))
+
     def test_haiku_5_5_uses_published_rate_cards_split_at_100k_prompt(self):
         price, unavailable = meter.price_for("claude-haiku-5-5", "claude")
         self.assertFalse(unavailable)
