@@ -448,12 +448,12 @@ DEFAULT_MODELS = {
 }
 ZERO_PRICE = {"input": 0.0, "output": 0.0, "cache_write": 0.0, "cache_read": 0.0}
 
-# Documented context windows for the current Claude lineup. Older or unlisted
-# model ids are absent on purpose: their window stays unknown, never guessed.
+# Context windows Claude Code divides by. Unlisted model ids are absent on purpose:
+# their window stays unknown, never guessed (Claude Code itself falls back to 200k).
 CLAUDE_CONTEXT_WINDOWS_REVIEWED_ON = "2026-12-23"
 CLAUDE_CONTEXT_WINDOWS_SOURCE = "https://platform.claude.com/docs/en/about-claude/models/overview"
-# Claude Code's bundled model catalog (CLI 2.1.328, runtime.max_input_tokens) gives the same
-# windows and adds the earlier 1M models below; it is what the CLI's context meter divides by.
+# The models overview lists the current lineup; Claude Code's bundled model catalog
+# (runtime.max_input_tokens) agrees and is the source for the earlier models below.
 CLAUDE_CONTEXT_WINDOWS_CLI_SOURCE = "Claude Code 2.1.328 bundled model catalog"
 CLAUDE_CONTEXT_WINDOWS = {
     "claude-fable-5-2": 1_000_000,
@@ -477,7 +477,7 @@ CLAUDE_1M_CONTEXT_WINDOW = 1_000_000
 # Native spellings of one model: Bedrock ARN/region/provider prefixes, then dated and versioned suffixes.
 _CLAUDE_WINDOW_PREFIX_RE = re.compile(
     r"^(?:arn:aws(?:-[a-z0-9-]+)?:bedrock:[a-z0-9-]+:[0-9]{12}:inference-profile/)?"
-    r"(?:(?:us|eu|apac|global|jp|au)\.)?(?:anthropic[./:])?"
+    r"(?:(?:us|us-gov|eu|apac|global|jp|au)\.)?(?:anthropic[./:])?"
 )
 _CLAUDE_WINDOW_SUFFIX_RE = re.compile(r"(?:[-@][0-9]{8})?(?:-v[0-9]+(?::[0-9]+)?)?$")
 

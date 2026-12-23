@@ -53,7 +53,7 @@ function chartLegendHtml(mode,cumulative=false){
   legendField('coordination','var(--coord)','Subagent or coordination executions when the log marks them separately.'),
  ].join('');
  if(mode==='context') return [
-  legendField('context','var(--c-context)','Input tokens as a share of the model context window for each execution.'),
+  legendField('context','var(--c-context)','Context tokens as a share of the model context window for each execution.'),
   legendField('70% watch','var(--warn)','Watch threshold: context is getting large enough to consider summarizing or narrowing tool output.'),
   legendField('85% high','var(--bad)','High threshold: context is close to the model window limit.'),
  ].join('')+eventMarks;
@@ -403,7 +403,7 @@ function renderOverview(s){
  $('ov-idle').textContent=wait.available?`${waitFmt(wait.avg_s)} avg · ${f(wait.sample_count)} completed ${countWord(wait.sample_count,'request')}`:'completed wait timing unavailable';
  const measured=measuredContext(context,s.availability);
  $('ov-context').textContent=measured.latest==null?'--':f(measured.latest);
- $('ov-contextsm').textContent=contextWindowNote(context,s.availability,measured.latest==null?'latest input tokens unavailable':'latest input tokens')+(context.window&&s.provider==='cursor'?' · context snapshot':'');
+ $('ov-contextsm').textContent=contextWindowNote(context,s.availability,measured.latest==null?'latest context tokens unavailable':'latest context tokens')+(context.window&&s.provider==='cursor'?' · context snapshot':'');
  $('ov-loaded-label').textContent=tools.loaded_known?'Catalog advertised':'Tool types observed';
  $('ov-loaded').textContent=f(tools.loaded||0);
  $('ov-loadedsm').textContent=tools.loaded_known?`${f(tools.eager||0)} eager · ${f(tools.deferred||0)} deferred · partial catalog`:`${f(tools.unique_used||0)} observed · catalog unavailable`;

@@ -1935,6 +1935,31 @@ class ClaudeContextWindowTests(unittest.TestCase):
         self.assertAlmostEqual(execution["context_pct"], 0.15)
         self.assertAlmostEqual(chart_row["context_pct"], 0.15)
 
+    def test_detail_and_summary_context_follow_the_main_thread(self):
+        def turn(message_id, model, context, second, sidechain=False):
+            row = assistant(message_id, claude_usage(input_tokens=context, output_tokens=1),
+                            timestamp=f"2026-09-07T00:00:0{second}.000Z")
+            row["message"]["model"] = model
+            row["isSidechain"] = sidechain
+            return row
+
+        self.trace.write_text("".join(json.dumps(row) + "\n" for row in (
+            turn("m1", "claude-haiku-4-5-20251001", 150_000, 1),
+            turn("m2", "claude-opus-4-8", 40_000, 2, sidechain=True),
+        )))
+        subagent = self.trace.with_suffix("") / "subagents" / "agent-a1.jsonl"
+        subagent.parent.mkdir(parents=True)
+        subagent.write_text(json.dumps(turn("m3", "claude-opus-4-8", 30_000, 3, sidechain=True)) + "\n")
+        source = self.adapter.discover_legacy(DiscoveryContext(home=str(self.root)))[0]
+
+        # A later subagent turn on another model must not replace the parent's context or window.
+        context = self.adapter.recompute_legacy(source)["context"]
+        self.assertEqual((context["latest"], context["peak"], context["window"]), (150_000, 150_000, 200_000))
+        self.assertAlmostEqual(context["latest_pct"], 0.75)
+        summary = self.adapter.summarize_legacy(source)["context"]
+        self.assertEqual((summary["latest"], summary["window"]), (150_000, 200_000))
+        self.assertAlmostEqual(summary["latest_pct"], 0.75)
+
     def test_undocumented_claude_model_keeps_context_unavailable(self):
         execution, chart_row = self.executions_for("claude-mythos-5-2")
 

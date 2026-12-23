@@ -260,11 +260,14 @@ def codex_context_tokens(usage):
 
     Codex counts ``last_token_usage.total_tokens`` (input, cached input and output) as the
     tokens in the context window; older rollouts without a total fall back to the same sum.
+    Without a total or usable input there is no measured context, so it stays 0 as before.
     """
 
     total = int(usage.get("total_tokens") or 0)
     if total:
         return total
+    if not usage.get("input_available"):
+        return 0
     return (int(usage.get("input_tokens") or 0) + int(usage.get("cache_read_input_tokens") or 0)
             + int(usage.get("output_tokens") or 0))
 

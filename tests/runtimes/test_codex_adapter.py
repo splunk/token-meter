@@ -275,6 +275,9 @@ class CodexRuntimeAdapterTests(unittest.TestCase):
         source = self.adapter.discover_legacy(self.context)[0]
         self.assertEqual(self.adapter.summarize_legacy(source)["context"]["latest"], 120)
         self.assertEqual(self.adapter.recompute_legacy(source)["executions"][-1]["context_tokens"], 120)
+        # Without a total or consistent input, output alone is not reported as context.
+        self.assertEqual(codex_runtime.codex_context_tokens(codex_runtime.codex_usage(
+            {"input_tokens": 10, "cached_input_tokens": 50, "output_tokens": 7})), 0)
 
     def _write_trace(self, name, rows, mtime=2):
         path = self.trace.parent / f"rollout-{name}.jsonl"

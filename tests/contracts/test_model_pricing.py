@@ -87,6 +87,8 @@ class ModelPricingBoundaryTests(unittest.TestCase):
             "arn:aws:bedrock:us-east-1:123456789012:inference-profile/us.anthropic.claude-opus-5-v1:0": 1_000_000,
             "arn:aws:bedrock:us-west-2:123456789012:application-inference-profile/abc[1m]": 1_000_000,
             "claude-sonnet-4-5-20250929[1m]": 1_000_000,
+            "arn:aws-us-gov:bedrock:us-gov-west-1:123456789012:inference-profile/"
+            "us-gov.anthropic.claude-sonnet-4-6-v1:0": 1_000_000,
         }
         for model_id, window in cases.items():
             with self.subTest(model_id=model_id):
