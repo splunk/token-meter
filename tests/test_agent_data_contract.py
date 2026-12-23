@@ -557,6 +557,36 @@ global.fetch=async url=>{{urls.push(url);const r=replies.shift();return {{ok:r.s
         self.assertEqual(selected["id"], "exact")
         self.assertEqual(resolution, "matched")
 
+    def _sibling_claude_runs(self, own_age=600):
+        now = meter.time.time()
+        base = {**self.source, "provider": "claude", "client": "claude_desktop"}
+        own = {**base, "id": "own-run", "mtime": now - own_age}
+        sibling = {**base, "id": "sibling-run", "mtime": now}
+        return own, sibling
+
+    def test_current_run_resolution_prefers_the_callers_own_session(self):
+        own, sibling = self._sibling_claude_runs()
+        caller = {"runtime": "claude", "project": own["project"], "session_id": "own-run"}
+        selected, resolution = meter.resolve_agent_source(caller=caller, sources=[sibling, own])
+        self.assertEqual((selected["id"], resolution), ("own-run", "matched"))
+        resumed = {**own, "id": "desktop-local-id", "desktop_resume_id": "own-run"}
+        selected, _ = meter.resolve_agent_source(caller=caller, sources=[sibling, resumed])
+        self.assertEqual(selected["id"], "desktop-local-id")
+
+    def test_current_run_resolution_falls_back_when_the_callers_session_is_unusable(self):
+        own, sibling = self._sibling_claude_runs(own_age=meter.AGENT_CURRENT_MAX_AGE_S + 1)
+        for session_id, sources in (("own-run", [sibling, own]), ("undiscovered", [sibling])):
+            caller = {"runtime": "claude", "project": own["project"], "session_id": session_id}
+            selected, resolution = meter.resolve_agent_source(caller=caller, sources=sources)
+            self.assertEqual((selected["id"], resolution), ("sibling-run", "matched"))
+
+    def test_current_run_resolution_keeps_the_session_id_inside_the_callers_runtime(self):
+        own, _ = self._sibling_claude_runs()
+        caller = {"runtime": "codex", "project": "/another/repository", "session_id": "own-run"}
+        selected, resolution = meter.resolve_agent_source(caller=caller, sources=[own])
+        self.assertIsNone(selected)
+        self.assertIn("No Codex run matched", resolution)
+
     def test_current_run_resolution_rejects_stale_implicit_match(self):
         stale = {**self.source, "mtime": meter.time.time() - meter.AGENT_CURRENT_MAX_AGE_S - 1}
         selected, resolution = meter.resolve_agent_source(

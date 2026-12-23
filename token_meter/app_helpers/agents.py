@@ -5,7 +5,7 @@ import os
 import shlex
 import time
 
-from token_meter.app_helpers.common import compact_text
+from token_meter.app_helpers.common import AGENT_CURRENT_MAX_AGE_S, compact_text, fold_child_source
 
 
 def agent_access_command_display(command):
@@ -44,6 +44,25 @@ AGENT_USAGE_WINDOWS = {"today": 1, "7d": 7, "14d": 14}
 
 def agent_as_of():
     return time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime())
+
+
+def caller_own_source(caller, candidates):
+    """The caller's own run, named by its host's session id, when found and recent.
+
+    Claude Code gives each MCP server CLAUDE_CODE_SESSION_ID, so two sessions in
+    one project no longer resolve to whichever wrote last. Returns None, so the
+    caller falls back to project matching, when there is no id, the run is not
+    discovered yet, or it has gone stale (an MCP server keeps its id after /clear).
+    """
+    session_id = str((caller or {}).get("session_id") or "").strip()
+    if not session_id:
+        return None
+    for row in candidates:
+        if session_id in (row.get("id"), row.get("desktop_resume_id")):
+            mtime = float(row.get("mtime") or 0)
+            if mtime and time.time() - mtime <= AGENT_CURRENT_MAX_AGE_S:
+                return fold_child_source(row, candidates)
+    return None
 
 
 def agent_project_key(value):

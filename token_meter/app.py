@@ -66,6 +66,7 @@ from token_meter.app_helpers.agents import (
     agent_project_name,
     agent_usage_day_keys,
     agent_usage_tool_categories,
+    caller_own_source,
 )
 from token_meter.app_helpers import local_auth as _local_auth, read_api_runtime as _read_api_runtime
 from token_meter.app_helpers import server_restart as _server_restart
@@ -9531,6 +9532,9 @@ def resolve_agent_source(session_id=None, caller=None, sources=None):
     provider = agent_provider(caller.get("runtime") or caller.get("provider"))
     project = agent_project_key(caller.get("project") or caller.get("cwd"))
     candidates = [row for row in sources if not provider or row.get("provider") == provider]
+    own = caller_own_source(caller, candidates)
+    if own:
+        return own, "matched"
     if project:
         exact_matches = []
         ancestor_matches = []
