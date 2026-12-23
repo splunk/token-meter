@@ -36,9 +36,9 @@ class SessionSummaryStatsTests(unittest.TestCase):
         self.assertEqual(row["model_stats"][0]["reasoning_unavailable_executions"], 1)
         self.assertEqual(row["primary_model"], "claude-sonnet-4-6")
         self.assertEqual(row["context"]["latest"], 150)
-        # Claude Code divides by Sonnet 4.6's 1M window; the summary row matches it.
-        self.assertEqual(row["context"]["window"], 1_000_000)
-        self.assertEqual(row["context"]["latest_pct"], 150 / 1_000_000)
+        # Claude Code divides Sonnet 4.6 by its 200k standard window (1M needs `[1m]` or the beta).
+        self.assertEqual(row["context"]["window"], 200_000)
+        self.assertEqual(row["context"]["latest_pct"], 150 / 200_000)
         self.assertEqual(row["_context_samples"], [150])
         self.assertTrue(row["terminal"])
         self.assertEqual(row["usage_basis"], "reported")

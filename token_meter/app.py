@@ -680,6 +680,7 @@ from token_meter.quotas.common import (
 from token_meter.quotas import cursor as cursor_quotas
 from token_meter.quotas import openai as openai_quotas
 from token_meter.quotas.registry import QuotaRegistry
+from token_meter.runtimes.claude_window import claude_window_fingerprint
 from token_meter.runtimes.cursor import (
     CURSOR_TOOL_ALIASES,
     CURSOR_TOOL_IDENTITIES,
@@ -4883,7 +4884,7 @@ def summary_cache_signature(source):
     """
     if not source:
         return None
-    return (source_revision_signature(source), pricing_fingerprint(),
+    return (source_revision_signature(source), pricing_fingerprint(), claude_window_fingerprint(),
             ("hourly-2", time.tzname, time.timezone, time.daylight))
 
 
@@ -4898,6 +4899,7 @@ def session_state_signature(source):
         path,
         source_revision_signature(source),
         file_signature(path),
+        claude_window_fingerprint(),
         pricing_fingerprint(),
     )
 

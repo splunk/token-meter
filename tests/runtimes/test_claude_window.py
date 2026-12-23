@@ -1,4 +1,5 @@
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -49,13 +50,23 @@ class ClaudeWindowSettingsTests(unittest.TestCase):
     def test_disabling_1m_context_caps_every_model_at_200k(self):
         self.settings_env({"CLAUDE_CODE_DISABLE_1M_CONTEXT": "1"})
         self.assertEqual(
-            self.windows("claude-opus-5-5", "claude-opus-5-5[1m]", "claude-haiku-4-5", "claude-unknown-9"),
-            [200_000, 200_000, 200_000, 200_000],
+            self.windows("claude-opus-5-5", "claude-opus-5-5[1m]", "claude-haiku-4-5", "claude-unknown-9", "gateway-coder"),
+            [200_000, 200_000, 200_000, 200_000, 200_000],
         )
+        self.settings_env({"CLAUDE_CODE_DISABLE_1M_CONTEXT": "1", "CLAUDE_CODE_MAX_CONTEXT_TOKENS": "128000"})
+        self.assertEqual(self.windows("gateway-coder", "claude-unknown-9", "claude-sonnet-4-5"),
+                         [128_000, None, 200_000])
+
+    def test_extendable_models_stay_at_200k_unless_the_session_runs_1m(self):
+        self.write(self.cache / "org-a-cc.json", _catalog(1, {"claude-opus-4-6": 1_000_000, "claude-sonnet-4-6": 1_000_000}))
+        self.assertEqual(self.windows("claude-opus-4-6", "claude-sonnet-4-6-20260101", "claude-sonnet-4-6[1m]"),
+                         [200_000, 200_000, 1_000_000])
 
     def test_max_context_tokens_replaces_the_window_only_with_compaction_off(self):
         self.settings_env({"CLAUDE_CODE_MAX_CONTEXT_TOKENS": "300000"})
-        self.assertEqual(self.windows("claude-opus-5-5", "claude-unknown-9"), [1_000_000, 300_000])
+        # Claude Code applies it to unrecognized (gateway) models, never to models it knows.
+        self.assertEqual(self.windows("claude-opus-5-5", "gateway-coder", "claude-sonnet-4-5-20250929", "claude-unknown-9"),
+                         [1_000_000, 300_000, 200_000, None])
         self.settings_env({"CLAUDE_CODE_MAX_CONTEXT_TOKENS": "300000", "DISABLE_COMPACT": "true"})
         self.assertEqual(self.windows("claude-opus-5-5", "claude-haiku-4-5"), [300_000, 300_000])
 
@@ -65,8 +76,15 @@ class ClaudeWindowSettingsTests(unittest.TestCase):
         self.assertEqual(self.windows("claude-opus-5-5", "claude-unknown-9"), [1_000_000, None])
 
     def test_unknown_and_1m_models_without_settings(self):
-        self.assertEqual(self.windows("claude-unknown-9", "claude-unknown-9[1m]", "", None),
-                         [None, 1_000_000, None, None])
+        self.assertEqual(self.windows("claude-unknown-9", "claude-unknown-9[1m]", "claude-opus-5-5[2m]", "", None),
+                         [None, 1_000_000, 1_000_000, None, None])
+
+    def test_fingerprint_changes_with_the_window_inputs(self):
+        settings = ClaudeWindowSettings(home=str(self.home), managed_path=str(self.managed), ttl_s=0)
+        before = settings.fingerprint()
+        self.assertEqual(before, settings.fingerprint())
+        self.settings_env({"CLAUDE_CODE_DISABLE_1M_CONTEXT": "1"})
+        self.assertNotEqual(before, settings.fingerprint())
 
     def test_unreadable_files_fall_back_to_the_built_in_table(self):
         self.write(self.home / ".claude" / "settings.json", "{not json")
@@ -75,6 +93,14 @@ class ClaudeWindowSettingsTests(unittest.TestCase):
             "bad", {"id": "claude-opus-5-5", "runtime": {"max_input_tokens": True}},
             {"id": "claude-opus-5-5", "runtime": {"max_input_tokens": -1}}]}}})
         self.assertEqual(self.windows("claude-opus-5-5", "claude-haiku-4-5"), [1_000_000, 200_000])
+
+    def test_hostile_files_are_skipped_without_raising(self):
+        self.write(self.home / ".claude" / "settings.json", "[" * 200_000)
+        self.write(self.cache / "org-a-cc.json", "{" + " " * (claude_window.MAX_SETTINGS_FILE_BYTES + 1) + "}")
+        (self.cache / "org-b-cc.json").mkdir()
+        os.symlink(self.cache / "org-a-cc.json", self.cache / "org-c-cc.json")
+        self.write(self.managed, {"env": {"CLAUDE_CODE_DISABLE_1M_CONTEXT": "1"}})
+        self.assertEqual(self.windows("claude-opus-5-5"), [200_000])
 
     def test_snapshot_keeps_only_window_inputs_and_rereads_after_its_ttl(self):
         self.settings_env({"CLAUDE_CODE_DISABLE_1M_CONTEXT": "1", "ANTHROPIC_API_KEY": "sk-secret"})
@@ -96,7 +122,18 @@ class ClaudeWindowSettingsTests(unittest.TestCase):
                 [{"model": "claude-opus-5-5", "usage": {"input_tokens": 10}}], lambda usage: usage, "claude_desktop")
         self.assertEqual((ctx["window"], calls), (500_000, [("claude-opus-5-5", "claude_desktop")]))
 
+    def test_summary_and_state_cache_keys_change_with_the_window_inputs(self):
+        from token_meter import app
+        source = {"provider": "claude", "id": "s", "path": str(self.home / "missing.jsonl")}
+        keys = []
+        for fingerprint in ("before", "after"):
+            with mock.patch.object(app, "claude_window_fingerprint", return_value=fingerprint):
+                keys.append((app.summary_cache_signature(source), app.session_state_signature(source)))
+        self.assertNotEqual(keys[0][0], keys[1][0])
+        self.assertNotEqual(keys[0][1], keys[1][1])
+
     def test_the_suite_does_not_read_this_machines_claude_settings(self):
+        import tests  # noqa: F401  (a narrow discover may not have imported the suite package)
         self.assertTrue(claude_window._DEFAULT.home.startswith("/nonexistent/"))
 
 
