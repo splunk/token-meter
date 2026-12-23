@@ -61,6 +61,11 @@ class ClaudeWindowSettingsTests(unittest.TestCase):
         self.write(self.cache / "org-a-cc.json", _catalog(1, {"claude-opus-4-6": 1_000_000, "claude-sonnet-4-6": 1_000_000}))
         self.assertEqual(self.windows("claude-opus-4-6", "claude-sonnet-4-6-20260101", "claude-sonnet-4-6[1m]"),
                          [200_000, 200_000, 1_000_000])
+        settings = ClaudeWindowSettings(home=str(self.home), managed_path=str(self.managed), ttl_s=0)
+        self.assertEqual(settings.window("claude-opus-4-6", requested_1m=True), 1_000_000)
+        self.assertEqual(settings.window("claude-opus-4-6", observed_tokens=200_000), 200_000)
+        self.assertEqual(settings.window("claude-opus-4-6", observed_tokens=200_001), 1_000_000)
+        self.assertEqual(settings.window("claude-opus-5-5", observed_tokens=2_000_000), 1_000_000)
 
     def test_max_context_tokens_replaces_the_window_only_with_compaction_off(self):
         self.settings_env({"CLAUDE_CODE_MAX_CONTEXT_TOKENS": "300000"})
@@ -117,10 +122,11 @@ class ClaudeWindowSettingsTests(unittest.TestCase):
     def test_main_thread_context_divides_by_the_sessions_client_window(self):
         calls = []
         with mock.patch.object(claude_context, "claude_code_window",
-                               side_effect=lambda model, client: calls.append((model, client)) or 500_000):
+                               side_effect=lambda *args: calls.append(args) or 500_000):
             ctx = claude_context.main_thread_context(
-                [{"model": "claude-opus-5-5", "usage": {"input_tokens": 10}}], lambda usage: usage, "claude_desktop")
-        self.assertEqual((ctx["window"], calls), (500_000, [("claude-opus-5-5", "claude_desktop")]))
+                [{"model": "claude-opus-4-6", "usage": {"input_tokens": 10}, "one_m": True},
+                 {"model": "claude-opus-4-6", "usage": {"input_tokens": 30}}], lambda usage: usage, "claude_desktop")
+        self.assertEqual((ctx["window"], calls), (500_000, [("claude-opus-4-6", "claude_desktop", True, 30)]))
 
     def test_summary_and_state_cache_keys_change_with_the_window_inputs(self):
         from token_meter import app
@@ -131,9 +137,14 @@ class ClaudeWindowSettingsTests(unittest.TestCase):
                 keys.append((app.summary_cache_signature(source), app.session_state_signature(source)))
         self.assertNotEqual(keys[0][0], keys[1][0])
         self.assertNotEqual(keys[0][1], keys[1][1])
+        codex = {**source, "provider": "codex"}
+        with mock.patch.object(app, "claude_window_fingerprint", side_effect=AssertionError("not for Codex")):
+            app.summary_cache_signature(codex)
+            app.session_state_signature(codex)
 
     def test_the_suite_does_not_read_this_machines_claude_settings(self):
-        import tests  # noqa: F401  (a narrow discover may not have imported the suite package)
+        if "." not in __name__:
+            self.skipTest("loaded without its test package, as a one-folder discover does")
         self.assertTrue(claude_window._DEFAULT.home.startswith("/nonexistent/"))
 
 

@@ -1,5 +1,6 @@
 import unittest
 import json
+import tests  # noqa: F401  (applies the suite's Claude window isolation in a narrow discover)
 import os
 import tempfile
 import threading
@@ -42,6 +43,21 @@ class SessionSummaryStatsTests(unittest.TestCase):
         self.assertEqual(row["_context_samples"], [150])
         self.assertTrue(row["terminal"])
         self.assertEqual(row["usage_basis"], "reported")
+
+    def test_claude_summary_uses_the_1m_window_the_session_requested(self):
+        # The API returns the bare id; Claude Code keeps the `[1m]` request in requestedModel.
+        def row(requested, input_tokens):
+            return {
+                "type": "assistant", "timestamp": "2026-07-02T00:00:00.000Z", "requestedModel": requested,
+                "message": {"id": "msg-1", "model": "claude-sonnet-4-6", "content": [],
+                            "usage": {"input_tokens": input_tokens, "output_tokens": 10}},
+            }
+        for requested, tokens, window in (("claude-sonnet-4-6[1m]", 150, 1_000_000),
+                                          ("claude-sonnet-4-6", 150, 200_000),
+                                          (None, 250_000, 1_000_000)):
+            with self.subTest(requested=requested, tokens=tokens):
+                summary = meter.claude_summary(self.source("claude"), [row(requested, tokens)])
+                self.assertEqual(summary["context"]["window"], window)
 
     def test_claude_summary_context_follows_the_main_thread_like_claude_code(self):
         def turn(index, model, context, sidechain=False):

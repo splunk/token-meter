@@ -4884,7 +4884,8 @@ def summary_cache_signature(source):
     """
     if not source:
         return None
-    return (source_revision_signature(source), pricing_fingerprint(), claude_window_fingerprint(),
+    claude = source.get("provider") == "claude" and claude_window_fingerprint()
+    return (source_revision_signature(source), pricing_fingerprint(), claude,
             ("hourly-2", time.tzname, time.timezone, time.daylight))
 
 
@@ -4899,7 +4900,7 @@ def session_state_signature(source):
         path,
         source_revision_signature(source),
         file_signature(path),
-        claude_window_fingerprint(),
+        source.get("provider") == "claude" and claude_window_fingerprint(),
         pricing_fingerprint(),
     )
 

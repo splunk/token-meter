@@ -1452,6 +1452,7 @@ class ClaudeRuntimeAdapter:
                     "ts": timestamp_parser(row.get("timestamp")) or 0,
                     "last_ts": timestamp_parser(row.get("timestamp")) or 0,
                     "side": bool(row.get("isSidechain")),
+                    "one_m": str(row.get("requestedModel") or "").lower().endswith("[1m]"),
                     # Claude Code records a turn's reasoning effort as perTurnEffort (older builds: effort)
                     # when the app offers the setting; unset stays unknown.
                     "effort": turn_effort(row.get("perTurnEffort") or row.get("effort")),
@@ -2086,7 +2087,7 @@ class ClaudeRuntimeAdapter:
                                              native_type="user",
                                              native_subtype="tool_result"))
     
-            context_window = claude_code_window(model, source.get("client"))
+            context_window = claude_code_window(model, source.get("client"), rec.get("one_m"), in_tok)
             context_pct = (in_tok / context_window) if context_window else None
             series.append({
                 "i": idx,

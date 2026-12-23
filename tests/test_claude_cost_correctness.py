@@ -2,6 +2,7 @@ import json
 import os
 import tempfile
 import unittest
+import tests  # noqa: F401  (applies the suite's Claude window isolation in a narrow discover)
 from pathlib import Path
 from unittest import mock
 

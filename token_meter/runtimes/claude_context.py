@@ -20,6 +20,7 @@ def main_thread_context(owned_messages, normalize_usage, client=None):
 
     latest = peak = 0
     model = None
+    one_m = False
     samples = []
     for message in owned_messages:
         if message.get("side") or is_subagent_owner(message.get("_owner_path")):
@@ -30,5 +31,7 @@ def main_thread_context(owned_messages, normalize_usage, client=None):
         latest = sum(int(usage.get(field) or 0) for field in CONTEXT_USAGE_FIELDS)
         peak = max(peak, latest)
         model = message.get("model")
+        one_m = one_m or bool(message.get("one_m"))
         samples.append(latest)
-    return {"latest": latest, "peak": peak, "window": claude_code_window(model, client), "samples": samples}
+    window = claude_code_window(model, client, one_m, peak)
+    return {"latest": latest, "peak": peak, "window": window, "samples": samples}

@@ -152,8 +152,13 @@ class ClaudeWindowSettings:
         }
         return settings
 
-    def window(self, model_id, client=None):
-        """Return the window Claude Code divides by for one model and client, or None."""
+    def window(self, model_id, client=None, requested_1m=False, observed_tokens=0):
+        """Return the window Claude Code divides by for one model and client, or None.
+
+        The API reports the bare model id, so a session started on `opus[1m]` is known from
+        Claude Code's own `requestedModel` (requested_1m) or from context that exceeded the
+        model's 200k standard window (observed_tokens).
+        """
 
         settings = self.snapshot()
         if settings["disable_compact"] and settings["max_context"]:
@@ -161,11 +166,13 @@ class ClaudeWindowSettings:
         key, one_m = claude_window_key(model_id)
         if not key and not one_m:
             return None
+        one_m = one_m or bool(requested_1m)
         catalog = settings["catalogs"]["desktop" if client == DESKTOP_CLIENT else "cli"]
         built_in = CLAUDE_CONTEXT_WINDOWS.get(key)
         window = catalog.get(key) or built_in
         if window and built_in and key in CLAUDE_EXTENDABLE_CONTEXT_MODELS:
             window = min(window, built_in)
+            one_m = one_m or int(observed_tokens or 0) > window
         max_context = settings["max_context"]
         family = bool(_CLAUDE_FAMILY_RE.match(key))
         if settings["disable_1m"]:
@@ -188,8 +195,8 @@ class ClaudeWindowSettings:
 _DEFAULT = ClaudeWindowSettings()
 
 
-def claude_code_window(model_id, client=None):
-    return _DEFAULT.window(model_id, client)
+def claude_code_window(model_id, client=None, requested_1m=False, observed_tokens=0):
+    return _DEFAULT.window(model_id, client, requested_1m, observed_tokens)
 
 
 def claude_window_fingerprint():
