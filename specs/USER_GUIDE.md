@@ -686,10 +686,14 @@ invalidation, and extension contracts.
 Token Meter reads Hermes' local aggregate session database in read-only mode.
 It deliberately excludes message and tool-payload tables, so it can show
 recorded aggregate tokens and qualifying cost without importing conversation
-content. Hermes does not provide per-call daily cost evidence, so a session
-total is not assigned to a calendar day. `HERMES_STATE_DB` takes precedence;
-otherwise Token Meter uses `HERMES_HOME/state.db`, then the default Hermes
-state location. Hermes support reads SQLite aggregate evidence, not JSONL.
+content. When Hermes records a context window and last-request prompt tokens
+in the session `model_config`, Current sessions shows that quota for local or
+cloud models. Missing window or prompt-token evidence stays unavailable rather
+than 0%. Hermes does
+not provide per-call daily cost evidence, so a session total is not assigned
+to a calendar day. `HERMES_STATE_DB` takes precedence; otherwise Token Meter
+uses `HERMES_HOME/state.db`, then the default Hermes state location. Hermes
+support reads SQLite aggregate evidence, not JSONL.
 
 ### Pi coding-agent sessions
 
