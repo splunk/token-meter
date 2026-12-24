@@ -187,6 +187,12 @@ without it, so a resumed run is `incomplete` on OpenCode and `complete` on Pi.
 This lifecycle state is independent of the deterministic cost/retry attention
 signals.
 
+The Hermes adapter reads the local SQLite session store in read-only mode. It
+selects aggregate token and cost columns, and extracts only the numeric context
+window and last-request prompt tokens from `sessions.model_config`. Message
+tables stay unread. Other `model_config` fields are not retained or projected.
+Missing context evidence remains unavailable rather than a measured zero.
+
 The Pi adapter reads only Pi-owned JSONL session files and accepts a source only
 when it has the expected Pi session header. It projects recorded usage, local
 cost, structural tool evidence (including per-call error status), and inferred
