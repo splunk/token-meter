@@ -311,25 +311,22 @@ skills, so the package targets Claude Code.
 Full details: [User guide](specs/USER_GUIDE.md#data-and-evidence) ·
 [Security policy](specs/SECURITY.md).
 
-## Known limitation: recent Cursor builds hide local token counts
+## Missing Cursor costs
 
-Recent Cursor and Agent Host builds stopped writing `composerHeaders` token counts
-to `state.vscdb`, and the newer local stores Token Meter also reads
-(`~/.cursor/projects/*/agent-transcripts`, `~/.grok/agent-host-daemon`,
-`~/.cursor/chats`, and `~/.cursor/ai-tracking/ai-code-tracking.db`) do not persist
-input, output, or cache token counts.
+Some newer Cursor and Agent Host installs keep session transcripts and
+metadata in local places Token Meter didn't read before. Token Meter now
+finds those sessions and fills in the title, project, model, and timestamps
+where they're available locally.
 
-Token Meter recovers each session's title, project, model, and timestamps from
-those local stores, so sessions still appear under **Sessions** with the right
-identity. When no local usage evidence is available, cost and context are shown
-honestly as unavailable (`--`, not `$0`) instead of guessed. A session's cost
-becomes measured again as soon as `composerHeaders` or
-`cursor.requestTraces.log` records local usage for it.
+Finding a session doesn't mean Token Meter can estimate its cost. When the
+local records don't have enough usage data for an estimate, Token Meter
+leaves the cost unavailable (`--`, not `$0`) and explains why on the session
+row. Sessions with enough local usage data still get a cost estimate.
 
-When Cursor enables `cursor.storage.authTokenEncryptionAtRest`, the local
-`cursorAuth/accessToken` is encrypted at rest in `state.vscdb`. Token Meter does
-not decrypt it, so remaining Cursor quota cannot be read locally and the
-dashboard says so explicitly on the Cursor row.
+Local Cursor account quota is a separate case. When Cursor turns on
+`cursor.storage.authTokenEncryptionAtRest` it encrypts `cursorAuth/accessToken`
+in `state.vscdb`. Token Meter doesn't decrypt it, so remaining Cursor quota
+can't be read locally on those installs and the Cursor quota row says so.
 
 ## Documentation
 
