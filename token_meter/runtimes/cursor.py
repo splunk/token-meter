@@ -240,17 +240,13 @@ def _cursor_pricing_reason(enriched, model, variant, pricing_supported, input_av
     if not enriched:
         return "transcript_only"
     if not pricing_supported:
-        if not variant and any(
-            model_alias_matches(model, "cursor", cursor_model_id)
-            for cursor_model_id in CURSOR_VARIANT_MODEL_IDS
-        ):
+        if not variant and any(model_alias_matches(model, "cursor", mid)
+                               for mid in CURSOR_VARIANT_MODEL_IDS):
             return "speed_variant_not_recorded"
         if variant in ("max", "max-fast"):
             return "max_mode_unpriced"
         return "model_unpriced"
-    if not input_available:
-        return "no_context"
-    return ""
+    return "" if input_available else "no_context"
 
 
 def cursor_model_name(composer, header=None):
@@ -319,21 +315,16 @@ class CursorRuntimeAdapter:
                  project_decoder=None, extra_projects_roots=(),
                  agent_host_sessions=None, chats_root=None,
                  ai_tracking_db=None):
-        def _path(value):
-            return Path(os.path.abspath(os.path.expanduser(str(value))))
-        self.projects_root = _path(projects_root)
-        self.database_path = _path(database_path)
-        self.request_logs = _path(request_logs) if request_logs else None
+        _p = lambda v: Path(os.path.abspath(os.path.expanduser(str(v))))
+        self.projects_root = _p(projects_root)
+        self.database_path = _p(database_path)
+        self.request_logs = _p(request_logs) if request_logs else None
         self._projects_roots = (self.projects_root,) + tuple(
-            _path(root) for root in (extra_projects_roots or ())
-            if str(root or "").strip()
-        )
-        self._agent_host_sessions = _path(agent_host_sessions) if agent_host_sessions else None
-        self._chats_root = _path(chats_root) if chats_root else None
+            _p(r) for r in (extra_projects_roots or ()) if str(r or "").strip())
+        self._agent_host_sessions = _p(agent_host_sessions) if agent_host_sessions else None
+        self._chats_root = _p(chats_root) if chats_root else None
         self._ai_tracking_db = (
-            os.path.abspath(os.path.expanduser(str(ai_tracking_db)))
-            if ai_tracking_db else ""
-        )
+            os.path.abspath(os.path.expanduser(str(ai_tracking_db))) if ai_tracking_db else "")
         self.project_resolver = project_resolver or (lambda value: value)
         self.project_decoder = project_decoder or (lambda value: value.replace("-", "/"))
         self.compatibility = dict(compatibility or {})
@@ -342,8 +333,6 @@ class CursorRuntimeAdapter:
         self._metadata_signature = None
         self._metadata_rows = {}
         self._request_cache = {}
-        self._ai_tracking_signature = None
-        self._ai_tracking_cache = {}
         self._chat_session_dir_signature = None
         self._chat_session_dir_index = {}
         self._bulk_cache = cursor_fallback_metadata.CursorFallbackCache()
@@ -423,15 +412,14 @@ class CursorRuntimeAdapter:
         ai_signature = self._ai_tracking_file_signature()
         signature = (self._database_signature(), bulk_signature, ai_signature)
         if signature != self._metadata_signature:
-            fallback_paths = self._fallback_metadata_paths()
+            ai_models = (cursor_fallback_metadata.ai_tracking_models(self._ai_tracking_db)
+                         if self._ai_tracking_db else {})
             rows = self._query_metadata()
-            fallback = cursor_fallback_metadata.fallback_metadata_index(
-                self._agent_host_sessions, self._chats_root, self._ai_tracking_db,
-                paths=fallback_paths,
-                ai_models=self._ai_tracking_models_cached(ai_signature),
-            )
-            for session_id, row in fallback.items():
-                rows.setdefault(session_id, row)
+            for sid, row in cursor_fallback_metadata.fallback_metadata_index(
+                    self._agent_host_sessions, self._chats_root, self._ai_tracking_db,
+                    paths=self._fallback_metadata_paths(),
+                    ai_models=ai_models).items():
+                rows.setdefault(sid, row)
             self._metadata_rows = rows
             self._metadata_signature = signature
         return {key: dict(value) for key, value in self._metadata_rows.items()}
@@ -439,29 +427,16 @@ class CursorRuntimeAdapter:
     def reset_metadata_cache(self):
         self._metadata_signature = None
         self._metadata_rows = {}
-        self._ai_tracking_signature = None
-        self._ai_tracking_cache = {}
         self._chat_session_dir_signature = None
         self._chat_session_dir_index = {}
         self._bulk_cache.reset()
 
     def _fallback_bulk_signature(self):
         return self._bulk_cache.bulk(
-            self._agent_host_sessions, self._chats_root, self._file_signature,
-        )
+            self._agent_host_sessions, self._chats_root, self._file_signature)
 
     def _ai_tracking_file_signature(self):
         return self._bulk_cache.ai(self._ai_tracking_db, self._file_signature)
-
-    def _ai_tracking_models_cached(self, signature):
-        """Return ``{sid: model}`` for ai-code-tracking.db, cached by signature."""
-        if signature != self._ai_tracking_signature:
-            self._ai_tracking_cache = (
-                cursor_fallback_metadata.ai_tracking_models(self._ai_tracking_db)
-                if self._ai_tracking_db else {}
-            )
-            self._ai_tracking_signature = signature
-        return dict(self._ai_tracking_cache)
 
     def _transcript_paths(self):
         paths = []
@@ -479,14 +454,6 @@ class CursorRuntimeAdapter:
         return cursor_fallback_metadata.fallback_metadata_paths(
             self._agent_host_sessions, self._chats_root,
             path_glob=(self.path_cache.paths if self.path_cache is not None else None),
-        )
-
-    def _fallback_metadata_index(self, fallback_paths=None):
-        return cursor_fallback_metadata.fallback_metadata_index(
-            self._agent_host_sessions, self._chats_root, self._ai_tracking_db,
-            paths=fallback_paths,
-            path_glob=(self.path_cache.paths if self.path_cache is not None else None),
-            ai_models=self._ai_tracking_models_cached(self._ai_tracking_file_signature()),
         )
 
     def _legacy_records(self):
@@ -718,23 +685,49 @@ class CursorRuntimeAdapter:
 
     def _session_fallback_revision(self, session_id):
         return cursor_fallback_metadata.session_fallback_revision(
-            session_id,
-            self._agent_host_sessions,
+            session_id, self._agent_host_sessions,
             self._chat_session_dir_for(session_id) if session_id else "",
-            self._ai_tracking_db,
-            self._file_signature,
-        )
+            self._ai_tracking_db, self._file_signature)
 
     def _chat_session_dir_for(self, session_id):
         if not self._chats_root:
             return ""
         signature = self._fallback_bulk_signature()
         if signature != self._chat_session_dir_signature:
-            self._chat_session_dir_index = cursor_fallback_metadata.chat_session_dir_index(
-                self._chats_root,
-            )
+            self._chat_session_dir_index = (
+                cursor_fallback_metadata.chat_session_dir_index(self._chats_root))
             self._chat_session_dir_signature = signature
         return self._chat_session_dir_index.get(session_id, "")
+
+    @staticmethod
+    def _conversation_headers(connection, session_id, composer, limit):
+        """Prefer inline headers, then read Cursor's separately paged header lists."""
+        inline = composer.get("fullConversationHeadersOnly")
+        if isinstance(inline, list) and inline:
+            return inline
+        # Range scan on the key index. Page suffixes use zero-padded indexes.
+        key = "composerConvHeaders:" + session_id
+        pages = connection.execute(
+            "SELECT value FROM cursorDiskKV WHERE key >= ? AND key < ? ORDER BY key",
+            (key + ":", key + ";"),
+        )
+        ordered, seen = [], set()
+        for (value,) in pages:
+            try:
+                page = json.loads(value)
+            except (TypeError, ValueError):
+                continue
+            if not isinstance(page, list):
+                continue
+            for item in page:
+                bubble_id = item.get("bubbleId") if isinstance(item, dict) else None
+                if not isinstance(bubble_id, str) or not bubble_id or bubble_id in seen:
+                    continue
+                seen.add(bubble_id)
+                ordered.append({"bubbleId": bubble_id})
+                if len(ordered) >= limit:
+                    return ordered
+        return ordered
 
     def snapshot(self, session_id):
         """Read one ordered conversation and discard malformed bubble values."""
@@ -754,9 +747,10 @@ class CursorRuntimeAdapter:
                 ).fetchone()
                 header = _json_object(row[6], {})
                 composer = _json_object(composer_row[0], {}) if composer_row else {}
-                ordered = composer.get("fullConversationHeadersOnly") or []
-                if not isinstance(ordered, list):
-                    ordered = []
+                inherited_limit = _fork_prefix_length(header)
+                ordered = self._conversation_headers(
+                    connection, session_id, composer, self.max_bubbles + 1 + inherited_limit,
+                )
                 inherited = self._verified_fork_prefix(connection, header, ordered)
                 if inherited:
                     ordered = ordered[inherited:]
@@ -807,9 +801,9 @@ class CursorRuntimeAdapter:
             "SELECT value FROM cursorDiskKV WHERE key=?", ("composerData:" + parent_id,),
         ).fetchone()
         parent = _json_object(parent_row[0], {}) if parent_row else {}
-        parent_ordered = parent.get("fullConversationHeadersOnly") or []
-        if not isinstance(parent_ordered, list):
-            return 0
+        parent_ordered = CursorRuntimeAdapter._conversation_headers(
+            connection, parent_id, parent, limit,
+        )
         count = 0
         for own, inherited in zip(ordered[:limit], parent_ordered):
             own_id = own.get("bubbleId") if isinstance(own, dict) else None
@@ -993,9 +987,10 @@ class CursorRuntimeAdapter:
         trace_event = compat["trace_event"]
         transcript = load(source.get("path"))
         snapshot_data = snapshot(source.get("id"))
-        enriched = bool(snapshot_data.get("available") and snapshot_data.get("bubbles"))
-        groups = (cursor_enriched_groups(snapshot_data) if enriched else
-                  cursor_transcript_groups(transcript, source))
+        groups = cursor_enriched_groups(snapshot_data) if snapshot_data.get("available") else []
+        enriched = bool(groups)
+        if not enriched:
+            groups = cursor_transcript_groups(transcript, source)
         if not groups:
             return None
         if not enriched:
@@ -1290,11 +1285,9 @@ class CursorRuntimeAdapter:
         primary_price, _ = price_for(primary_model, "cursor", primary_variant)
         pricing_supported = any(float(value or 0) > 0 for value in primary_price.values())
         pricing_reason = _cursor_pricing_reason(
-            enriched, primary_model, primary_variant, pricing_supported, input_available,
-        )
+            enriched, primary_model, primary_variant, pricing_supported, input_available)
         pricing_note = cursor_pricing_note(
-            primary_model, primary_variant, pricing_supported, reason=pricing_reason,
-        )
+            primary_model, primary_variant, pricing_supported, pricing_reason)
         source.update({
             "context_latest": latest_context or (executions[-1].get("context_tokens") if executions else 0),
             "context_window": latest_window or max((e.get("context_window") or 0 for e in executions), default=0),

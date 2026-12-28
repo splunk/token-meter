@@ -140,6 +140,7 @@ class SourceDiscoveryCacheTests(unittest.TestCase):
                     mock.patch.object(meter, "claude_desktop_index", return_value={}), \
                     mock.patch.object(meter, "GROK_SESSIONS_DIR", str(root / "no-grok-sessions")), \
                     mock.patch.object(meter, "GROK_LOG_PATH", str(root / "no-grok-log.jsonl")), \
+                    mock.patch.object(meter, "FREEHAND_SESSIONS", str(root / "no-freehand")), \
                     mock.patch.object(meter, "_summary_cache", empty_summary_cache):
                 first_source = meter.all_session_sources()[0]
                 first_signature = meter.source_mtime_signature([first_source])
@@ -298,6 +299,7 @@ class CursorTraceTests(unittest.TestCase):
                     ("AGY_BRAIN_DIR", str(root / "no-agy-brain")),
                     ("GROK_SESSIONS_DIR", str(root / "no-grok-sessions")),
                     ("GROK_LOG_PATH", str(root / "no-grok-log.jsonl")),
+                    ("FREEHAND_SESSIONS", str(root / "no-freehand")),
                     ("CLAUDE_DESKTOP_DATA_ROOTS", []),
                 ):
                     stack.enter_context(mock.patch.object(meter, name, value))

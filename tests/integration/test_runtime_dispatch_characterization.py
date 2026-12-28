@@ -10,7 +10,7 @@ class LegacyRuntimeDispatchCharacterizationTests(unittest.TestCase):
     def test_runtime_registry_has_the_current_runtimes_in_discovery_order(self):
         self.assertEqual(
             meter.runtime_registry().runtime_ids,
-            ("claude", "codex", "cursor", "opencode", "kiro", "pi", "hermes", "agy", "grok"),
+            ("claude", "codex", "cursor", "opencode", "kiro", "pi", "hermes", "agy", "grok", "freehand"),
         )
         self.assertNotIsInstance(meter.runtime_registry().get("claude"), LegacyRuntimeAdapter)
         self.assertNotIsInstance(meter.runtime_registry().get("codex"), LegacyRuntimeAdapter)
@@ -21,6 +21,7 @@ class LegacyRuntimeDispatchCharacterizationTests(unittest.TestCase):
         self.assertNotIsInstance(meter.runtime_registry().get("hermes"), LegacyRuntimeAdapter)
         self.assertNotIsInstance(meter.runtime_registry().get("agy"), LegacyRuntimeAdapter)
         self.assertNotIsInstance(meter.runtime_registry().get("grok"), LegacyRuntimeAdapter)
+        self.assertNotIsInstance(meter.runtime_registry().get("freehand"), LegacyRuntimeAdapter)
 
     def test_claude_routes_through_the_native_adapter(self):
         source = {"provider": "claude", "id": "claude-session"}
@@ -121,6 +122,17 @@ class LegacyRuntimeDispatchCharacterizationTests(unittest.TestCase):
 
         adapter.load.assert_called_once()
 
+    def test_freehand_routes_through_the_native_adapter(self):
+        source = {"provider": "freehand", "id": "freehand-session"}
+        expected = {"provider": "freehand", "marker": object()}
+        adapter = mock.Mock()
+        adapter.load.return_value = expected
+
+        with mock.patch.object(meter, "_freehand_native_adapter", return_value=adapter):
+            self.assertIs(meter.recompute(source), expected)
+
+        adapter.load.assert_called_once()
+
     def test_string_source_is_resolved_before_runtime_dispatch(self):
         source = {"provider": "codex", "id": "session-1"}
         expected = {"provider": "codex"}
@@ -142,7 +154,7 @@ class LegacyRuntimeDispatchCharacterizationTests(unittest.TestCase):
     def test_discovery_routes_each_runtime_once_in_registry_order(self):
         rows = {
             runtime_id: {"provider": runtime_id, "id": runtime_id + "-session"}
-            for runtime_id in ("claude", "codex", "cursor", "opencode", "kiro", "pi", "hermes", "agy", "grok")
+            for runtime_id in ("claude", "codex", "cursor", "opencode", "kiro", "pi", "hermes", "agy", "grok", "freehand")
         }
         opencode_adapter = mock.Mock()
         opencode_adapter.discover_legacy.return_value = (rows["opencode"],)
@@ -162,6 +174,8 @@ class LegacyRuntimeDispatchCharacterizationTests(unittest.TestCase):
         agy_adapter.discover_legacy.return_value = (rows["agy"],)
         grok_adapter = mock.Mock()
         grok_adapter.discover_legacy.return_value = (rows["grok"],)
+        freehand_adapter = mock.Mock()
+        freehand_adapter.discover_legacy.return_value = (rows["freehand"],)
         with mock.patch.object(
             meter, "_claude_native_adapter", return_value=claude_adapter
         ), mock.patch.object(
@@ -184,12 +198,15 @@ class LegacyRuntimeDispatchCharacterizationTests(unittest.TestCase):
             meter, "_agy_native_adapter", return_value=agy_adapter
         ), mock.patch.object(
             meter, "_grok_native_adapter", return_value=grok_adapter
+        ), mock.patch.object(
+            meter, "_freehand_native_adapter", return_value=freehand_adapter
         ):
             discovered = meter.all_session_sources()
 
         self.assertEqual(discovered, [
             rows["claude"], rows["codex"], rows["cursor"], rows["opencode"], rows["kiro"],
             rows["pi"], rows["hermes"], rows["agy"], rows["grok"],
+            rows["freehand"],
         ])
         claude_adapter.discover_legacy.assert_called_once()
         codex_adapter.discover_legacy.assert_called_once()
@@ -200,6 +217,7 @@ class LegacyRuntimeDispatchCharacterizationTests(unittest.TestCase):
         hermes_adapter.discover_legacy.assert_called_once()
         agy_adapter.discover_legacy.assert_called_once()
         grok_adapter.discover_legacy.assert_called_once()
+        freehand_adapter.discover_legacy.assert_called_once()
 
     def test_one_discovery_failure_returns_other_runtimes_and_bounded_status(self):
         codex_source = {"provider": "codex", "id": "codex-session"}
@@ -221,6 +239,8 @@ class LegacyRuntimeDispatchCharacterizationTests(unittest.TestCase):
         agy_adapter.discover_legacy.return_value = ()
         grok_adapter = mock.Mock()
         grok_adapter.discover_legacy.return_value = ()
+        freehand_adapter = mock.Mock()
+        freehand_adapter.discover_legacy.return_value = ()
         with mock.patch.object(
             meter, "_claude_native_adapter", return_value=claude_adapter
         ), mock.patch.object(
@@ -239,6 +259,8 @@ class LegacyRuntimeDispatchCharacterizationTests(unittest.TestCase):
             meter, "_agy_native_adapter", return_value=agy_adapter
         ), mock.patch.object(
             meter, "_grok_native_adapter", return_value=grok_adapter
+        ), mock.patch.object(
+            meter, "_freehand_native_adapter", return_value=freehand_adapter
         ):
             discovered = meter.all_session_sources()
 

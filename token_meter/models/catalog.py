@@ -21,7 +21,7 @@ MODEL_PROVIDER_TO_SETTINGS_PROVIDER = {
     "google": "google",
 }
 MODEL_PRICE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:@/+-]{0,159}$")
-BUILTIN_PRICE_REVIEWED_ON = "2026-11-11"
+BUILTIN_PRICE_REVIEWED_ON = "2026-12-23"
 BUILTIN_PRICE_SOURCES = (
     {
         "provider": "anthropic",
@@ -54,8 +54,17 @@ BUILTIN_PRICE_SOURCES = (
 
 
 ANTHROPIC_PRICE = {
+    # Opus 5.6 and Sonnet 5.6 from the pricing page, checked 2026-12-23: cache hits are 0.05x input.
+    "claude-opus-5-6": {
+        "input": 4.0, "output": 20.0, "cache_write": 5.0, "cache_read": 0.20,
+    },
+    "claude-sonnet-5-6": {
+        "input": 2.0, "output": 10.0, "cache_write": 2.50, "cache_read": 0.10,
+    },
+    # Cache reads fell from $0.20 to $0.10 on 2026-10-07 (release notes); the
+    # launch rate lives in BUILTIN_MODEL_PRICE_HISTORY.
     "claude-sonnet-5-5": {
-        "input": 2.0, "output": 10.0, "cache_write": 2.50, "cache_read": 0.20,
+        "input": 2.0, "output": 10.0, "cache_write": 2.50, "cache_read": 0.10,
     },
     "claude-opus-5-5": {
         "input": 4.0, "output": 20.0, "cache_write": 5.0, "cache_read": 0.20,
@@ -120,6 +129,10 @@ ANTHROPIC_PRICE = {
 # Public OpenAI API pricing, per 1M tokens. Codex subscription accounting can
 # differ by plan, so the UI labels OpenAI/Codex costs as API-rate estimates.
 OPENAI_PRICE = {
+    # GPT-6.3 Astra rates from developers.openai.com/api/docs/pricing, 2026-12-14.
+    "gpt-6.3-astra": {
+        "input": 8.0, "output": 40.0, "cache_write": 10.0, "cache_read": 0.40,
+    },
     # GPT-6.2 rates from developers.openai.com/api/docs/pricing, 2026-11-20.
     "gpt-6.2-astra": {
         "input": 8.0, "output": 40.0, "cache_write": 10.0, "cache_read": 0.40,
@@ -146,6 +159,10 @@ OPENAI_PRICE = {
         "input": 0.10, "output": 0.50, "cache_write": 0.125, "cache_read": 0.01,
     },
     # Fast inference rates supplied on 2026-10-05; separate rows allow overrides.
+    # GPT-6.3 Astra Fast rates are from the 2026-12-14 OpenAI pricing page.
+    "gpt-6.3-astra-fast": {
+        "input": 16.0, "output": 80.0, "cache_write": 20.0, "cache_read": 0.80,
+    },
     # GPT-6.2 Fast rates are from the 2026-11-20 OpenAI pricing page.
     "gpt-6.2-astra-fast": {
         "input": 16.0, "output": 80.0, "cache_write": 20.0, "cache_read": 0.80,
@@ -194,7 +211,7 @@ OPENAI_PRICE = {
 }
 
 OPENAI_FAST_MODEL_IDS = (
-    "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6-astra", "gpt-6.1-sol", "gpt-6.1-terra",
+    "gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6-astra", "gpt-6.1-sol", "gpt-6.1-terra",
     "gpt-6-luna",
 )
 
@@ -317,6 +334,8 @@ CURSOR_EFFORT_SUFFIX_RE = re.compile(r"-(?:none|minimal|low|medium|high|xhigh)$"
 
 GPT_56_PRICE_UPDATE_AT = 1_785_456_000  # 2026-07-31T00:00:00Z
 GPT_56_SOL_PRICE_UPDATE_AT = 1_787_270_400  # 2026-08-21T00:00:00Z
+# Anthropic's release note gives a date only; the cutover is taken as midnight UTC.
+CLAUDE_SONNET_55_CACHE_READ_UPDATE_AT = 1_791_331_200  # 2026-10-07T00:00:00Z
 GEMINI_4_ARGON_PRICE_UPDATE_AT = 1_796_083_200  # 2026-12-01T00:00:00Z
 GEMINI_4_CARBON_PRICE_UPDATE_AT = GEMINI_4_ARGON_PRICE_UPDATE_AT
 GEMINI_FLASH_PRICE_UPDATE_AT = 1_798_761_600  # 2027-01-01T00:00:00Z
@@ -328,6 +347,9 @@ GEMINI_PRO_LONG_CONTEXT_MULTIPLIERS = (2.0, 1.5)
 GPT_56_LONG_CONTEXT_TOKENS = 272_000
 CLAUDE_HAIKU_55_LONG_CONTEXT_TOKENS = 100_000
 CLAUDE_HAIKU_55_LONG_CONTEXT_MULTIPLIER = 5.0
+_CLAUDE_SONNET_55_PRE_UPDATE_PRICE = {
+    "input": 2.0, "output": 10.0, "cache_write": 2.50, "cache_read": 0.20,
+}
 _GEMINI_4_ARGON_PRE_UPDATE_PRICE = {
     "input": 2.0, "output": 10.0, "cache_write": 0.0, "cache_read": 0.10,
 }
@@ -338,6 +360,12 @@ _GPT_56_PRE_UPDATE_PRICE = {
     "input": 5.0, "output": 30.0, "cache_write": 6.25, "cache_read": 0.50,
 }
 BUILTIN_MODEL_PRICE_HISTORY = {
+    "anthropic": {
+        "claude-sonnet-5-5": (
+            (None, _CLAUDE_SONNET_55_PRE_UPDATE_PRICE),
+            (CLAUDE_SONNET_55_CACHE_READ_UPDATE_AT, ANTHROPIC_PRICE["claude-sonnet-5-5"]),
+        ),
+    },
     "openai": {
         "gpt-5.6": (
             (None, _GPT_56_PRE_UPDATE_PRICE),
@@ -420,17 +448,73 @@ DEFAULT_MODELS = {
 }
 ZERO_PRICE = {"input": 0.0, "output": 0.0, "cache_write": 0.0, "cache_read": 0.0}
 
-# Documented context windows for the current Claude lineup. Older or unlisted
-# model ids are absent on purpose: their window stays unknown, never guessed.
-CLAUDE_CONTEXT_WINDOWS_REVIEWED_ON = "2026-11-11"
+# Context windows Claude Code divides by. Unlisted model ids are absent on purpose:
+# their window stays unknown, never guessed (Claude Code itself assumes 1M for them).
+CLAUDE_CONTEXT_WINDOWS_REVIEWED_ON = "2026-12-23"
 CLAUDE_CONTEXT_WINDOWS_SOURCE = "https://platform.claude.com/docs/en/about-claude/models/overview"
+# The models overview lists the current lineup; Claude Code's bundled model catalog
+# (each entry's `context.window`, CLI 2.1.328) is the source for the earlier models below.
+CLAUDE_CONTEXT_WINDOWS_CLI_SOURCE = "Claude Code 2.1.328 bundled model catalog"
 CLAUDE_CONTEXT_WINDOWS = {
     "claude-fable-5-2": 1_000_000,
     "claude-fable-5-1": 1_000_000,
+    "claude-fable-5": 1_000_000,
+    "claude-mythos-5-2": 1_000_000,
+    "claude-mythos-5-1": 1_000_000,
+    "claude-mythos-5": 1_000_000,
+    "claude-opus-5-6": 1_000_000,
     "claude-opus-5-5": 1_000_000,
+    "claude-opus-5": 1_000_000,
+    "claude-opus-4-8": 1_000_000,
+    "claude-opus-4-7": 1_000_000,
+    "claude-opus-4-6": 200_000,
+    "claude-opus-4-5": 200_000,
+    "claude-opus-4-1": 200_000,
+    "claude-opus-4-0": 200_000,
+    "claude-opus-4": 200_000,
+    "claude-sonnet-5-6": 1_000_000,
     "claude-sonnet-5-5": 1_000_000,
+    "claude-sonnet-5": 1_000_000,
+    "claude-sonnet-4-6": 200_000,
+    "claude-sonnet-4-5": 200_000,
+    "claude-sonnet-4-0": 200_000,
+    "claude-sonnet-4": 200_000,
     "claude-haiku-5-5": 1_000_000,
+    "claude-haiku-4-5": 200_000,
 }
+# Claude Code gives these a 200k window with a 1M maximum: it divides by 200k, even when its
+# downloaded catalog declares 1M, unless the session runs the `[1m]` model or the 1M beta.
+CLAUDE_EXTENDABLE_CONTEXT_MODELS = frozenset({
+    "claude-opus-4-6", "claude-sonnet-4-6", "claude-sonnet-4-5", "claude-sonnet-4-0", "claude-sonnet-4",
+})
+CLAUDE_1M_CONTEXT_WINDOW = 1_000_000
+# Native spellings of one model: Bedrock ARN/region/provider prefixes, then dated and versioned suffixes.
+_CLAUDE_WINDOW_PREFIX_RE = re.compile(
+    r"^(?:arn:aws(?:-[a-z0-9-]+)?:bedrock:[a-z0-9-]+:[0-9]{12}:inference-profile/)?"
+    r"(?:(?:us|us-gov|eu|apac|global|jp|au)\.)?(?:anthropic[./:])?"
+)
+_CLAUDE_WINDOW_SUFFIX_RE = re.compile(r"(?:[-@][0-9]{8})?(?:-v[0-9]+(?::[0-9]+)?)?$")
+
+
+def claude_window_key(model_id):
+    """Return (catalog key, has [1m] suffix) for one native Claude model id."""
+
+    text = str(model_id or "").strip().lower()
+    # Claude Code runs any `[1m]` model id with the 1M window unless 1M context is disabled,
+    # and drops a `[1m]` or `[2m]` suffix before looking a model up.
+    one_m = bool(re.search(r"\[1m\]$", text))
+    text = re.sub(r"\[[12]m\]$", "", text)
+    text = _CLAUDE_WINDOW_PREFIX_RE.sub("", text, count=1)
+    return _CLAUDE_WINDOW_SUFFIX_RE.sub("", text, count=1), one_m
+
+
+def claude_context_window(model_id):
+    """Return the context window Claude Code's built-in catalog gives one native model id, or None."""
+
+    key, one_m = claude_window_key(model_id)
+    if one_m:
+        return CLAUDE_1M_CONTEXT_WINDOW
+    return CLAUDE_CONTEXT_WINDOWS.get(key) if key else None
 
 CACHE_WINDOW_REVIEWED_ON = "2026-10-29"
 CACHE_WINDOW_SOURCES = (

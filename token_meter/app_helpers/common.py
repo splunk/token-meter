@@ -150,7 +150,9 @@ MAX_SESSION_MODEL_IDENTITIES = 2_048
 HERMES_MODEL_IDENTITY_LABEL = "Bedrock application profile"
 
 
-BUDGET_PROVIDERS = ("claude", "codex", "cursor", "opencode", "kiro", "pi", "hermes", "agy", "grok")
+BUDGET_PROVIDERS = (
+    "claude", "codex", "cursor", "opencode", "kiro", "pi", "hermes", "agy", "grok", "freehand",
+)
 
 
 # Runtimes whose character-count cost estimates run far below real cost (#91):
@@ -159,7 +161,7 @@ BUDGET_ALERT_EXCLUDED_ESTIMATE_PROVIDERS = ("agy",)
 
 
 # Runtimes whose session storage Token Meter must never move or delete.
-READ_ONLY_SESSION_PROVIDERS = ("opencode", "hermes", "agy", "grok")
+READ_ONLY_SESSION_PROVIDERS = ("opencode", "hermes", "agy", "grok", "freehand")
 
 
 GIT_DELIVERY_INTERVAL_S = 5 * 60
@@ -1060,7 +1062,7 @@ OPENCODE_UPSTREAM_MODEL_PROVIDERS = {
 
 _CLAUDE_FAST_PREMIUM_RULES = frozenset((
     "claude-fable-5-2", "claude-mythos-5-2",
-    "claude-opus-5-5", "claude-opus-5", "claude-opus-4-8",
+    "claude-opus-5-6", "claude-opus-5-5", "claude-opus-5", "claude-opus-4-8",
 ))
 
 

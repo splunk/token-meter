@@ -64,6 +64,12 @@ class LocalApiSchemaContractTests(unittest.TestCase):
         findings = compat.compare_measures(baseline, read_schema.MEASURES)
         self.assertFalse(findings, '\n'.join(findings))
 
+    def test_budget_write_schema_accepts_every_budget_runtime(self):
+        from token_meter.app_helpers.common import BUDGET_PROVIDERS
+        allowed = read_schema._BUDGET_BODY['properties']['allocations']['propertyNames']['enum']
+        # GET returns one allocation per budget runtime; PUT must accept the same keys.
+        self.assertEqual(set(allowed), set(BUDGET_PROVIDERS))
+
     def test_declared_and_emitted_dataset_versions_agree(self):
         versions = {dataset['schema_version'] for dataset in self.catalog['datasets'].values()
                     if 'schema_version' in dataset}

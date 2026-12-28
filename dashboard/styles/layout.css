@@ -227,6 +227,12 @@ html{scrollbar-color:rgb(var(--signal-rgb)/.32) transparent}
 .updateNotice:hover{border-color:var(--accent);background:linear-gradient(180deg,rgb(var(--signal-rgb)/.2),transparent),linear-gradient(180deg,rgb(var(--signal-deep-rgb)/.98),rgb(var(--bg2-rgb)/.98))}
 .updateNotice:disabled{cursor:wait;color:var(--dim);opacity:.84}
 .updateNotice[hidden]{display:none}
+.backendNotice{position:fixed;top:14px;left:0;right:0;margin:0 auto;z-index:81;display:flex;align-items:center;gap:14px;width:min(640px,calc(100vw - 28px));border:1px solid rgb(var(--orange-rgb)/.42);border-left:4px solid var(--warn);border-radius:var(--radius-md);background:linear-gradient(180deg,rgb(var(--panel2-rgb)/.98),rgb(var(--bg2-rgb)/.98));box-shadow:0 16px 42px rgb(var(--shade-rgb)/.42);padding:10px 12px;animation:enter .18s ease}
+.backendNotice[hidden]{display:none}
+.backendNoticeText{display:grid;gap:2px;flex:1;min-width:0}
+.backendNoticeText strong{font-size:var(--fs-13);font-weight:var(--fw-heavy)}
+.backendNoticeText span{font-size:var(--fs-12);color:var(--dim)}
+.backendNotice .tbtn{white-space:nowrap}
 .foot{margin-top:16px;font-size:var(--fs-11);color:var(--faint);text-align:center}
 .spark{display:flex;align-items:flex-end;gap:4px;height:84px;margin-top:8px;padding:0 2px}
 .spark .b{flex:1;background:linear-gradient(180deg,var(--signal),rgb(var(--signal-rgb)/.55));border-radius:var(--radius-xs) var(--radius-xs) 0 0;min-height:3px;position:relative;box-shadow:0 -8px 18px rgb(var(--signal-rgb)/.08)}

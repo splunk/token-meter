@@ -29,6 +29,92 @@ CURSOR_MODEL_ID_RE = re.compile(r"[a-z0-9][a-z0-9.\-]{0,63}")
 CURSOR_SESSION_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._\-]{0,63}")
 _CURSOR_HEX_RE = re.compile(r"^[0-9a-fA-F]+$")
 
+
+def _env_path(env, default):
+    return os.path.abspath(os.path.expanduser(os.environ.get(env) or default))
+
+
+def default_cursor_paths(cursor_state_db, cursor_request_logs):
+    """Return every CURSOR_* path app.py exposes, resolved with env overrides."""
+    home = _env_path("CURSOR_HOME", "~/.cursor")
+    agent_home = _env_path("CURSOR_AGENT_HOST_HOME", "~/.grok/agent-host-daemon")
+    return {
+        "CURSOR_HOME": home,
+        "CURSOR_PROJECTS": os.path.join(home, "projects"),
+        "CURSOR_STATE_DB": _env_path("CURSOR_STATE_DB", cursor_state_db),
+        "CURSOR_REQUEST_LOGS": _env_path("CURSOR_REQUEST_LOGS", cursor_request_logs),
+        "CURSOR_AGENT_HOST_HOME": agent_home,
+        "CURSOR_AGENT_HOST_PROJECTS": os.path.join(agent_home, "projects"),
+        "CURSOR_AGENT_HOST_SESSIONS": os.path.join(agent_home, "sessions"),
+        "CURSOR_CHATS_ROOT": os.path.join(home, "chats"),
+        "CURSOR_AI_TRACKING_DB": os.path.join(home, "ai-tracking", "ai-code-tracking.db"),
+    }
+
+
+_CURSOR_PATH_DEFAULT = object()
+
+
+def build_cursor_adapter(defaults, cache, adapter_cls, *, max_cached=8,
+                          project_resolver, project_decoder, compatibility, path_cache,
+                          **selectors):
+    """Resolve, cache, and return a :class:`CursorRuntimeAdapter` instance.
+
+    The adapter is keyed by every resolved path, so a scoped test cannot share
+    an adapter with the default one.
+    """
+    r = resolve_cursor_adapter_args(defaults, **selectors)
+    key = r["key"]
+    adapter = cache.get(key)
+    if adapter is None:
+        adapter = adapter_cls(
+            *r["primary"], project_resolver=project_resolver,
+            project_decoder=project_decoder, compatibility=compatibility,
+            path_cache=path_cache, extra_projects_roots=r["extras"],
+            agent_host_sessions=r["agent_host_sessions"],
+            chats_root=r["chats_root"], ai_tracking_db=r["ai_tracking_db"])
+        cache[key] = adapter
+        if len(cache) > max_cached:
+            oldest = next(iter(cache))
+            if oldest != key:
+                cache.pop(oldest, None)
+    return adapter
+
+
+def resolve_cursor_adapter_args(defaults, projects_root=None, database_path=None,
+                                 request_logs=None,
+                                 extra_projects_roots=_CURSOR_PATH_DEFAULT,
+                                 agent_host_sessions=_CURSOR_PATH_DEFAULT,
+                                 chats_root=_CURSOR_PATH_DEFAULT,
+                                 ai_tracking_db=_CURSOR_PATH_DEFAULT):
+    """Resolve a cache key and ctor args for :class:`CursorRuntimeAdapter`.
+
+    ``defaults`` is anything ``getattr`` works on (a module or namespace) and
+    carries the module-level ``CURSOR_*`` fallbacks. Scoping any primary path
+    nulls the secondary defaults so they do not fall through to the user's
+    real ``~/.grok`` or ``~/.cursor`` directories.
+    """
+    scoped = any(x is not None for x in (projects_root, database_path, request_logs))
+    _d = lambda v, k: (None if scoped else getattr(defaults, k)) if v is _CURSOR_PATH_DEFAULT else v
+    extras_in = _d(extra_projects_roots, "CURSOR_AGENT_HOST_PROJECTS")
+    if extras_in is not None and not isinstance(extras_in, (list, tuple)):
+        extras_in = (extras_in,)
+    _abs = lambda v: os.path.abspath(os.path.expanduser(str(v))) if v else ""
+    primary = tuple(_abs(p) for p in (
+        projects_root or defaults.CURSOR_PROJECTS,
+        database_path or defaults.CURSOR_STATE_DB,
+        request_logs or defaults.CURSOR_REQUEST_LOGS))
+    extras = tuple(_abs(r) for r in (extras_in or ()) if str(r or "").strip())
+    secondary = tuple(_abs(v) for v in (
+        _d(agent_host_sessions, "CURSOR_AGENT_HOST_SESSIONS"),
+        _d(chats_root, "CURSOR_CHATS_ROOT"),
+        _d(ai_tracking_db, "CURSOR_AI_TRACKING_DB")))
+    return {
+        "key": primary + (extras,) + secondary, "primary": primary, "extras": extras,
+        "agent_host_sessions": secondary[0] or None,
+        "chats_root": secondary[1] or None,
+        "ai_tracking_db": secondary[2] or None,
+    }
+
 _FALLBACK_ROW_TEMPLATE = {
     "parent_id": "",
     "role": "",

@@ -66,8 +66,12 @@ from token_meter.app_helpers.agents import (
     agent_project_name,
     agent_usage_day_keys,
     agent_usage_tool_categories,
+    caller_own_source,
 )
+from token_meter.app_helpers import cursor_fallback_metadata
 from token_meter.app_helpers import local_auth as _local_auth, read_api_runtime as _read_api_runtime
+from token_meter.app_helpers import server_restart as _server_restart
+from token_meter.app_helpers.session_context import state_context as _state_context
 from token_meter.app_helpers.capabilities import (
     SKILL_PATH_RE,
     _ACTION_TOKEN,
@@ -677,6 +681,7 @@ from token_meter.quotas.common import (
 from token_meter.quotas import cursor as cursor_quotas
 from token_meter.quotas import openai as openai_quotas
 from token_meter.quotas.registry import QuotaRegistry
+from token_meter.runtimes.claude_window import claude_window_fingerprint
 from token_meter.runtimes.cursor import (
     CURSOR_TOOL_ALIASES,
     CURSOR_TOOL_IDENTITIES,
@@ -736,6 +741,12 @@ from token_meter.runtimes.grok import (
     default_log_path as _default_grok_log_path,
     default_sessions_dir as _default_grok_sessions_dir,
 )
+from token_meter.runtimes.freehand import (
+    FreehandRuntimeAdapter,
+    FreehandRuntimeAdapterProxy,
+    configured_capabilities as _freehand_configured_capabilities,
+    default_sessions_root as _default_freehand_sessions_root,
+)
 from token_meter.runtimes.path_cache import BoundedPathCache
 from token_meter.runtimes.registry import RuntimeRegistry
 from token_meter.mcp import delivery as _mcp_delivery
@@ -791,25 +802,8 @@ CODEX_SESSIONS = os.path.join(CODEX_HOME, "sessions")
 CODEX_ARCHIVED_SESSIONS = os.path.join(CODEX_HOME, "archived_sessions")
 CODEX_INDEX = os.path.join(CODEX_HOME, "session_index.jsonl")
 CODEX_CONFIG = os.path.join(CODEX_HOME, "config.toml")
-CURSOR_HOME = os.path.abspath(os.path.expanduser(
-    os.environ.get("CURSOR_HOME") or "~/.cursor"
-))
-_default_cursor_state_db = _PLATFORM_PATHS.cursor_state_db
-_default_cursor_request_logs = _PLATFORM_PATHS.cursor_request_logs
-CURSOR_PROJECTS = os.path.join(CURSOR_HOME, "projects")
-CURSOR_STATE_DB = os.path.abspath(os.path.expanduser(
-    os.environ.get("CURSOR_STATE_DB") or _default_cursor_state_db
-))
-CURSOR_REQUEST_LOGS = os.path.abspath(os.path.expanduser(
-    os.environ.get("CURSOR_REQUEST_LOGS") or _default_cursor_request_logs
-))
-CURSOR_AGENT_HOST_HOME = os.path.abspath(os.path.expanduser(
-    os.environ.get("CURSOR_AGENT_HOST_HOME") or "~/.grok/agent-host-daemon"
-))
-CURSOR_AGENT_HOST_PROJECTS = os.path.join(CURSOR_AGENT_HOST_HOME, "projects")
-CURSOR_AGENT_HOST_SESSIONS = os.path.join(CURSOR_AGENT_HOST_HOME, "sessions")
-CURSOR_CHATS_ROOT = os.path.join(CURSOR_HOME, "chats")
-CURSOR_AI_TRACKING_DB = os.path.join(CURSOR_HOME, "ai-tracking", "ai-code-tracking.db")
+globals().update(cursor_fallback_metadata.default_cursor_paths(
+    _PLATFORM_PATHS.cursor_state_db, _PLATFORM_PATHS.cursor_request_logs))
 # OpenCode keeps every session, message, and message part in one SQLite
 # database (WAL-mode, held open while OpenCode runs). Its relative database
 # override is rooted below the OpenCode XDG data directory, matching OpenCode.
@@ -850,6 +844,7 @@ def grok_log_path(environ=None):
 
 GROK_SESSIONS_DIR = grok_sessions_dir_path()
 GROK_LOG_PATH = grok_log_path()
+FREEHAND_SESSIONS = _default_freehand_sessions_root()
 TOKEN_METER_SETTINGS = os.path.expanduser(
     os.environ.get("TOKEN_METER_SETTINGS", "~/.token-meter/settings.json")
 )
@@ -3093,7 +3088,8 @@ def software_update_status(settings_path=None, status_path=None):
         "next_check_at": checked_at + UPDATE_CHECK_INTERVAL_S if enabled and checked_at else 0,
         "installed_at": _safe_update_int(raw.get("installed_at")),
         "message": _update_message(state, error_code, latest_revision),
-        "actions": {"token": _ACTION_TOKEN, "check": True, "install": True},
+        "actions": {"token": _ACTION_TOKEN, "check": True, "install": True,
+                    "restart": _server_restart.supported(_PLATFORM_SERVICES)},
     }
 
 
@@ -3583,7 +3579,7 @@ def _cursor_compatibility():
         "cursor_enriched_groups": lambda *args: cursor_enriched_groups(*args),
         "cursor_model_call_count": lambda *args: cursor_model_call_count(*args),
         "cursor_price_variant": lambda *args: cursor_price_variant(*args),
-        "cursor_pricing_note": lambda *args, **kwargs: cursor_pricing_note(*args, **kwargs),
+        "cursor_pricing_note": lambda *args: cursor_pricing_note(*args),
         "cursor_prompt_breakdown": lambda *args: cursor_prompt_breakdown(*args),
         "cursor_timestamp": lambda *args: cursor_timestamp(*args),
         "cursor_tool_identity": lambda *args: cursor_tool_identity(*args),
@@ -3611,59 +3607,15 @@ def _cursor_compatibility():
     }
 
 
-_CURSOR_PATH_DEFAULT = object()
+_CURSOR_PATH_DEFAULT = cursor_fallback_metadata._CURSOR_PATH_DEFAULT
 
 
-def _cursor_adapter_for(projects_root=None, database_path=None, request_logs=None,
-                         extra_projects_roots=_CURSOR_PATH_DEFAULT,
-                         agent_host_sessions=_CURSOR_PATH_DEFAULT,
-                         chats_root=_CURSOR_PATH_DEFAULT,
-                         ai_tracking_db=_CURSOR_PATH_DEFAULT):
-    # Scoping any primary path (projects_root, database_path, request_logs)
-    # nulls secondary agent-host / chats / ai-tracking defaults so they don't
-    # fall through to the user's real ~/.grok or ~/.cursor dirs.
-    scoped = any(x is not None for x in (projects_root, database_path, request_logs))
-    def _d(v, m):
-        return (None if scoped else m) if v is _CURSOR_PATH_DEFAULT else v
-    extras_in = _d(extra_projects_roots, (CURSOR_AGENT_HOST_PROJECTS,))
-    agent_host_sessions = _d(agent_host_sessions, CURSOR_AGENT_HOST_SESSIONS)
-    chats_root = _d(chats_root, CURSOR_CHATS_ROOT)
-    ai_tracking_db = _d(ai_tracking_db, CURSOR_AI_TRACKING_DB)
-    key_parts = tuple(os.path.abspath(os.path.expanduser(path)) for path in (
-        projects_root or CURSOR_PROJECTS,
-        database_path or CURSOR_STATE_DB,
-        request_logs or CURSOR_REQUEST_LOGS,
-    ))
-    if isinstance(extras_in, (str, os.PathLike)):
-        extras_in = (extras_in,)
-    extras = tuple(
-        os.path.abspath(os.path.expanduser(str(root)))
-        for root in (extras_in or ()) if str(root or "").strip()
-    )
-    secondary_paths = tuple(
-        os.path.abspath(os.path.expanduser(str(v))) if v else ""
-        for v in (agent_host_sessions, chats_root, ai_tracking_db)
-    )
-    key = key_parts + (extras,) + secondary_paths
-    adapter = _cursor_native_adapters.get(key)
-    if adapter is None:
-        adapter = CursorRuntimeAdapter(
-            *key_parts,
-            project_resolver=home_shorten,
-            project_decoder=decode_cursor_project,
-            compatibility=_cursor_compatibility(),
-            path_cache=_recursive_path_cache,
-            extra_projects_roots=extras,
-            agent_host_sessions=secondary_paths[0] or None,
-            chats_root=secondary_paths[1] or None,
-            ai_tracking_db=secondary_paths[2] or None,
-        )
-        _cursor_native_adapters[key] = adapter
-        if len(_cursor_native_adapters) > 8:
-            oldest = next(iter(_cursor_native_adapters))
-            if oldest != key:
-                _cursor_native_adapters.pop(oldest, None)
-    return adapter
+def _cursor_adapter_for(**selectors):
+    return cursor_fallback_metadata.build_cursor_adapter(
+        sys.modules[__name__], _cursor_native_adapters, CursorRuntimeAdapter,
+        project_resolver=home_shorten, project_decoder=decode_cursor_project,
+        compatibility=_cursor_compatibility(), path_cache=_recursive_path_cache,
+        **selectors)
 
 
 def _cursor_native_adapter():
@@ -3905,6 +3857,58 @@ def grok_session_sources(sessions_dir=None, log_path=None):
 
 def recompute_grok(source):
     return _grok_native_adapter().recompute_legacy(source)
+
+
+_freehand_native_adapters = {}
+
+
+def _freehand_compatibility():
+    return {
+        "add_model_daily": add_model_daily,
+        "add_model_summary": add_model_summary,
+        "analysis_block": analysis_block,
+        "build_state": build_state,
+        "cost_of": cost_of,
+        "metric_availability": metric_availability,
+        "price_for": price_for,
+        "skill_names_from_value": skill_names_from_value,
+        "summarize_tool_evidence": summarize_tool_evidence,
+        "summary_row": summary_row,
+        "tool_summary": tool_summary,
+        "trace_event": trace_event,
+    }
+
+
+def _freehand_adapter_for(sessions_root=None):
+    path = os.path.abspath(os.path.expanduser(sessions_root or FREEHAND_SESSIONS))
+    adapter = _freehand_native_adapters.get(path)
+    if adapter is None:
+        adapter = FreehandRuntimeAdapter(
+            path,
+            project_resolver=home_shorten,
+            compatibility=_freehand_compatibility(),
+            path_cache=_recursive_path_cache,
+        )
+        _freehand_native_adapters[path] = adapter
+        if len(_freehand_native_adapters) > 8:
+            oldest = next(iter(_freehand_native_adapters))
+            if oldest != path:
+                _freehand_native_adapters.pop(oldest, None)
+    return adapter
+
+
+def _freehand_native_adapter():
+    return _freehand_adapter_for()
+
+
+def freehand_session_sources(sessions_root=None):
+    return list(_freehand_adapter_for(sessions_root).discover_legacy(
+        DiscoveryContext(home=os.path.expanduser("~"))
+    ))
+
+
+def recompute_freehand(source):
+    return _freehand_native_adapter().recompute_legacy(source)
 
 
 def opencode_db_path():
@@ -4199,19 +4203,15 @@ def source_from_path(path):
             "tool_namespaces": meta.get("tool_namespaces") or [],
         }
         return enrich_codex_model_identities([source])[0]
-    if path and (path.startswith(CURSOR_PROJECTS + os.sep)
-                 or path.startswith(CURSOR_AGENT_HOST_PROJECTS + os.sep)
-                 or path.startswith(os.path.expanduser("~/.cursor/"))):
+    if path and any(path.startswith(p + os.sep) for p in (
+            CURSOR_PROJECTS, CURSOR_AGENT_HOST_PROJECTS, os.path.expanduser("~/.cursor"))):
         sid = os.path.basename(path).rsplit(".", 1)[0]
         adapter = _cursor_native_adapter()
         metadata = adapter.metadata_index().get(sid) or {}
         project_dir = os.path.basename(os.path.dirname(os.path.dirname(os.path.dirname(path))))
-        metadata_mtime = max(
-            float(metadata.get("updated_at") or 0) / 1000.0,
-            float(metadata.get("checkpoint_at") or 0) / 1000.0,
-            (float(metadata.get("created_at") or 0) / 1000.0
-             if metadata.get("fallback") else 0.0),
-        )
+        metadata_mtime = max(float(metadata.get(k) or 0) / 1000.0
+                             for k in ("updated_at", "checkpoint_at",
+                                        "created_at" if metadata.get("fallback") else "updated_at"))
         activity_mtime = max(safe_mtime(path), metadata_mtime)
         return {
             "provider": "cursor", "client": "cursor", "label": "Cursor",
@@ -4810,6 +4810,7 @@ def runtime_registry():
                 HermesRuntimeAdapterProxy(lambda: _hermes_native_adapter()),
                 AgyRuntimeAdapterProxy(lambda: _agy_native_adapter()),
                 GrokRuntimeAdapterProxy(lambda: _grok_native_adapter()),
+                FreehandRuntimeAdapterProxy(lambda: _freehand_native_adapter()),
             ))
     return _RUNTIME_REGISTRY
 
@@ -4872,7 +4873,8 @@ def summary_cache_signature(source):
     """
     if not source:
         return None
-    return (source_revision_signature(source), pricing_fingerprint(),
+    claude = source.get("provider") == "claude" and claude_window_fingerprint()
+    return (source_revision_signature(source), pricing_fingerprint(), claude,
             ("hourly-2", time.tzname, time.timezone, time.daylight))
 
 
@@ -4887,6 +4889,7 @@ def session_state_signature(source):
         path,
         source_revision_signature(source),
         file_signature(path),
+        source.get("provider") == "claude" and claude_window_fingerprint(),
         pricing_fingerprint(),
     )
 
@@ -5141,15 +5144,7 @@ def build_state(source, tot, cost, total_tokens, total_cost, series, executions,
     )
     tool_data = tool_summary(executions)
     model_identity = public_session_model_identity(source.get("model_identity"))
-    context_window = (source.get("context_window") or
-                      max((e.get("context_window") or 0 for e in executions), default=0) or None)
-    context_peak = max(
-        int(source.get("context_latest") or 0),
-        max((e.get("context_tokens") or (e.get("tokens") or {}).get("input") or 0
-             for e in executions), default=0),
-    )
-    context_latest = int(source.get("context_latest") or
-                         (executions[-1].get("context_tokens") or 0 if executions else 0))
+    context_window, context_latest, context_peak = _state_context(source, executions)
     context_pct = (context_latest / context_window) if context_window else None
     context_peak_pct = (context_peak / context_window) if context_window else None
     tools_loaded = int(source.get("tools_loaded") or 0)
@@ -5746,6 +5741,10 @@ def grok_summary(source, objs=None):
     return _grok_native_adapter().summarize_legacy(source, objs)
 
 
+def freehand_summary(source, objs=None):
+    return _freehand_native_adapter().summarize_legacy(source, objs)
+
+
 def session_summary(source, opencode_conn=None):
     signature = summary_cache_signature(source)
     with _summary_cache_lock:
@@ -6152,6 +6151,8 @@ def _scan_configured_capabilities(provider, project):
             skill_roots.append(os.path.join(project_root, "skills"))
             mcp_paths.append(os.path.join(project_root, "mcp.json"))
         return _skill_dir_names(*skill_roots), _json_mcp_server_names(*mcp_paths)
+    if provider == "freehand":
+        return _freehand_configured_capabilities(os.path.dirname(FREEHAND_SESSIONS), project)
     return None, None
 
 
@@ -9332,6 +9333,7 @@ def _source_inventory_roots():
         PI_AGENT_DIR,
         os.path.join(PI_AGENT_DIR, "sessions"),
         AGY_BRAIN_DIR,
+        FREEHAND_SESSIONS,
     )
 
 
@@ -9516,6 +9518,9 @@ def resolve_agent_source(session_id=None, caller=None, sources=None):
     provider = agent_provider(caller.get("runtime") or caller.get("provider"))
     project = agent_project_key(caller.get("project") or caller.get("cwd"))
     candidates = [row for row in sources if not provider or row.get("provider") == provider]
+    own = caller_own_source(caller, candidates)
+    if own:
+        return own, "matched"
     if project:
         exact_matches = []
         ancestor_matches = []
@@ -11284,6 +11289,7 @@ class H(_api_http.ApiHttpMixin, BaseHTTPRequestHandler):
                             "/settings/menubar", "/settings/power",
                             "/settings/notifications", "/notifications/claim",
                             "/git-delivery/clear", "/updates/check", "/updates/install",
+                            "/server/restart",
                             "/settings/work-insights", "/work-insights/pause",
                             "/work-insights/clear", "/work-insights/setup",
                             "/goals", "/settings/cost-discounts", "/settings/api-v1"):
@@ -11516,6 +11522,11 @@ class H(_api_http.ApiHttpMixin, BaseHTTPRequestHandler):
             result = trigger_software_update_check()
             self._send(json.dumps(result), "application/json",
                        status=200 if result.get("ok") else 400)
+            return
+        if req_path == "/server/restart":
+            result = _server_restart.request(_PLATFORM_SERVICES)
+            self._send(json.dumps(result), "application/json",
+                       status=202 if result.get("ok") else 409)
             return
         if req_path == "/updates/install":
             result = start_software_update()
@@ -11834,6 +11845,7 @@ def _read_api_filesystem_available(runtime):
         "pi": ((PI_AGENT_DIR, 0), (os.path.join(PI_AGENT_DIR, "sessions"), 3)),
         "agy": ((AGY_BRAIN_DIR, 3),),
         "grok": ((GROK_SESSIONS_DIR, 2),),
+        "freehand": ((FREEHAND_SESSIONS, 2),),
     }
     return _read_api_runtime.filesystem_available(runtime, scopes)
 

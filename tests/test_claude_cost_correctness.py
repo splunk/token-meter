@@ -2,6 +2,7 @@ import json
 import os
 import tempfile
 import unittest
+import tests  # noqa: F401  (applies the suite's Claude window isolation in a narrow discover)
 from pathlib import Path
 from unittest import mock
 
@@ -92,11 +93,39 @@ class ClaudeCostCalculationTests(unittest.TestCase):
         for component, value in {
             "input": 2.2,
             "cache_write": 7.15,
-            "cache_read": 0.22,
+            "cache_read": 0.11,
             "output": 11.0,
             "server_tools": 0.0,
         }.items():
             self.assertAlmostEqual(cost[component], value)
+
+    def test_sonnet_5_5_cache_reads_are_priced_by_request_date(self):
+        # Release notes, 2026-10-07: cache reads $0.20 -> $0.10; nothing else changed.
+        from token_meter.app_helpers.common import _has_scheduled_builtin_prices
+        from token_meter.models.catalog import CLAUDE_SONNET_55_CACHE_READ_UPDATE_AT as cutover
+
+        usage = claude_usage(
+            input_tokens=1_000_000,
+            output_tokens=1_000_000,
+            cache_read=1_000_000,
+            cache_write_5m=1_000_000,
+            inference_geo="global",
+        )
+        for at, cache_read in ((cutover - 1, 0.20), (cutover, 0.10)):
+            with self.subTest(at=at):
+                price, unavailable = meter.price_for("claude-sonnet-5-5", "claude", at=at)
+                self.assertFalse(unavailable)
+                self.assertEqual(price, {
+                    "input": 2.0, "output": 10.0,
+                    "cache_write": 2.5, "cache_read": cache_read,
+                })
+                cost = meter.cost_of(usage, "claude-sonnet-5-5", "claude", at=at)
+                self.assertAlmostEqual(cost["cache_read"], cache_read)
+                self.assertAlmostEqual(cost["input"], 2.0)
+                self.assertAlmostEqual(cost["output"], 10.0)
+        # A saved equal rate stays an override instead of collapsing into the dated built-in.
+        self.assertTrue(_has_scheduled_builtin_prices("claude", "claude-sonnet-5-5"))
+        self.assertFalse(_has_scheduled_builtin_prices("claude", "claude-sonnet-5-6"))
 
     def test_haiku_5_5_uses_published_rate_cards_split_at_100k_prompt(self):
         price, unavailable = meter.price_for("claude-haiku-5-5", "claude")
@@ -154,6 +183,48 @@ class ClaudeCostCalculationTests(unittest.TestCase):
             "server_tools": 0.0,
         }
         for component, value in expected.items():
+            self.assertAlmostEqual(cost[component], value)
+
+    def test_opus_5_6_fast_us_pricing_uses_published_multipliers(self):
+        # Fast $8/$40 (2x), then US-only inference 1.1x; 1h writes are 2x input.
+        usage = claude_usage(
+            input_tokens=1_000_000,
+            output_tokens=1_000_000,
+            cache_read=1_000_000,
+            cache_write_5m=1_000_000,
+            cache_write_1h=1_000_000,
+            speed="fast",
+            inference_geo="us",
+        )
+        self.assertTrue(meter.claude_billing_supported(usage, "claude-opus-5-6"))
+        cost = meter.cost_of(usage, "claude-opus-5-6", "claude")
+        for component, value in {
+            "input": 8.8,
+            "cache_write": 28.6,
+            "cache_read": 0.44,
+            "output": 44.0,
+            "server_tools": 0.0,
+        }.items():
+            self.assertAlmostEqual(cost[component], value)
+
+    def test_sonnet_5_6_us_inference_uses_published_multiplier(self):
+        usage = claude_usage(
+            input_tokens=1_000_000,
+            output_tokens=1_000_000,
+            cache_read=1_000_000,
+            cache_write_5m=1_000_000,
+            cache_write_1h=1_000_000,
+            inference_geo="us",
+        )
+        self.assertTrue(meter.claude_billing_supported(usage, "claude-sonnet-5-6"))
+        cost = meter.cost_of(usage, "claude-sonnet-5-6", "claude")
+        for component, value in {
+            "input": 2.2,
+            "cache_write": 7.15,
+            "cache_read": 0.11,
+            "output": 11.0,
+            "server_tools": 0.0,
+        }.items():
             self.assertAlmostEqual(cost[component], value)
 
     def test_fable_and_mythos_5_2_fast_us_pricing_uses_published_multipliers(self):
@@ -1865,8 +1936,33 @@ class ClaudeContextWindowTests(unittest.TestCase):
         self.assertAlmostEqual(execution["context_pct"], 0.15)
         self.assertAlmostEqual(chart_row["context_pct"], 0.15)
 
+    def test_detail_and_summary_context_follow_the_main_thread(self):
+        def turn(message_id, model, context, second, sidechain=False):
+            row = assistant(message_id, claude_usage(input_tokens=context, output_tokens=1),
+                            timestamp=f"2026-09-07T00:00:0{second}.000Z")
+            row["message"]["model"] = model
+            row["isSidechain"] = sidechain
+            return row
+
+        self.trace.write_text("".join(json.dumps(row) + "\n" for row in (
+            turn("m1", "claude-haiku-4-5-20251001", 150_000, 1),
+            turn("m2", "claude-opus-4-8", 40_000, 2, sidechain=True),
+        )))
+        subagent = self.trace.with_suffix("") / "subagents" / "agent-a1.jsonl"
+        subagent.parent.mkdir(parents=True)
+        subagent.write_text(json.dumps(turn("m3", "claude-opus-4-8", 30_000, 3, sidechain=True)) + "\n")
+        source = self.adapter.discover_legacy(DiscoveryContext(home=str(self.root)))[0]
+
+        # A later subagent turn on another model must not replace the parent's context or window.
+        context = self.adapter.recompute_legacy(source)["context"]
+        self.assertEqual((context["latest"], context["peak"], context["window"]), (150_000, 150_000, 200_000))
+        self.assertAlmostEqual(context["latest_pct"], 0.75)
+        summary = self.adapter.summarize_legacy(source)["context"]
+        self.assertEqual((summary["latest"], summary["window"]), (150_000, 200_000))
+        self.assertAlmostEqual(summary["latest_pct"], 0.75)
+
     def test_undocumented_claude_model_keeps_context_unavailable(self):
-        execution, chart_row = self.executions_for("claude-opus-4-8")
+        execution, chart_row = self.executions_for("claude-nova-9")
 
         self.assertIsNone(execution["context_window"])
         self.assertIsNone(execution["context_pct"])

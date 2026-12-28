@@ -597,7 +597,7 @@ the single lookup; runtimes without an identity color use
 | OpenCode | `--provider-opencode` | `#ff8fb8` pink |
 | Kiro | `--provider-kiro` | `#e3cc5c` gold |
 | Grok | `--provider-grok` | `#c084fc` violet |
-| Pi, Hermes, Antigravity, other, or unknown | `--provider-other` | `#8b96a3` slate |
+| Pi, Hermes, Antigravity, Freehand, other, or unknown | `--provider-other` | `#8b96a3` slate |
 
 The hues were chosen to stay at least 4.5:1 against the lightest panel
 (lowest: slate at 4.79:1), at least ΔE 30 apart from each other, and at

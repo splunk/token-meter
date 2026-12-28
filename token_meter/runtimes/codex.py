@@ -255,6 +255,23 @@ def _corrected_rows(rows, inherited_count, default_model="unknown-model"):
     return tuple(row for index, row in enumerate(rows) if index not in drop)
 
 
+def codex_context_tokens(usage):
+    """Return the context size the Codex CLI shows for one request's normalized usage.
+
+    Codex counts ``last_token_usage.total_tokens`` (input, cached input and output) as the
+    tokens in the context window; older rollouts without a total fall back to the same sum.
+    Without a total or usable input there is no measured context, so it stays 0 as before.
+    """
+
+    total = int(usage.get("total_tokens") or 0)
+    if total:
+        return total
+    if not usage.get("input_available"):
+        return 0
+    return (int(usage.get("input_tokens") or 0) + int(usage.get("cache_read_input_tokens") or 0)
+            + int(usage.get("output_tokens") or 0))
+
+
 def codex_usage(raw):
     raw = raw or {}
     input_total, input_reported = normalize_reported_token_count(
@@ -1647,7 +1664,8 @@ class CodexRuntimeAdapter:
                 out_tok = usage["output_tokens"]
                 reasoning = min(out_tok, usage.get("reasoning_output_tokens", 0))
                 total = usage_tokens(usage)
-                context_pct = (in_tok / context_window) if context_window else None
+                context_tok = codex_context_tokens(usage)
+                context_pct = (context_tok / context_window) if context_window else None
                 fresh_input_tokens = usage["input_tokens"]
                 cache_read_tokens = usage["cache_read_input_tokens"]
                 cache_write_tokens = usage["cache_creation_input_tokens"]
@@ -1675,7 +1693,7 @@ class CodexRuntimeAdapter:
                     idx, tokens=total, cost=tc, severity="usage",
                     model=model, input_tokens=in_tok, output_tokens=out_tok,
                     cache_tokens=cache_tokens,
-                    context_tokens=in_tok, context_window=context_window,
+                    context_tokens=context_tok, context_window=context_window,
                     context_pct=context_pct, tool_count=len(tools),
                     fresh_input_tokens=fresh_input_tokens,
                     cache_read_tokens=cache_read_tokens,
@@ -1720,7 +1738,7 @@ class CodexRuntimeAdapter:
                     "tools": tools,
                     "tool_count": len(tools),
                     "reasoning_tokens": reasoning,
-                    "context_tokens": in_tok,
+                    "context_tokens": context_tok,
                     "context_window": context_window,
                     "context_pct": context_pct,
                     "duration_ms": None,
@@ -1869,7 +1887,7 @@ class CodexRuntimeAdapter:
             usage = codex_usage(raw)
             input_complete = input_complete and usage["input_available"]
             output_complete = output_complete and usage["output_available"]
-            latest_context = int(usage.get("input_tokens") or 0) + int(usage.get("cache_read_input_tokens") or 0)
+            latest_context = codex_context_tokens(usage)
             context_samples.append(latest_context)
             ts = parse_iso(obj.get("timestamp", ""))
             event_variant = _pricing_variant(payload) if "service_tier" in payload else pricing_variant

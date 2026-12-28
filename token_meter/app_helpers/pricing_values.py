@@ -89,7 +89,7 @@ def _price_multipliers(u, model, provider, at=None):
     # Codex bills credits and subscriptions, which OpenAI documents without the API's
     # long-context surcharge; Cursor passes API pricing through.
     if (provider != "cursor" or
-            not compact.startswith(("gpt-5.6", "gpt-6-", "gpt-6.1-"))):
+            not compact.startswith(("gpt-5.6", "gpt-6-", "gpt-6.1-", "gpt-6.2-", "gpt-6.3-"))):
         return 1.0, 1.0
     input_tokens = (
         int(u.get("input_tokens", 0) or 0)

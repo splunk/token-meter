@@ -1125,7 +1125,7 @@ const ticks=async(count=8)=>{{while(count--)await Promise.resolve();}};
         self.assertIn("lowPowerActive?LOW_POWER_STATE_POLL_MS:LIVE_STATE_POLL_MS", self.page)
         self.assertIn("if(statePollBusy)return", self.page)
         poll = self.page.split("async function refreshLiveState(){", 1)[1].split("\n}\n", 1)[0]
-        self.assertIn("applyLiveState(await fetchLiveJson('/state',LIVE_XSESSION.state,'State'))", poll)
+        self.assertIn("applyLiveState(await fetchLiveJson('/state',LIVE_XSESSION.state,'State',LIVE_STATE_TIMEOUT_MS))", poll)
         source = Path(meter.IMPLEMENTATION_FILE).read_text()
         state_route = source.index('elif req_path == "/state":')
         self.assertIn("dashboard_state_body(", source[state_route:state_route + 400])

@@ -1599,6 +1599,7 @@ final class TokenMeterMenuBar: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(enterpriseTokenomicsItem)
 
         menu.addItem(.separator())
+        addAction("Restart server", #selector(restartServer))
         addAction("Quit Token Meter", #selector(quit))
     }
 
@@ -2824,6 +2825,27 @@ final class TokenMeterMenuBar: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func quit() {
         NSApp.terminate(nil)
+    }
+
+    /// Restart the dashboard server through its LaunchAgent. This works even
+    /// when the server no longer answers, which the dashboard cannot do itself.
+    @objc private func restartServer() {
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let status = restartTokenMeterServer()
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                if status == 0 {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in self?.fetchState() }
+                    return
+                }
+                let alert = NSAlert()
+                alert.messageText = "Token Meter could not restart its server"
+                alert.informativeText = "Run ./scripts/install from your Token Meter folder to start it again."
+                alert.alertStyle = .warning
+                NSApp.activate(ignoringOtherApps: true)
+                alert.runModal()
+            }
+        }
     }
 }
 

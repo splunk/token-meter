@@ -106,6 +106,18 @@ class LinuxPlatformServices(PosixPlatformServices):
                 return "ac"
         return "battery" if seen else None
 
+    def server_restart_supported(self, cgroup_path="/proc/self/cgroup"):
+        # The installed systemd user unit (Restart=on-failure) relaunches a
+        # server that exits non-zero. INVOCATION_ID alone is inherited by any
+        # child of any unit, so also require this process to sit in that unit.
+        if not self.environment.get("INVOCATION_ID"):
+            return False
+        try:
+            with open(cgroup_path, encoding="utf-8") as handle:
+                return "/token-meter-server.service" in handle.read(65536)
+        except OSError:
+            return False
+
     def update_plan(self, source_root, checkout, status_path, retry_revision="",
                     systemd_run=None):
         plan = super().update_plan(source_root, checkout, status_path, retry_revision)

@@ -1,5 +1,6 @@
 import unittest
 import json
+import tests  # noqa: F401  (applies the suite's Claude window isolation in a narrow discover)
 import os
 import tempfile
 import threading
@@ -36,10 +37,64 @@ class SessionSummaryStatsTests(unittest.TestCase):
         self.assertEqual(row["model_stats"][0]["reasoning_unavailable_executions"], 1)
         self.assertEqual(row["primary_model"], "claude-sonnet-4-6")
         self.assertEqual(row["context"]["latest"], 150)
-        self.assertIsNone(row["context"]["window"])
+        # Claude Code divides Sonnet 4.6 by its 200k standard window (1M needs `[1m]` or the beta).
+        self.assertEqual(row["context"]["window"], 200_000)
+        self.assertEqual(row["context"]["latest_pct"], 150 / 200_000)
         self.assertEqual(row["_context_samples"], [150])
         self.assertTrue(row["terminal"])
         self.assertEqual(row["usage_basis"], "reported")
+
+    def test_claude_summary_uses_the_1m_window_the_session_requested(self):
+        # The API returns the bare id; Claude Code keeps the `[1m]` request in requestedModel.
+        def row(requested, input_tokens):
+            return {
+                "type": "assistant", "timestamp": "2026-07-02T00:00:00.000Z", "requestedModel": requested,
+                "message": {"id": "msg-1", "model": "claude-sonnet-4-6", "content": [],
+                            "usage": {"input_tokens": input_tokens, "output_tokens": 10}},
+            }
+        for requested, tokens, window in (("claude-sonnet-4-6[1m]", 150, 1_000_000),
+                                          ("claude-sonnet-4-6", 150, 200_000),
+                                          (None, 250_000, 1_000_000)):
+            with self.subTest(requested=requested, tokens=tokens):
+                summary = meter.claude_summary(self.source("claude"), [row(requested, tokens)])
+                self.assertEqual(summary["context"]["window"], window)
+
+    def test_claude_summary_context_follows_the_main_thread_like_claude_code(self):
+        def turn(index, model, context, sidechain=False):
+            return {
+                "type": "assistant", "isSidechain": sidechain,
+                "timestamp": f"2026-07-02T00:00:0{index}.000Z",
+                "message": {
+                    "id": f"msg-{index}", "model": model, "content": [],
+                    "usage": {"input_tokens": 1, "cache_creation_input_tokens": 0,
+                              "cache_read_input_tokens": context - 1, "output_tokens": 5},
+                    "stop_reason": "end_turn",
+                },
+            }
+
+        # A later subagent request has its own, smaller context; the CLI meter keeps the parent's.
+        objs = [turn(1, "us.anthropic.claude-opus-4-8-v1:0", 400_000),
+                turn(2, "claude-haiku-4-5-20251001", 30_000, sidechain=True)]
+        row = meter.claude_summary(self.source("claude"), objs)
+        self.assertEqual(row["context"]["latest"], 400_000)
+        self.assertEqual(row["context"]["window"], 1_000_000)
+        self.assertEqual(row["context"]["latest_pct"], 0.4)
+        self.assertEqual(row["_context_samples"], [400_000])
+
+    def test_claude_summary_leaves_an_unknown_window_unset(self):
+        objs = [{
+            "type": "assistant", "timestamp": "2026-07-02T00:00:00.000Z",
+            "message": {
+                "id": "msg-1", "content": [], "stop_reason": "end_turn",
+                "model": "arn:aws:bedrock:us-west-2:123456789012:application-inference-profile/abc",
+                "usage": {"input_tokens": 10, "cache_creation_input_tokens": 0,
+                          "cache_read_input_tokens": 0, "output_tokens": 1},
+            },
+        }]
+        row = meter.claude_summary(self.source("claude"), objs)
+        self.assertEqual(row["context"]["latest"], 10)
+        self.assertIsNone(row["context"]["window"])
+        self.assertIsNone(row["context"]["latest_pct"])
 
     @staticmethod
     def _branch_record(index, branch, sidechain=False):
@@ -987,10 +1042,11 @@ class SessionSummaryStatsTests(unittest.TestCase):
         self.assertEqual(row["primary_model"], "gpt-5.6")
         self.assertEqual(row["reasoning_effort"], "xhigh")
         self.assertEqual(row["session_name"], "Summary stats")
-        self.assertEqual(row["context"]["latest"], 100)
+        # The Codex CLI counts last_token_usage.total_tokens (input plus output) as context.
+        self.assertEqual(row["context"]["latest"], 120)
         self.assertEqual(row["context"]["window"], 200000)
-        self.assertEqual(row["context"]["latest_pct"], 0.0005)
-        self.assertEqual(row["_context_samples"], [100])
+        self.assertEqual(row["context"]["latest_pct"], 0.0006)
+        self.assertEqual(row["_context_samples"], [120])
         self.assertTrue(row["terminal"])
         self.assertEqual(row["usage_basis"], "reported")
 

@@ -215,6 +215,15 @@ class McpProtocolTests(unittest.TestCase):
 
 
 
+    def test_caller_context_names_the_launching_claude_session(self):
+        env = {"TOKEN_METER_CALLER": "claude", "CLAUDE_PROJECT_DIR": "/work/repo",
+               "CLAUDE_CODE_SESSION_ID": "own-run"}
+        with mock.patch.dict(server.os.environ, env, clear=True):
+            self.assertEqual(server.caller_context(),
+                             {"runtime": "claude", "project": "/work/repo", "session_id": "own-run"})
+        with mock.patch.dict(server.os.environ, {"TOKEN_METER_CALLER": "codex"}, clear=True):
+            self.assertEqual(server.caller_context()["session_id"], "")
+
 class McpBranchBoundaryTests(unittest.TestCase):
     SECRET = "feat/SECRET-BRANCH-7731"
 
