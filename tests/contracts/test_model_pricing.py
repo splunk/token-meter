@@ -13,6 +13,7 @@ from token_meter.models.catalog import (
     GEMINI_FLASH_PRICE_UPDATE_AT,
     GPT_56_PRICE_UPDATE_AT,
     GPT_56_SOL_PRICE_UPDATE_AT,
+    GPT_56_SOL_PROMOTION_END_AT,
     CLAUDE_SONNET_55_CACHE_READ_UPDATE_AT,
     canonical_model_provider,
 )
@@ -227,26 +228,32 @@ class ModelPricingBoundaryTests(unittest.TestCase):
         self.assertEqual(current_quote.input_per_million, 2.0)
         self.assertEqual(current_quote.output_per_million, 12.0)
 
-    def test_sol_price_history_switches_at_the_august_21_boundary(self):
+    def test_sol_price_history_switches_at_both_ends_of_the_promotion(self):
         before = datetime.fromtimestamp(GPT_56_SOL_PRICE_UPDATE_AT - 1, timezone.utc)
         boundary = datetime.fromtimestamp(GPT_56_SOL_PRICE_UPDATE_AT, timezone.utc)
+        last = datetime(2026, 11, 30, 23, 59, 59, tzinfo=timezone.utc)
+        end = datetime.fromtimestamp(GPT_56_SOL_PROMOTION_END_AT, timezone.utc)
+        self.assertEqual(end, datetime(2026, 12, 1, tzinfo=timezone.utc))
 
         for model_id in ("gpt-5.6", "gpt-5.6-sol"):
             with self.subTest(model_id=model_id):
                 old_quote = quote_for(PriceQuery(ModelRef("openai", model_id), before))
                 new_quote = quote_for(PriceQuery(ModelRef("openai", model_id), boundary))
+                last_quote = quote_for(PriceQuery(ModelRef("openai", model_id), last))
+                end_quote = quote_for(PriceQuery(ModelRef("openai", model_id), end))
                 current_quote = quote_for(PriceQuery(ModelRef("openai", model_id)))
 
-                self.assertEqual(
-                    (
-                        old_quote.input_per_million,
-                        old_quote.cache_read_per_million,
-                        old_quote.cache_write_per_million,
-                        old_quote.output_per_million,
-                    ),
-                    (5.0, 0.5, 6.25, 30.0),
-                )
-                for quote in (new_quote, current_quote):
+                for quote in (old_quote, end_quote, current_quote):
+                    self.assertEqual(
+                        (
+                            quote.input_per_million,
+                            quote.cache_read_per_million,
+                            quote.cache_write_per_million,
+                            quote.output_per_million,
+                        ),
+                        (5.0, 0.5, 6.25, 30.0),
+                    )
+                for quote in (new_quote, last_quote):
                     self.assertEqual(
                         (
                             quote.input_per_million,

@@ -212,7 +212,7 @@ class PricingTests(unittest.TestCase):
     def test_gpt_5_6_uses_current_sol_api_rates(self):
         price, approximate = meter.price_for("gpt-5.6", "codex")
         expected = {
-            "input": 4.0, "output": 20.0, "cache_write": 5.0, "cache_read": 0.4,
+            "input": 5.0, "output": 30.0, "cache_write": 6.25, "cache_read": 0.5,
         }
         self.assertEqual(price, expected)
         self.assertFalse(approximate)

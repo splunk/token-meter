@@ -183,12 +183,14 @@ OPENAI_PRICE = {
     "gpt-6-luna-fast": {
         "input": 0.20, "output": 1.0, "cache_write": 0.25, "cache_read": 0.02,
     },
-    # The unsuffixed alias uses Sol. Its August 2026 promotion is preserved below.
+    # The unsuffixed alias uses Sol. Its promotion ran through 2026-11-30 and is kept in
+    # BUILTIN_MODEL_PRICE_HISTORY. These are the rates after it, read 2026-12-29 on
+    # https://developers.openai.com/api/docs/models/gpt-5.6-sol
     "gpt-5.6": {
-        "input": 4.0, "output": 20.0, "cache_write": 5.0, "cache_read": 0.40,
+        "input": 5.0, "output": 30.0, "cache_write": 6.25, "cache_read": 0.50,
     },
     "gpt-5.6-sol": {
-        "input": 4.0, "output": 20.0, "cache_write": 5.0, "cache_read": 0.40,
+        "input": 5.0, "output": 30.0, "cache_write": 6.25, "cache_read": 0.50,
     },
     "gpt-5.6-terra": {
         "input": 2.0, "output": 12.0, "cache_write": 2.50, "cache_read": 0.20,
@@ -334,6 +336,9 @@ CURSOR_EFFORT_SUFFIX_RE = re.compile(r"-(?:none|minimal|low|medium|high|xhigh)$"
 
 GPT_56_PRICE_UPDATE_AT = 1_785_456_000  # 2026-07-31T00:00:00Z
 GPT_56_SOL_PRICE_UPDATE_AT = 1_787_270_400  # 2026-08-21T00:00:00Z
+# OpenAI's pricing page gave the promotion's last day (November 30) without a time; the end is
+# taken as midnight UTC. https://web.archive.org/web/20261201093400/https://developers.openai.com/api/docs/pricing
+GPT_56_SOL_PROMOTION_END_AT = 1_796_083_200  # 2026-12-01T00:00:00Z
 # Anthropic's release note gives a date only; the cutover is taken as midnight UTC.
 CLAUDE_SONNET_55_CACHE_READ_UPDATE_AT = 1_791_331_200  # 2026-10-07T00:00:00Z
 GEMINI_4_ARGON_PRICE_UPDATE_AT = 1_796_083_200  # 2026-12-01T00:00:00Z
@@ -359,6 +364,9 @@ _GEMINI_FLASH_PRE_UPDATE_PRICE = {
 _GPT_56_PRE_UPDATE_PRICE = {
     "input": 5.0, "output": 30.0, "cache_write": 6.25, "cache_read": 0.50,
 }
+_GPT_56_SOL_PROMOTION_PRICE = {
+    "input": 4.0, "output": 20.0, "cache_write": 5.0, "cache_read": 0.40,
+}
 BUILTIN_MODEL_PRICE_HISTORY = {
     "anthropic": {
         "claude-sonnet-5-5": (
@@ -369,11 +377,13 @@ BUILTIN_MODEL_PRICE_HISTORY = {
     "openai": {
         "gpt-5.6": (
             (None, _GPT_56_PRE_UPDATE_PRICE),
-            (GPT_56_SOL_PRICE_UPDATE_AT, OPENAI_PRICE["gpt-5.6"]),
+            (GPT_56_SOL_PRICE_UPDATE_AT, _GPT_56_SOL_PROMOTION_PRICE),
+            (GPT_56_SOL_PROMOTION_END_AT, OPENAI_PRICE["gpt-5.6"]),
         ),
         "gpt-5.6-sol": (
             (None, _GPT_56_PRE_UPDATE_PRICE),
-            (GPT_56_SOL_PRICE_UPDATE_AT, OPENAI_PRICE["gpt-5.6-sol"]),
+            (GPT_56_SOL_PRICE_UPDATE_AT, _GPT_56_SOL_PROMOTION_PRICE),
+            (GPT_56_SOL_PROMOTION_END_AT, OPENAI_PRICE["gpt-5.6-sol"]),
         ),
         "gpt-5.6-terra": (
             (None, _GPT_56_PRE_UPDATE_PRICE),
