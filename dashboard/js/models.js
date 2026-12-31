@@ -14,7 +14,7 @@ function efficiencyEffortLabel(row){
  if(!String(row?.reasoning_effort||'').trim()&&providers.length&&providers.every(p=>p==='claude'||p==='codex'))return 'default';
  return modelEffortLabel(row);
 }
-function modelRuntimeLabel(row){return `${row.model} · ${row.runtime||'unknown runtime'} · ${modelEffortLabel(row)}`;}
+function modelRuntimeLabel(row){return `${row.model} · ${runtimeName(row.runtime||'unknown runtime')} · ${modelEffortLabel(row)}`;}
 function migrateModelRuntimeFilters(filters,models){
  const ids=new Set(models.map(row=>row.id)),migrated=[];
  (filters||[]).forEach(value=>{if(ids.has(value)){migrated.push(value);return;}const legacy=models.filter(row=>`${row.model}::${row.runtime||'unknown runtime'}`===value);if(legacy.length){migrated.push(...legacy.map(row=>row.id));return;}const candidates=models.filter(row=>row.model===value).sort((a,b)=>Number(b.output_tokens||0)-Number(a.output_tokens||0));if(candidates.length)migrated.push(candidates[0].id);});
@@ -92,7 +92,7 @@ function setModelKpiHelp(labelId,detail){
 function renderMatchedPace(stats,selected){
  const value=$('m-change'),note=$('m-change-note');note.className='subline modelDelta';value.title='';note.title='';
  if(selected.length!==2){value.textContent='--';note.textContent='Select 2 models';note.title='Matched pace compares exactly two model-runtime histories.';return;}
- if(selected.some(hasLocalEstimate)){value.textContent='--';note.textContent='Unavailable for local estimates';note.title='Cursor local input-context and visible-output estimates are excluded from matched pace.';return;}
+ if(selected.some(hasLocalEstimate)){value.textContent='--';note.textContent='Unavailable for local estimates';note.title='Grok Build (Cursor) local input-context and visible-output estimates are excluded from matched pace.';return;}
  const ids=new Set(selected.map(row=>row.id)),comparison=(stats?.matched_pace?.windows?.[modelRange]||[]).find(row=>ids.has(row.a_id)&&ids.has(row.b_id));
  if(!comparison){value.textContent='--';note.textContent='No pairwise timing';note.title='The selected histories do not contain comparable completed timing samples in this window.';return;}
  if(!comparison.available){value.textContent='--';note.textContent='Not enough matched evidence';note.title=`${comparison.reason} · ${f(comparison.a_samples)}/${f(comparison.b_samples)} timed. Token Meter withholds the verdict until there are at least 20 matched pairs covering 30% of the smaller eligible history.`;return;}
@@ -125,7 +125,7 @@ function modelGroupRows(selected,rangeWindow){
 }
 function modelBoardValue(row,key){
  const data=row.window||{},costAvailable=data.availability?.cost===true;
- if(key==='model')return `${row.model} · ${row.runtime}`;
+ if(key==='model')return `${row.model} · ${runtimeName(row.runtime)}`;
  if(key==='cost')return costAvailable?Number(data.cost||0):null;
  if(key==='cost_per_exec'){
   if(!costAvailable)return null;
@@ -142,11 +142,11 @@ function modelBoardValue(row,key){
  return null;
 }
 function sortModelBoard(rows,sort=modelSort){
- const direction=sort.direction==='asc'?1:-1,label=row=>`${row.model} · ${row.runtime} · ${row.reasoning_effort||''}`;
+ const direction=sort.direction==='asc'?1:-1,label=row=>`${row.model} · ${runtimeName(row.runtime)} · ${row.reasoning_effort||''}`;
  return [...(rows||[])].sort((a,b)=>{const left=modelBoardValue(a,sort.key),right=modelBoardValue(b,sort.key);if(left===null&&right===null)return label(a).localeCompare(label(b));if(left===null)return 1;if(right===null)return -1;const compared=typeof left==='string'?left.localeCompare(right):left-right;return compared?compared*direction:label(a).localeCompare(label(b));});
 }
 function modelSpendRanking(groups){
- const label=row=>`${row.model} · ${row.runtime}`;
+ const label=row=>`${row.model} · ${runtimeName(row.runtime)}`;
  return [...(groups||[])].sort((a,b)=>{const left=modelBoardValue(a,'cost'),right=modelBoardValue(b,'cost');if(left!==right&&(left===null||right===null))return left===null?1:-1;if(left!==null&&right!==null&&right!==left)return right-left;return (Number(modelBoardValue(b,'output'))||0)-(Number(modelBoardValue(a,'output'))||0)||label(a).localeCompare(label(b));});
 }
 function renderModelSpend(groups,ranking,top,allSelected){
@@ -158,18 +158,18 @@ function renderModelSpend(groups,ranking,top,allSelected){
  const segments=top.filter(group=>Number(modelBoardValue(group,'cost'))>0).map((group,index)=>({label:group.model,runtime:group.runtime,cost:Number(group.window.cost||0),color:topColor.get(group.key),ids:group.ids,estimated:estimatedCost(group)}));
  const rest=ranking.filter(group=>!topKeys.has(group.key)&&Number(modelBoardValue(group,'cost'))>0),restCost=rest.reduce((sum,group)=>sum+Number(group.window.cost||0),0);
  if(restCost>0)segments.push({label:`Other (${f(rest.length)})`,runtime:'',cost:restCost,color:MODEL_OTHER_COLOR,ids:[],estimated:rest.some(estimatedCost)});
- const share=segment=>total>0?segment.cost/total:0,name=segment=>segment.runtime?`${segment.label} · ${segment.runtime}`:segment.label;
+ const share=segment=>total>0?segment.cost/total:0,name=segment=>segment.runtime?`${segment.label} · ${runtimeName(segment.runtime)}`:segment.label;
  setLogHtml($('m-spend-bar'),total>0?segments.map(segment=>{const portion=share(segment),title=`${name(segment)} · ≈ ${money(segment.cost)} est. · ${pct(portion)}`,inner=portion>=.1?`<span>${esc(segment.label)}</span><b>${pct(portion)}</b>`:'';return segment.ids.length?`<button class=modelSpendSeg type=button${segment.estimated?' data-estimated=true':''} style="flex:${portion} 1 0;--seg:${segment.color}" data-model-ids="${esc(segment.ids.join('\n'))}" title="${esc(title)} · click to focus" aria-label="${esc(title)}. Focus this model.">${inner}</button>`:`<div class=modelSpendSeg role=img${segment.estimated?' data-estimated=true':''} style="flex:${portion} 1 0;--seg:${segment.color}" title="${esc(title)}" aria-label="${esc(title)}">${inner}</div>`;}).join(''):'<div class="modelSpendEmpty emptyState">No estimated cost in this window</div>');
- setLogHtml($('m-spend-legend'),segments.map(segment=>`<${segment.ids.length?`button type=button data-model-ids="${esc(segment.ids.join('\n'))}"`:'span'} class=modelSpendChip title="${esc(name(segment))}"><i style="background:${segment.color}"></i><span class=modelSpendChipName>${esc(segment.label)}</span>${segment.runtime?`<small>${esc(segment.runtime)}</small>`:''}<b class=mono>${money(segment.cost)}</b><em>${pct(share(segment))}</em></${segment.ids.length?'button':'span'}>`).join(''));
+ setLogHtml($('m-spend-legend'),segments.map(segment=>`<${segment.ids.length?`button type=button data-model-ids="${esc(segment.ids.join('\n'))}"`:'span'} class=modelSpendChip title="${esc(name(segment))}"><i style="background:${segment.color}"></i><span class=modelSpendChipName>${esc(segment.label)}</span>${segment.runtime?`<small>${esc(runtimeName(segment.runtime))}</small>`:''}<b class=mono>${money(segment.cost)}</b><em>${pct(share(segment))}</em></${segment.ids.length?'button':'span'}>`).join(''));
  const notes=[];
  if(uncosted){const detail=`${f(uncosted)} ${countWord(uncosted,'model runtime')} without cost data ${uncosted===1?'is':'are'} excluded, not counted as $0.`;notes.push(`<span class=fieldtip tabindex=0 aria-description="${esc(detail)}" data-tip="${esc(detail)}">${esc(`${f(uncosted)} unpriced, excluded`)}</span>`);}
- if(costed.some(group=>group.estimated))notes.push(esc('Includes Cursor local estimates.'));
+ if(costed.some(group=>group.estimated))notes.push(esc('Includes Grok Build (Cursor) local estimates.'));
  setLogHtml($('m-spend-note'),notes.join(' ')+(allSelected?'':' <button class=modelLinkBtn type=button data-model-clear>Show all models</button>'));
 }
 function drawModelMix(groups,top,rangeWindow){
  const svg=$('m-mix'),tip=$('m-mix-tip'),VW=Math.max(320,Math.round(svg.clientWidth||1040)),VH=Math.max(160,Math.round(svg.clientHeight||250)),ML=62,MR=18,MT=16,MB=34,PW=VW-ML-MR,PH=VH-MT-MB,metric=MODEL_MIX_METRICS[modelMixMetric];svg.setAttribute('viewBox',`0 0 ${VW} ${VH}`);
  const days=rangeWindow.days||[...new Set(groups.flatMap(group=>group.daily.map(day=>day.day)))].sort();
- const topIndex=new Map(top.map((group,index)=>[group.key,index])),topColor=modelRankedColors(top),series=[...top.map(group=>({label:`${group.model} · ${group.runtime}`,color:topColor.get(group.key),estimated:group.estimated,values:new Map()})),{label:'Other',color:MODEL_OTHER_COLOR,estimated:groups.some(group=>!topIndex.has(group.key)&&group.estimated),values:new Map()}];
+ const topIndex=new Map(top.map((group,index)=>[group.key,index])),topColor=modelRankedColors(top),series=[...top.map(group=>({label:`${group.model} · ${runtimeName(group.runtime)}`,color:topColor.get(group.key),estimated:group.estimated,values:new Map()})),{label:'Other',color:MODEL_OTHER_COLOR,estimated:groups.some(group=>!topIndex.has(group.key)&&group.estimated),values:new Map()}];
  groups.forEach(group=>{const target=topIndex.has(group.key)?series[topIndex.get(group.key)]:series[series.length-1];group.daily.forEach(day=>target.values.set(day.day,(target.values.get(day.day)||0)+metric.value(day)));});
  const totals=days.map(day=>series.reduce((sum,item)=>sum+(item.values.get(day)||0),0)),max=Math.max(0,...totals);
  [...$('m-mix-metric').querySelectorAll('button')].forEach(button=>button.classList.toggle('on',button.dataset.modelMix===modelMixMetric));
@@ -241,9 +241,9 @@ function modelBoardCells(row,color,leaderCost,totalCost){
 }
 function modelBoardTip(row){
  const data=row.window,rowTokens=metricAvailable(data,'tokens'),cursorEstimate=row.runtime==='Cursor',basis=data.throughput_basis==='tool_free'?'tool-free':data.throughput_basis==='end_to_end'?'end-to-end':'unavailable',ttftNote=data.ttft_samples?`${Math.round(data.avg_ttft_ms)}ms avg TTFT`:'TTFT unavailable in these traces';
- const workload=`Typical workload (approximate shape, not semantic difficulty): ${compactNumber(data.median_peak_input_tokens)} median peak context · ${rowTokens?compactNumber(data.median_workload_output_tokens):'--'} median output · ${compactNumber(data.median_tool_calls)} median tools · ${compactNumber(data.median_model_calls)} median model calls${cursorEstimate?' · Cursor input/output are local proxies':''}.`;
+ const workload=`Typical workload (approximate shape, not semantic difficulty): ${compactNumber(data.median_peak_input_tokens)} median peak context · ${rowTokens?compactNumber(data.median_workload_output_tokens):'--'} median output · ${compactNumber(data.median_tool_calls)} median tools · ${compactNumber(data.median_model_calls)} median model calls${cursorEstimate?' · Grok Build (Cursor) input/output are local proxies':''}.`;
  const pace=data.available?`Observed output pace ${speedFmt(data.output_tps)} tok/s (${basis} · ${f(data.throughput_samples)} ${countWord(data.throughput_samples,'sample')} · ${pct(data.timing_coverage)} coverage · ${ttftNote}); diagnostic, not a model verdict.`:'No attributable output timing in this window.';
- return `${row.model} · ${row.runtime}. Input ${rowTokens?compactNumber(data.input_tokens):'--'}. ${workload} ${pace}`;
+ return `${row.model} · ${runtimeName(row.runtime)}. Input ${rowTokens?compactNumber(data.input_tokens):'--'}. ${workload} ${pace}`;
 }
 const MODEL_SPEED_EXTRA_COLORS=THEME.modelSpeedExtra;
 function modelSpeedBasis(window){return Number(window?.tool_free_samples||0)>0&&Number(window?.tool_free_seconds||0)>0?'tool_free':'timed';}
@@ -284,12 +284,12 @@ function renderModelSpeedChart(groups,ranking,top,rangeWindow){
  const topColor=modelRankedColors(top);let extra=0;
  const colorFor=key=>topColor.get(key)||MODEL_SPEED_EXTRA_COLORS[(extra++)%MODEL_SPEED_EXTRA_COLORS.length];
  const days=rangeWindow.days||modelCalendarDays(groups.flatMap(group=>group.daily.map(day=>day.day)));
- const series=keys.map(key=>{const group=byKey.get(key);return {key,label:`${group.model} · ${group.runtime}`,color:colorFor(key),estimated:group.estimated,points:modelSpeedSeries(group.daily,days,modelSpeedBasis(group.window))};});
+ const series=keys.map(key=>{const group=byKey.get(key);return {key,label:`${group.model} · ${runtimeName(group.runtime)}`,color:colorFor(key),estimated:group.estimated,points:modelSpeedSeries(group.daily,days,modelSpeedBasis(group.window))};});
  const custom=Boolean(modelSpeedSelection)&&!fallback;
  $('m-speedchart-summary').textContent=custom?`${f(keys.length)} ${countWord(keys.length,'model')} selected`:'Top 5 by spend';
  $('m-speedchart-reset').disabled=!modelSpeedSelection;
  const atMax=keys.length>=MODEL_SPEED_MAX_SERIES;
- setLogHtml($('m-speedchart-options'),timed.length?timed.map(group=>{const checked=keys.includes(group.key);return `<label class=modelOption title="${esc(group.model)} · ${esc(group.runtime)}"><input type=checkbox data-model-speed-choice="${esc(group.key)}" ${checked?'checked':''} ${!checked&&atMax?'disabled':''}><span>${esc(group.model)} · ${esc(group.runtime)} · ${esc(speedFmt(group.window.output_tps))} tok/s</span></label>`;}).join(''):'<div class="modelEmpty emptyState">No timed models in this window</div>');
+ setLogHtml($('m-speedchart-options'),timed.length?timed.map(group=>{const checked=keys.includes(group.key);return `<label class=modelOption title="${esc(group.model)} · ${esc(runtimeName(group.runtime))}"><input type=checkbox data-model-speed-choice="${esc(group.key)}" ${checked?'checked':''} ${!checked&&atMax?'disabled':''}><span>${esc(group.model)} · ${esc(runtimeName(group.runtime))} · ${esc(speedFmt(group.window.output_tps))} tok/s</span></label>`;}).join(''):'<div class="modelEmpty emptyState">No timed models in this window</div>');
  setLogHtml($('m-speedchart-legend'),series.map(item=>`<span class=modelSpeedChip><i style="background:${item.color}"></i>${esc(item.label)}${item.estimated?' <small>est</small>':''}</span>`).join(''));
  $('m-speedchart-note').textContent=`3-day avg output tok/s · ${custom?'your selection':`top ${f(keys.length)} by spend`}${fallback?' · your chosen models have no timing here':''}`;
  const values=series.flatMap(item=>item.points.map(point=>point.value)),max=values.length?Math.max(...values)*1.1:0;
@@ -322,8 +322,8 @@ function renderModelBoard(groups,ranking,top){
  const html=sortModelBoard(groups).map(group=>{
   const color=topColor.get(group.key)||MODEL_OTHER_COLOR,expandable=group.variants.length>1,expanded=expandable&&modelExpandedGroups.has(group.key),only=group.variants[0],tip=modelBoardTip(group);
   const subline=expandable?`${f(group.variants.length)} reasoning efforts`:`${modelEffortLabel(only)} · ${f(only.logs)} ${countWord(only.logs,'log')}`;
-  const toggle=expandable?`<button class=modelExpand type=button data-model-expand="${esc(group.key)}" aria-expanded=${expanded} aria-label="${expanded?'Hide':'Show'} reasoning efforts for ${esc(group.model)} · ${esc(group.runtime)}">${expanded?'▾':'▸'}</button>`:'<span class=modelExpandSpacer></span>';
-  let rowHtml=`<tr class=modelGroupRow><td class="modelRankCol mono">${f(rank.get(group.key)||0)}</td><td class="fieldtip modelCellTip modelNameCell" tabindex=0 data-tip="${esc(tip)}" aria-description="${esc(tip)}"><div class=modelNameLine>${toggle}<i class=modelSwatch style="background:${color}"></i><div class=modelName title="${esc(group.model)}">${esc(group.model)}</div></div><div class=modelRuntime>${esc(group.runtime)}${group.estimated?' est':''} · ${esc(subline)}</div></td>${modelBoardCells(group,color,leaderCost,totalCost)}</tr>`;
+  const toggle=expandable?`<button class=modelExpand type=button data-model-expand="${esc(group.key)}" aria-expanded=${expanded} aria-label="${expanded?'Hide':'Show'} reasoning efforts for ${esc(group.model)} · ${esc(runtimeName(group.runtime))}">${expanded?'▾':'▸'}</button>`:'<span class=modelExpandSpacer></span>';
+  let rowHtml=`<tr class=modelGroupRow><td class="modelRankCol mono">${f(rank.get(group.key)||0)}</td><td class="fieldtip modelCellTip modelNameCell" tabindex=0 data-tip="${esc(tip)}" aria-description="${esc(tip)}"><div class=modelNameLine>${toggle}<i class=modelSwatch style="background:${color}"></i><div class=modelName title="${esc(group.model)}">${esc(group.model)}</div></div><div class=modelRuntime>${esc(runtimeName(group.runtime))}${group.estimated?' est':''} · ${esc(subline)}</div></td>${modelBoardCells(group,color,leaderCost,totalCost)}</tr>`;
   if(expanded)rowHtml+=sortModelBoard(group.variants).map(variant=>`<tr class=modelVariantRow><td></td><td class="fieldtip modelCellTip" tabindex=0 data-tip="${esc(modelBoardTip(variant))}" aria-description="${esc(modelBoardTip(variant))}"><div class=modelVariantName>${esc(modelEffortLabel(variant))}<small>${f(variant.logs)} ${countWord(variant.logs,'log')}</small></div></td>${modelBoardCells(variant,color,leaderCost,totalCost)}</tr>`).join('');
   return rowHtml;
  }).join('');

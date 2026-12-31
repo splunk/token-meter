@@ -595,6 +595,7 @@ process.stdout.write(JSON.stringify([
     def test_model_spend_note_marks_unpriced_runtimes_as_excluded_not_zero(self):
         body = "function renderModelSpend(" + self.page.split("function renderModelSpend(", 1)[1].split("\nfunction ", 1)[0]
         script = """
+globalThis.runtimeName=String;
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const nodes={};const $=id=>nodes[id]||(nodes[id]={textContent:'',innerHTML:''});
 const setLogHtml=(el,html)=>{el.innerHTML=html;};const f=n=>String(n);const countWord=(n,one,many=one+'s')=>Number(n)===1?one:many;
@@ -615,6 +616,7 @@ process.stdout.write(JSON.stringify(nodes['m-spend-note'].innerHTML));
     def test_model_spend_segments_mark_estimated_and_partial_cost(self):
         body = "function renderModelSpend(" + self.page.split("function renderModelSpend(", 1)[1].split("\nfunction ", 1)[0]
         script = """
+globalThis.runtimeName=String;
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const nodes={};const $=id=>nodes[id]||(nodes[id]={textContent:'',innerHTML:''});
 const setLogHtml=(el,html)=>{el.innerHTML=html;};const f=n=>String(n);const countWord=(n,one,many=one+'s')=>Number(n)===1?one:many;
@@ -675,6 +677,7 @@ process.stdout.write(JSON.stringify({loading,missing,arrived}));
 
     def test_git_load_failure_marks_both_tables_unavailable_and_success_replaces_them(self):
         out = self.run_page_node(r"""
+globalThis.runtimeName=String;
 let deliveryRequest=0,deliveryRange='30',deliveryProject='',deliveryLastLoadedAt=0,deliveryRetryTimer=0,deliveryLoadRetries=0;
 let deliveryEvidenceFilter='all',deliverySort={key:'covered_cost',direction:'desc'},deliveryModelSort={key:'covered_cost',direction:'desc'};
 const modelEffortLabel=row=>row?.effort||'';const renderGitBranches=()=>{};const clearTimeout=()=>{};const setTimeout=()=>0;const setDeliveryEvidenceRatio=()=>{};const DELIVERY_EVIDENCE_FILTERS=['all','comparable','spend_only','git_only','unavailable'];const deliveryEvidenceFilterLabel=()=>'';

@@ -14,6 +14,8 @@ import math
 import re
 import time
 
+from token_meter.contracts import CURSOR_DISPLAY_LABEL
+
 
 PRICE_LISTS = ("anthropic", "openai", "cursor", "kiro", "opencode")
 CHANNELS = ("direct", "bedrock", "vertex", "azure")
@@ -48,7 +50,7 @@ _UUID_RE = re.compile(
 _ISO_OFFSET_RE = re.compile(r"(?:[Zz]|[+-]\d{2}:?\d{2})$")
 
 PRICE_LIST_LABELS = {
-    "anthropic": "Anthropic", "openai": "OpenAI", "cursor": "Cursor",
+    "anthropic": "Anthropic", "openai": "OpenAI", "cursor": CURSOR_DISPLAY_LABEL,
     "kiro": "Kiro", "opencode": "OpenCode",
 }
 CHANNEL_LABELS = {
@@ -185,7 +187,7 @@ def normalize_rule(raw):
         raise ValueError("Discount id is invalid.")
     price_list = str(raw.get("price_list") or "").strip().lower()
     if price_list not in PRICE_LISTS:
-        raise ValueError("Choose Anthropic, OpenAI, Cursor, Kiro, or OpenCode.")
+        raise ValueError("Choose Anthropic, OpenAI, Grok Build (Cursor), Kiro, or OpenCode.")
     channel = raw.get("channel")
     channel = ANY_CHANNEL if channel is None else str(channel).strip().lower()
     if channel not in RULE_CHANNELS:

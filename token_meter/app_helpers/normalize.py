@@ -58,7 +58,7 @@ def normalize_model_price_provider(provider):
         provider = "codex"
     if provider not in MODEL_PRICE_PROVIDERS:
         raise ValueError(
-            "Provider must be Claude, Codex / OpenAI, Cursor, OpenCode, Google Gemini, or Grok / xAI."
+            "Provider must be Claude, Codex / OpenAI, Grok Build (Cursor), OpenCode, Google Gemini, or Grok / xAI."
         )
     return provider
 

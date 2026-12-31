@@ -187,7 +187,7 @@ function renderWorkBreakdown(insights){
  const breakdown=insights?.breakdown||{},models=breakdown.models||[],select=$('w-breakdown-model');
  const keys=models.map(item=>`${item.model}␟${item.runtime}`);
  if(workBreakdownModel&&!keys.includes(workBreakdownModel))workBreakdownModel='';
- select.innerHTML='<option value="">All models</option>'+models.map((item,index)=>`<option value="${esc(keys[index])}">${esc(`${item.model} · ${item.runtime}`)}</option>`).join('');
+ select.innerHTML='<option value="">All models</option>'+models.map((item,index)=>`<option value="${esc(keys[index])}">${esc(`${item.model} · ${runtimeName(item.runtime)}`)}</option>`).join('');
  select.value=workBreakdownModel;
  const chosen=workBreakdownModel?models[keys.indexOf(workBreakdownModel)]:null;
  const overall=chosen?chosen.overall:breakdown.overall,table=$('w-breakdown-table');
@@ -208,7 +208,7 @@ function renderWorkBreakdown(insights){
   return `<span class=workOutcomeBar role=img aria-label="${esc(present.map(key=>`${WORK_OUTCOME_LABELS[key]} ${row.outcomes[key]}`).join(', '))}" title="${esc(`${count(judged)} of ${count(row.tasks)} tasks judged`)}">${present.map(key=>`<i style="flex:${row.outcomes[key]} 0 0;--swatch:${WORK_OUTCOME_COLORS[key]}" title="${esc(`${WORK_OUTCOME_LABELS[key]} · ${row.outcomes[key]}`)}"></i>`).join('')}</span><small>${workPercent(row.resolved_rate)} resolved</small>`;};
  const modelCell=(row,field)=>{const item=row[field];if(!item)return '<td><span class=workMuted title="Needs two models with enough labeled follow-ups">--</span></td>';
   const drill={model:item.model,model_runtime:item.runtime};if(row.key)drill.work_type=row.key;
-  return `<td><button type=button class=workDrillBtn data-drill="${esc(JSON.stringify(drill))}" data-drill-label="${esc(`${workBreakdownName(row)} · ${item.model}`)}" title="${esc(`${item.model} · ${item.runtime} · ${workPercent(item.rate)} pushback over ${count(item.samples)} labeled follow-ups`)}"><span class=workScoreName><b>${esc(item.model)}</b><small>${esc(item.runtime)} · ${workPercent(item.rate)}</small></span></button></td>`;};
+  return `<td><button type=button class=workDrillBtn data-drill="${esc(JSON.stringify(drill))}" data-drill-label="${esc(`${workBreakdownName(row)} · ${item.model}`)}" title="${esc(`${item.model} · ${runtimeName(item.runtime)} · ${workPercent(item.rate)} pushback over ${count(item.samples)} labeled follow-ups`)}"><span class=workScoreName><b>${esc(item.model)}</b><small>${esc(runtimeName(item.runtime))} · ${workPercent(item.rate)}</small></span></button></td>`;};
  const cells=(row,total)=>{
   const name=workBreakdownName(row),drill=total||!row.key?null:{work_type:row.key,...(chosen?{model:chosen.model,model_runtime:chosen.runtime}:{})};
   const label=total?'<strong>All work</strong>':drill?`<button type=button class=workDrillBtn data-drill="${esc(JSON.stringify(drill))}" data-drill-label="${esc(chosen?`${name} · ${chosen.model}`:name)}">${esc(name)}</button>`:esc(name);
@@ -251,7 +251,7 @@ function renderWorkRework(insights){
  const keys=series.map(item=>`${item.model}␟${item.runtime}`);
  if(select.value&&!keys.includes(select.value))select.value='';
  const current=select.value;
- select.innerHTML='<option value="">All models</option>'+series.map((item,index)=>`<option value="${esc(keys[index])}">${esc(`${item.model} · ${item.runtime}`)}</option>`).join('');
+ select.innerHTML='<option value="">All models</option>'+series.map((item,index)=>`<option value="${esc(keys[index])}">${esc(`${item.model} · ${runtimeName(item.runtime)}`)}</option>`).join('');
  select.value=current;
  const chosen=current?series[keys.indexOf(current)]:null,weeks=(chosen?chosen.weeks:rework.weekly||[]).slice(rework.grain==='day'?-31:-26);
  const samples=weeks.reduce((sum,week)=>sum+week.samples,0),hits=weeks.reduce((sum,week)=>sum+week.rate*week.samples,0),daily=rework.grain==='day';
@@ -265,7 +265,7 @@ function renderWorkAgentTrend(insights){
  const models=insights?.breakdown?.models||[],select=$('w-agent-model'),keys=models.map(item=>`${item.model}␟${item.runtime}`);
  if(select.value&&!keys.includes(select.value))select.value='';
  const current=select.value;
- select.innerHTML='<option value="">All models</option>'+models.map((item,index)=>`<option value="${esc(keys[index])}">${esc(`${item.model} · ${item.runtime}`)}</option>`).join('');
+ select.innerHTML='<option value="">All models</option>'+models.map((item,index)=>`<option value="${esc(keys[index])}">${esc(`${item.model} · ${runtimeName(item.runtime)}`)}</option>`).join('');
  select.value=current;
  const chosen=current?models[keys.indexOf(current)]:null;
  const trend=(chosen?chosen.agent_trend:insights?.breakdown?.agent_trend)||{},daily=trend.grain==='day',points=(trend.points||[]).slice(daily?-31:-26);
@@ -338,7 +338,7 @@ function renderWorkScorecard(insights){
   return `<th aria-sort="${active?(workScoreSort.direction==='asc'?'ascending':'descending'):'none'}"><button class=efficiencySort type=button data-work-score-sort=${key}${tip?` title="${esc(tip)}"`:''}>${esc(label)}<span class=efficiencySortMark aria-hidden=true>${active?(workScoreSort.direction==='asc'?'↑':'↓'):''}</span></button></th>`;}).join('');
  table.innerHTML=`<thead><tr>${head}</tr></thead><tbody>${sortWorkScore(rows).map(row=>{
   const few=!row.rework||row.rework.few_samples,best=lowestCost!=null&&ranked.includes(row)&&row.cost_per_resolved===lowestCost,thin=row.judged_tasks<5,identity=`${row.model}::${row.runtime}`;
-  return `<tr><td><button type=button class=workDrillBtn data-drill="${esc(JSON.stringify({model:row.model,model_runtime:row.runtime}))}" data-drill-label="${esc(`${row.model} · ${row.runtime}`)}"><i class=workScoreDot style="--swatch:${modelColor(identity,identities)}"></i><span class=workScoreName><b>${esc(row.model)}</b><small>${esc(row.runtime)}${row.tier?` · ${esc(WORK_TIER_LABELS[row.tier]||row.tier)}`:''}</small></span></button></td><td><span class=mono>${row.tasks.toLocaleString()}</span></td><td><span class=mono>${money(row.spend)}</span></td><td><span>${row.rework?workMeter(row.rework.rate,maxPush,{few}):'<span class=workMuted>--</span>'}</span></td><td><span class=mono>${row.resolved_rate==null?'<span class=workMuted>--</span>':thin?`<span class=workMuted title="${esc(`${row.judged_tasks} judged task${row.judged_tasks===1?'':'s'}`)}">${workPercent(row.resolved_rate)} · few</span>`:workPercent(row.resolved_rate)}</span></td><td><span class=mono${best?' style="color:var(--good)"':''}>${row.cost_per_resolved==null?'<span class=workMuted>--</span>':money(row.cost_per_resolved)}${best?'<em class=workLowest>lowest</em>':''}</span></td><td>${kinds(row)}</td></tr>`;
+  return `<tr><td><button type=button class=workDrillBtn data-drill="${esc(JSON.stringify({model:row.model,model_runtime:row.runtime}))}" data-drill-label="${esc(`${row.model} · ${runtimeName(row.runtime)}`)}"><i class=workScoreDot style="--swatch:${modelColor(identity,identities)}"></i><span class=workScoreName><b>${esc(row.model)}</b><small>${esc(runtimeName(row.runtime))}${row.tier?` · ${esc(WORK_TIER_LABELS[row.tier]||row.tier)}`:''}</small></span></button></td><td><span class=mono>${row.tasks.toLocaleString()}</span></td><td><span class=mono>${money(row.spend)}</span></td><td><span>${row.rework?workMeter(row.rework.rate,maxPush,{few}):'<span class=workMuted>--</span>'}</span></td><td><span class=mono>${row.resolved_rate==null?'<span class=workMuted>--</span>':thin?`<span class=workMuted title="${esc(`${row.judged_tasks} judged task${row.judged_tasks===1?'':'s'}`)}">${workPercent(row.resolved_rate)} · few</span>`:workPercent(row.resolved_rate)}</span></td><td><span class=mono${best?' style="color:var(--good)"':''}>${row.cost_per_resolved==null?'<span class=workMuted>--</span>':money(row.cost_per_resolved)}${best?'<em class=workLowest>lowest</em>':''}</span></td><td>${kinds(row)}</td></tr>`;
  }).join('')}</tbody>`;
 }
 $('w-scorecard').addEventListener('click',event=>{const button=event.target.closest('[data-work-score-sort]');if(!button)return;event.stopPropagation();const key=button.dataset.workScoreSort;

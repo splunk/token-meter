@@ -2449,6 +2449,7 @@ console.log(JSON.stringify({loaded,unavailable:{
             ["deliveryModelSortValue", "sortedDeliveryModelRows", "renderDeliveryModelTable"],
             """
 let deliveryModelSort={key:'covered_cost',direction:'asc'};
+globalThis.runtimeName=String;
 const esc=s=>String(s),modelEffortLabel=row=>row.reasoning_effort||'unavailable';
 const nodes={'d-model-note':{textContent:''},'d-model-table':{tbody:{innerHTML:''},querySelector(){return this.tbody},querySelectorAll(){return []}}};
 const $=id=>nodes[id];

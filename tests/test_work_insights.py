@@ -2225,6 +2225,7 @@ eval(['workSettingsDraft','workSettingsDirty','updateWorkSaveState','saveWorkSet
     def test_effort_by_model_renders_one_model_with_verdicts_and_thin_cells(self):
         page = DASHBOARD_PAGE
         script = """
+globalThis.runtimeName=String;
 const fs=require('fs');const page=fs.readFileSync(process.argv[1],'utf8');
 function extract(name){let start=page.indexOf(`function ${name}(`);let i=page.indexOf('{',start),depth=0;for(;i<page.length;i++){if(page[i]==='{')depth++;else if(page[i]==='}'&&--depth===0)return page.slice(start,i+1);}}
 const nodes={};const $=id=>nodes[id]||(nodes[id]={innerHTML:'',textContent:'',hidden:false,style:{}});
@@ -2721,6 +2722,7 @@ class ReviewRegressionTests(unittest.TestCase):
                                   {"model": "", "runtime": "Codex", "rate": 0.0, "samples": 40}]},
         }
         script = f"""
+globalThis.runtimeName=String;
 const fs=require('fs');const page=fs.readFileSync({json.dumps(DASHBOARD_PAGE)},'utf8');
 function extract(name){{let start=page.indexOf(`function ${{name}}(`);if(start<0)throw Error(`missing ${{name}}`);let i=page.indexOf('{{',start),depth=0;for(;i<page.length;i++){{if(page[i]==='{{')depth++;else if(page[i]==='}}'&&--depth===0)return page.slice(start,i+1);}}throw Error(`unclosed ${{name}}`);}}
 const nodes={{}};const $=id=>nodes[id]||(nodes[id]={{innerHTML:''}});

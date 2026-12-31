@@ -483,8 +483,8 @@ notification-area extension is beta. All three read the compact local
 `/menubar` payload; they do not parse traces or read provider credentials
 directly.
 
-The macOS companion provides **Run**, **Claude**, **Codex**, and **Cursor**
-scopes. Run shows the current or pinned session. Provider scopes show only
+The macOS companion provides **Run**, **Claude**, **Codex**, and
+**Grok Build (Cursor)** scopes. Run shows the current or pinned session. Provider scopes show only
 quota windows reported by that provider. Missing means unavailable, not 0%.
 Menu-bar title fields and quota notifications are configurable in Settings.
 
@@ -667,6 +667,10 @@ require `sudo` or security-control changes.
 
 ## Data and Evidence
 
+Cursor is now called Grok Build. Token Meter shows it as **Grok Build (Cursor)**
+and keeps the `grok` terminal app separate as **Grok**. Saved history, filters,
+settings, and MCP results still use the name `Cursor`.
+
 Token Meter reads local runtime stores: JSONL traces for Claude, Codex, Cursor,
 Kiro, Pi, and Antigravity; read-only SQLite enrichment for Cursor, OpenCode,
 Hermes Agent, and Antigravity; Grok session directories plus numeric inference
@@ -841,7 +845,7 @@ keeps its Restore button while any saved period remains, so a model already on
 built-in prices from now can still be cleared with **All history**.
 
 Codex costs use public API-equivalent rates and remain estimates because
-subscription billing can differ. Cursor input, output, pace, and cost are local
+subscription billing can differ. Grok Build (Cursor) input, output, pace, and cost are local
 proxies derived from persisted evidence and remain labeled `est`; cache and
 hidden model work may be unavailable. Pi cost is the local estimate persisted
 in its session record, never a Token Meter price-table lookup. Token Meter does
@@ -856,7 +860,7 @@ Token Meter binds to `127.0.0.1`. It does not upload traces, prompts, responses,
 project paths, token counts, costs, or derived analytics. Do not expose the
 localhost dashboard publicly.
 
-Claude, Codex, and Cursor quota views make bounded read-only requests using the
+Claude, Codex, and Grok Build (Cursor) quota views make bounded read-only requests using the
 matching provider's existing sign-in. Credentials and raw responses are not
 persisted, returned through localhost, included in logs/errors, or sent to a
 different provider. Third-party Claude authentication such as Bedrock fails

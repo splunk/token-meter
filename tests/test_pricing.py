@@ -126,7 +126,7 @@ class PricingTests(unittest.TestCase):
             [
                 "https://platform.claude.com/docs/en/about-claude/pricing",
                 "https://developers.openai.com/api/docs/models/compare",
-                "https://cursor.com/docs/models-and-pricing",
+                "https://docs.grok.com/build/agents-window/models-and-pricing",
                 "https://ai.google.dev/gemini-api/docs/pricing",
                 "https://docs.x.ai/docs/models",
             ],

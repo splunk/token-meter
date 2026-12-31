@@ -192,7 +192,7 @@ function renderCapabilityReviewQueue(cap,{force=false}={}){
  $('c-review-title').textContent=groups.length?'Needs review':'Nothing needs review';
  const runtimes=[...new Set(groups.map(row=>row.runtime||'Runtime'))];
  const sharedRuntime=runtimes.length===1?runtimes[0]:'';
- const restartNote=runtime=>`Restart ${runtime} to apply. Re-enable from All capabilities.`;
+ const restartNote=runtime=>`Restart ${runtimeName(runtime)} to apply. Re-enable from All capabilities.`;
   $('c-review-detail').textContent=groups.length
   ? `No observed use means review, not proof of disuse.${sharedRuntime?` ${restartNote(sharedRuntime)}`:''}`
   : `${f((optional.instruction_packs||0)+(optional.unknown_evidence_packs||0)+(optional.unscanned_packs||0))} ${countWord((optional.instruction_packs||0)+(optional.unknown_evidence_packs||0)+(optional.unscanned_packs||0),'pack')} excluded for missing use or coverage evidence.`;
@@ -207,8 +207,8 @@ function renderCapabilityReviewQueue(cap,{force=false}={}){
   const loadDetail=overhead?`Est. ${f(overhead)} avoidable definition tokens`:'Not measured';
   const load=overhead?`≈${compactNumber(overhead)} tokens`:'—';
   const memberChips=members.map(member=>`<span>${esc(member)}</span>`).join('');
-  const label=`${name}, ${runtime}, ${use}, prompt load ${loadDetail.toLowerCase()}, ${affected}, no use observed`;
-  return `<article class=capReviewItem data-cap-review-id="${esc(row.id)}"><details class=capReviewRow data-cap-review-open="${esc(row.id)}"${openCapabilityReviewIds.has(row.id)?' open':''}><summary class=capReviewCols aria-label="${esc(label)}"><span class=capReviewName><strong>${esc(name)}</strong><span>${esc(runtime)} · User-installed</span></span><span class=capReviewNum>${esc(use)}</span><span class=capReviewNum title="${esc(loadDetail)}">${esc(load)}</span><span class=capReviewNum>${esc(affected)}</span><span class="stateDot unknown">No use observed</span></summary><div class=capReviewDisclosureBody><dl class=capReviewFacts><div><dt>Observed use</dt><dd>0 activations · ${f(scanned)} ${esc(runtime)} ${countWord(scanned,'log')}</dd></div><div><dt>Prompt-load impact</dt><dd>${esc(loadDetail)}</dd></div><div><dt>Affected</dt><dd>${affected}</dd></div></dl>${sharedRuntime?'':`<p class=capReviewImpact>${esc(restartNote(runtime))}</p>`}<div><b>Affected skills</b><div class=capReviewMembers>${memberChips||'<span>No member names available</span>'}</div></div><div>${overhead?'The avoidable-load estimate is the cumulative runtime-reported definition evidence across the scanned logs, not a per-prompt saving.':'Prompt saving is not measurable from the available evidence; this is only an activation review.'}</div><div><b>Exact control</b><div class=capReviewControl>${esc(row.id)}</div></div><div><b>Setting</b><div class=capReviewControl>${esc(setting)}</div></div></div></details><label class=capSelect><input type=checkbox data-cap-select="${esc(row.id)}" aria-label="Select ${esc(name)}" ${selectedCapabilityIds.has(row.id)?'checked':''}><span>Select</span></label></article>`;
+  const label=`${name}, ${runtimeName(runtime)}, ${use}, prompt load ${loadDetail.toLowerCase()}, ${affected}, no use observed`;
+  return `<article class=capReviewItem data-cap-review-id="${esc(row.id)}"><details class=capReviewRow data-cap-review-open="${esc(row.id)}"${openCapabilityReviewIds.has(row.id)?' open':''}><summary class=capReviewCols aria-label="${esc(label)}"><span class=capReviewName><strong>${esc(name)}</strong><span>${esc(runtimeName(runtime))} · User-installed</span></span><span class=capReviewNum>${esc(use)}</span><span class=capReviewNum title="${esc(loadDetail)}">${esc(load)}</span><span class=capReviewNum>${esc(affected)}</span><span class="stateDot unknown">No use observed</span></summary><div class=capReviewDisclosureBody><dl class=capReviewFacts><div><dt>Observed use</dt><dd>0 activations · ${f(scanned)} ${esc(runtimeName(runtime))} ${countWord(scanned,'log')}</dd></div><div><dt>Prompt-load impact</dt><dd>${esc(loadDetail)}</dd></div><div><dt>Affected</dt><dd>${affected}</dd></div></dl>${sharedRuntime?'':`<p class=capReviewImpact>${esc(restartNote(runtime))}</p>`}<div><b>Affected skills</b><div class=capReviewMembers>${memberChips||'<span>No member names available</span>'}</div></div><div>${overhead?'The avoidable-load estimate is the cumulative runtime-reported definition evidence across the scanned logs, not a per-prompt saving.':'Prompt saving is not measurable from the available evidence; this is only an activation review.'}</div><div><b>Exact control</b><div class=capReviewControl>${esc(row.id)}</div></div><div><b>Setting</b><div class=capReviewControl>${esc(setting)}</div></div></div></details><label class=capSelect><input type=checkbox data-cap-select="${esc(row.id)}" aria-label="Select ${esc(name)}" ${selectedCapabilityIds.has(row.id)?'checked':''}><span>Select</span></label></article>`;
  }).join(''):`<div class=capQueueEmpty><h3>No candidate requires a decision</h3><p>Only packs with reliable activation evidence appear here.</p><button class=tbtn type=button data-cap-browse>Browse all capabilities</button></div>`;
  lastCapabilityReviewRevision=revision;
  [...queue.querySelectorAll('[data-cap-review-open]')].forEach(details=>details.addEventListener('toggle',()=>{
@@ -229,7 +229,7 @@ function renderCapabilityTable(cap,{force=false}={}){
  const all=cap?.items||[];
  const runtimes=[...new Set(all.map(row=>row.runtime).filter(Boolean))].sort((a,b)=>a.localeCompare(b));
  if(capabilityRuntime!=='all'&&!runtimes.includes(capabilityRuntime))capabilityRuntime='all';
- $('c-runtime-filter').innerHTML='<option value="all">All runtimes</option>'+runtimes.map(runtime=>`<option value="${esc(runtime)}">${esc(runtime)}</option>`).join('');
+ $('c-runtime-filter').innerHTML='<option value="all">All runtimes</option>'+runtimes.map(runtime=>`<option value="${esc(runtime)}">${esc(runtimeName(runtime))}</option>`).join('');
  $('c-runtime-filter').value=capabilityRuntime;
  const q=capabilitySearch.trim().toLowerCase();
  const rows=all.filter(row=>{
@@ -244,7 +244,7 @@ function renderCapabilityTable(cap,{force=false}={}){
  const visibleRows=rows.slice(0,capabilityVisibleLimit);
  $('c-filter-count').textContent=rows.length===visibleRows.length?`${f(rows.length)} shown · ${f(all.length)} discovered`:`${f(visibleRows.length)} of ${f(rows.length)} matches shown · ${f(all.length)} discovered`;
  $('c-table').querySelector('tbody').innerHTML=rows.length?visibleRows.map(row=>{
-  const source=[row.runtime,row.source].filter(Boolean).join(' · ');
+  const source=[runtimeName(row.runtime),row.source].filter(Boolean).join(' · ');
   const detail=row.path?`<div class=capPath title="${esc(row.path)}">${esc(row.path)}</div>`:(row.plugin_id?`<div class=capPath>${esc(row.plugin_id)}</div>`:'');
   const identifier=row.type==='skill'?`<div class=capPath title="${esc(row.id)}">${esc(row.id)}</div>`:'';
   const configuration=capabilityConfigurationText(row), evidence=capabilityEvidenceText(row);
@@ -388,7 +388,7 @@ function openSelectedDisableDialog(cap){
  pendingBulkDisable={controlIds,fingerprints:Object.fromEntries(groups.map(row=>[row.id,capabilityGroupFingerprint(row)]))};
  const affected=groups.reduce((total,row)=>total+(row.members||[]).length,0);
  const measured=groups.reduce((total,row)=>total+Number(row.unused_eager_definition_tokens||0),0);
- const coverage=[...new Map(groups.map(row=>[row.runtime||'Runtime',Number(row.scanned_sessions||0)])).entries()].map(([runtime,count])=>`${f(count)} ${runtime} ${countWord(count,'log')}`).join(' · ');
+ const coverage=[...new Map(groups.map(row=>[row.runtime||'Runtime',Number(row.scanned_sessions||0)])).entries()].map(([runtime,count])=>`${f(count)} ${runtimeName(runtime)} ${countWord(count,'log')}`).join(' · ');
  $('bulk-dialog-sub').textContent=`${f(groups.length)} selected ${countWord(groups.length,'skill pack')} will be disabled`;
  $('bulk-dialog-evidence').innerHTML=`<div>${f(affected)} affected ${countWord(affected,'skill')} · evidence from ${esc(coverage)}</div><div>Estimated avoidable prompt load across scanned logs: ${measured?`${f(measured)} definition tokens`:'not measured'}. This is not a per-prompt saving. Restart each affected runtime after the change; packs can be re-enabled from All capabilities.</div><div>MCP servers, runtime packs, built-ins, standalone skills, and used groups are excluded.</div>`;
  $('bulk-dialog-controls').textContent=controlIds.join('\n');

@@ -193,6 +193,21 @@ class ModelPricingCacheTests(unittest.TestCase):
         self.assertEqual((before.input_per_million, before.output_per_million), (4.0, 20.0))
         self.assertTrue(row["overridden"])
 
+    def test_dated_save_of_the_current_price_inside_the_promotion_is_kept(self):
+        current = dict(meter.OPENAI_PRICE["gpt-5.6"])
+        with tempfile.TemporaryDirectory() as tmp:
+            path = str(Path(tmp) / "settings.json")
+            result = meter.set_model_price(
+                "codex", "gpt-5.6", current, path=path,
+                effective_from=GPT_56_SOL_PRICE_UPDATE_AT + 10 * 86_400,
+            )
+            during = self._quote(path, "openai", "gpt-5.6", GPT_56_SOL_PRICE_UPDATE_AT + 20 * 86_400)
+            row = self._settings_row(path, "codex", "gpt-5.6")
+
+        self.assertTrue(result["ok"])
+        self.assertEqual((during.input_per_million, during.output_per_million), (5.0, 30.0))
+        self.assertTrue(row["overridden"])
+
     def test_dated_builtin_save_replaces_an_existing_override(self):
         custom = {"input": 3.0, "output": 15.0, "cache_write": 3.75, "cache_read": 0.30}
         earlier = {"input": 5.0, "output": 30.0, "cache_write": 6.25, "cache_read": 0.50}

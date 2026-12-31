@@ -27,7 +27,7 @@ function attrs(html,tag,cls){return [...html.matchAll(new RegExp(`<${tag} class=
     def run_chart_gap_harness(self, body):
         script = self.CHART_GAP_HARNESS.replace(
             "__PAGE__", json.dumps(str(Path(DASHBOARD_PAGE))),
-        ) + body
+        ) + "\nglobalThis.runtimeName=String;\n" + body
         result = subprocess.run(["node", "-e", script], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         return json.loads(result.stdout)

@@ -162,7 +162,7 @@ class ProviderQuotaTests(unittest.TestCase):
         self.assertEqual(result["windows"][0]["label"], "Plan")
         self.assertAlmostEqual(result["windows"][0]["used_percent"], 0.99, places=2)
         self.assertEqual(result["windows"][0]["window_seconds"], 3000)
-        self.assertIn("Session and Weekly limits were not reported by Cursor",
+        self.assertIn("Session and Weekly limits were not reported by Grok Build (Cursor)",
                       result["coverage_note"])
         self.assertIn("missing does not mean 0%", result["coverage_note"])
 

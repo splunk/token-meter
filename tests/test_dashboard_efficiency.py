@@ -102,7 +102,7 @@ process.stdout.write(JSON.stringify({
         for header in (">Model<", ">App<", ">Reasoning effort<"):
             self.assertIn(header, efficiency)
         self.assertIn(
-            "<td><div class=modelName title=\"${esc(row.model)}\">${esc(row.model)}</div></td><td>${esc(row.runtime)}",
+            "<td><div class=modelName title=\"${esc(row.model)}\">${esc(row.model)}</div></td><td>${esc(runtimeName(row.runtime))}",
             self.page,
         )
 

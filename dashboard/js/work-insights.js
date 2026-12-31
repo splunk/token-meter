@@ -6,15 +6,15 @@ function workSuggestion(item){
  switch(item.kind){
   case 'premium_routine':{
    const from=(item.from_models||[]).map(entry=>entry.model).join(', ');
-   const to=(item.to_models||[]).map(entry=>`${entry.model} in ${entry.runtime}`).join(' or ');
+   const to=(item.to_models||[]).map(entry=>`${entry.model} in ${runtimeName(entry.runtime)}`).join(' or ');
    return{title:to?`Try ${to} for routine work`:'Use a cheaper model for routine work',detail:`${item.requests.toLocaleString()} routine request${item.requests===1?'':'s'} ran on your most expensive models${from?` (${from})`:''}.${to?` ${item.to_models.length===1?'That model is':'Those are'} your most-used mid-priced model${item.to_models.length===1?'':'s'} in the same app.`:''}`,drill:{complexity:item.complexity,tier:item.tier}};
   }
-  case 'family_upgrade':return{title:`Use ${item.to_model} instead of ${item.model}`,detail:`A newer version in ${item.runtime}: ${Math.round(100*(1-item.to_price/item.from_price))}% cheaper per token. It resolved ${workPercent(item.to_rate)} of your tasks, vs ${workPercent(item.from_rate)} on ${item.model}.`,drill:{model:item.model,model_runtime:item.runtime}};
+  case 'family_upgrade':return{title:`Use ${item.to_model} instead of ${item.model}`,detail:`A newer version in ${runtimeName(item.runtime)}: ${Math.round(100*(1-item.to_price/item.from_price))}% cheaper per token. It resolved ${workPercent(item.to_rate)} of your tasks, vs ${workPercent(item.from_rate)} on ${item.model}.`,drill:{model:item.model,model_runtime:item.runtime}};
   case 'effort_routine':return{title:`Lower reasoning effort on routine work`,detail:`${item.requests.toLocaleString()} routine request${item.requests===1?'':'s'} used ${item.effort} effort.`,drill:{complexity:item.complexity,effort:item.effort}};
   case 'light_complex':return{title:'Use a stronger model for complex work',detail:`Complex work on light models got pushback on ${workPercent(item.rework?.rate)} of follow-ups.`,drill:{complexity:item.complexity,tier:item.tier}};
   case 'switch_model':{
-   const level={routine:'routine',everyday:'everyday',complex:'complex'}[item.complexity]||'',app=item.to_runtime&&item.to_runtime!==item.runtime?` in ${item.to_runtime}`:'';
-   return{title:`Try ${item.to_model}${app} for ${level} ${item.work_type==='other'?'non-software requests':work.toLowerCase()}`,detail:`On ${level} requests: ${workPercent(item.to_rate)} resolved at ${money(item.to_cost)} per resolved task, vs ${workPercent(item.from_rate)} at ${money(item.from_cost)} on ${item.model} (${item.runtime})${item.to_pushback!=null&&item.from_pushback!=null?`; pushback ${workPercent(item.to_pushback)} vs ${workPercent(item.from_pushback)}`:''}.${item.to_untested_harder?` Keep ${item.model} for harder work: ${item.to_model} hasn’t been used on it yet.`:''}`,drill:{work_type:item.work_type,complexity:item.complexity,model:item.model,model_runtime:item.runtime}};
+   const level={routine:'routine',everyday:'everyday',complex:'complex'}[item.complexity]||'',app=item.to_runtime&&item.to_runtime!==item.runtime?` in ${runtimeName(item.to_runtime)}`:'';
+   return{title:`Try ${item.to_model}${app} for ${level} ${item.work_type==='other'?'non-software requests':work.toLowerCase()}`,detail:`On ${level} requests: ${workPercent(item.to_rate)} resolved at ${money(item.to_cost)} per resolved task, vs ${workPercent(item.from_rate)} at ${money(item.from_cost)} on ${item.model} (${runtimeName(item.runtime)})${item.to_pushback!=null&&item.from_pushback!=null?`; pushback ${workPercent(item.to_pushback)} vs ${workPercent(item.from_pushback)}`:''}.${item.to_untested_harder?` Keep ${item.model} for harder work: ${item.to_model} hasn’t been used on it yet.`:''}`,drill:{work_type:item.work_type,complexity:item.complexity,model:item.model,model_runtime:item.runtime}};
   }
   case 'long_threads':return{title:'Start a fresh session sooner',detail:`Sessions with ${item.threshold_turns}+ requests cost ${item.ratio.toFixed(1)}× more per request than short ones, because each request re-sends the growing context.`,drill:{tag:'long_thread'}};
   default:return{title:item.kind,detail:'',drill:null};
@@ -61,7 +61,7 @@ function renderWorkEffortModels(insights){
  // JSON rather than a NUL-joined key: the HTML parser rewrites NUL inside attributes.
  const key=model=>JSON.stringify([model.model,model.runtime]);
  const chosen=models.find(model=>key(model)===workEffortModel)||models[0];
- $('w-effort-model').innerHTML=models.map(model=>`<option value="${esc(key(model))}"${model===chosen?' selected':''}>${esc(model.model)} · ${esc(model.runtime)}</option>`).join('');
+ $('w-effort-model').innerHTML=models.map(model=>`<option value="${esc(key(model))}"${model===chosen?' selected':''}>${esc(model.model)} · ${esc(runtimeName(model.runtime))}</option>`).join('');
  const efforts=chosen.efforts||[],grid=$('w-effort-grid');
  // One number per cell (pushback); cost per request sits once per effort column.
  const columnCost=effort=>{let spend=0,requests=0;(chosen.rows||[]).forEach(row=>{const cell=(row.cells||[]).find(item=>item.effort===effort);if(cell&&cell.cost_per_request!=null){spend+=cell.spend;requests+=cell.requests;}});return requests?spend/requests:null;};
@@ -124,7 +124,7 @@ function renderWorkSuggestCards(insights){
  const ranked=(rework.models||[]).filter(model=>model.samples>=50&&model.rate!=null&&model.model&&model.model!=='unknown-model').sort((a,b)=>a.rate-b.rate);
  const lo=ranked[0],hi=ranked[ranked.length-1],pooled=ranked.length>1?(lo.rate*lo.samples+hi.rate*hi.samples)/(lo.samples+hi.samples):0;
  const distinct=ranked.length>1&&hi.rate-lo.rate>1.96*Math.sqrt(pooled*(1-pooled)*(1/lo.samples+1/hi.samples));
- const chip=(label,model)=>model?`<div><span>${label}</span><b title="${esc(model.model)} · ${esc(model.runtime)}">${esc(model.model.replace(/^claude-/,''))} <s>${workPercent(model.rate)}</s></b></div>`:'';
+ const chip=(label,model)=>model?`<div><span>${label}</span><b title="${esc(model.model)} · ${esc(runtimeName(model.runtime))}">${esc(model.model.replace(/^claude-/,''))} <s>${workPercent(model.rate)}</s></b></div>`:'';
  const pushCard=`<div class=workSuggestCard><div class="workSuggestEyebrow kicker"><i style="background:var(--warn)"></i>Pushback</div>${overall.samples?`<div class=workSuggestHero>${workPercent(overall.rate)}<small>of ${overall.samples.toLocaleString()} follow-ups pushed back${overall.few_samples?' · few samples':''}</small></div>${workSparkline(weekly)}${distinct?`<div class=workSuggestChips>${chip('Least pushback',lo)}${chip('Most pushback',hi)}</div>`:''}<div class=workSuggestFoot><span></span><button type=button data-scroll-work=w-module-rework>Pushback over time</button></div>`:'<div class=workSuggestEmpty>No labeled follow-ups in this period yet.</div>'}</div>`;
  box.innerHTML=modelCard+effortCard+pushCard;
 }
@@ -151,7 +151,7 @@ function renderWorkFit(insights){
  const fit=insights?.model_fit||{},models=fit.models||[],table=$('w-fit-table');
  if(!models.length||!(fit.work_types||[]).length){table.innerHTML='<tbody><tr><td><div class=workEmpty>Waiting for labeled sessions.</div></td></tr></tbody>';return;}
  const cell=(work,model)=>(fit.cells||[]).find(item=>item.work_type===work&&item.model===model.model&&item.runtime===model.runtime);
- table.innerHTML=`<thead><tr><th>Work type</th>${models.map(model=>`<th class=num title="${esc(model.runtime)} · ${model.tasks} tasks">${esc(model.model)}<br><small class=workMuted>${esc(model.runtime)}</small></th>`).join('')}</tr></thead><tbody>${fit.work_types.map(work=>`<tr><td>${esc(WORK_TYPE_LABELS[work]||work)}</td>${models.map(model=>{const item=cell(work,model);if(!item||!item.tasks)return '<td class="num workMuted">--</td>';return `<td class="num mono workFitCell"><button type=button class=workDrillBtn data-drill="${esc(JSON.stringify({work_type:work,model:model.model,model_runtime:model.runtime}))}" data-drill-label="${esc(`${WORK_TYPE_LABELS[work]||work} · ${model.model}`)}">${workRateText(item.rework)}${item.best?'<span class=workFitBest>Best</span>':''}<small>${item.tasks} · ${money(item.cost_per_task)}/task</small></button></td>`;}).join('')}</tr>`).join('')}</tbody>`;
+ table.innerHTML=`<thead><tr><th>Work type</th>${models.map(model=>`<th class=num title="${esc(runtimeName(model.runtime))} · ${model.tasks} tasks">${esc(model.model)}<br><small class=workMuted>${esc(runtimeName(model.runtime))}</small></th>`).join('')}</tr></thead><tbody>${fit.work_types.map(work=>`<tr><td>${esc(WORK_TYPE_LABELS[work]||work)}</td>${models.map(model=>{const item=cell(work,model);if(!item||!item.tasks)return '<td class="num workMuted">--</td>';return `<td class="num mono workFitCell"><button type=button class=workDrillBtn data-drill="${esc(JSON.stringify({work_type:work,model:model.model,model_runtime:model.runtime}))}" data-drill-label="${esc(`${WORK_TYPE_LABELS[work]||work} · ${model.model}`)}">${workRateText(item.rework)}${item.best?'<span class=workFitBest>Best</span>':''}<small>${item.tasks} · ${money(item.cost_per_task)}/task</small></button></td>`;}).join('')}</tr>`).join('')}</tbody>`;
 }
 $('view-work').addEventListener('click',event=>{
  const tables=event.target.closest('[data-open-sizing-tables]');
