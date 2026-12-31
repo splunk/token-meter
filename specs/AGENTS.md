@@ -48,7 +48,7 @@ Token Meter reads local agent traces, calculates clearly labeled usage estimates
 | `.agents/skills/` | Canonical project capability skills shared by agent hosts |
 | `.agents/roles/` | Canonical specialist role boundaries and result contracts |
 | `.agents/workflow/` | Routing, review gates, and structured handoff contracts |
-| `agent-toolchain.lock.yaml` | Supported hosts, generated adapters, and pinned external skills |
+| `agent-toolchain.lock.yaml` | Supported hosts, checked-in adapters, and pinned external skills |
 | `tests/contracts/test_agent_workflow.py` | Check workflow rules and the root copies of the agent and review instructions |
 
 ## Commands
@@ -137,9 +137,11 @@ Token Meter reads local agent traces, calculates clearly labeled usage estimates
 - Source-only success is insufficient for product or runtime behavior changes: run `./scripts/install`, verify `/health` and `/menubar`, and confirm staged runtime parity. An eligible low-risk fast path does not require installed-runtime verification unless its acceptance criteria depend on live behavior.
 - Do not patch only `~/Library/Application Support/Token Meter/runtime`; change source, reinstall, then verify.
 - Never use `sudo` or disable macOS security controls for installation.
-- Keep maintained documentation under `specs/`. Root `AGENTS.md`, `CLAUDE.md`,
-  and `REVIEW.md` are generated discovery entry points; do not edit them
-  directly. Mark point-in-time research or state records historical.
+- Keep maintained documentation under `specs/`. Root `AGENTS.md` and
+  `REVIEW.md` are checked-in copies of `specs/AGENTS.md` and
+  `specs/agent-workflow/REVIEW.md`: edit the source, update the copy to match,
+  and run `tests.contracts.test_agent_workflow`. Root `CLAUDE.md` only imports
+  `specs/AGENTS.md`. Mark point-in-time research or state records historical.
 - Do not commit local traces, settings, generated logs, caches, `.DS_Store`, `.build/`, or `specs/plans/active.md`.
 
 ## Agent Workflow
