@@ -314,7 +314,7 @@ let workScoreSort={key:'spend',direction:'desc'};
 const WORK_SCORE_COLUMNS=[['model','Model'],['tasks','Tasks'],['spend','Spend'],['pushback','Pushback'],['resolved_rate','Resolved'],['cost_per_resolved','Per resolved'],
  ['kinds','Best / weakest at','Kinds of work where this model drew the least (best) or most (weakest) pushback among models with 20+ labeled follow-ups and 3+ sessions. Sorts by how many it is best at.']];
 function workScoreValue(row,key){
- if(key==='model')return `${row.model} ${row.runtime}`.toLowerCase();
+ if(key==='model')return `${row.model} ${runtimeName(row.runtime)}`.toLowerCase();
  if(key==='pushback')return row.rework?row.rework.rate:null;
  if(key==='kinds')return (row.best_at||[]).length*100-(row.worst_at||[]).length;
  return row[key]??null;

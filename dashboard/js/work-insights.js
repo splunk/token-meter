@@ -140,7 +140,7 @@ function renderWorkOpportunities(insights){
 }
 function renderWorkFilters(insights){
  const filters=insights?.filters||{};
- $('w-runtime').innerHTML='<option value="">All apps</option>'+(filters.runtimes||[]).map(value=>`<option value="${esc(value)}"${value===workRuntime?' selected':''}>${esc(value)}</option>`).join('');
+ $('w-runtime').innerHTML='<option value="">All apps</option>'+(filters.runtimes||[]).map(value=>`<option value="${esc(value)}"${value===workRuntime?' selected':''}>${esc(runtimeName(value))}</option>`).join('');
  const projects=filters.projects||[];
  if(workProject&&!projects.includes(workProject))projects.unshift(workProject);
  $('w-project').innerHTML='<option value="">All projects</option>'+projects.map(value=>`<option value="${esc(value)}"${value===workProject?' selected':''}>${esc(deliveryProjectName(value))}</option>`).join('');

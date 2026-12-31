@@ -35,7 +35,7 @@ function capabilityControlText(row){
 function capabilitySortValue(row,key){
  if(key==='name')return row.name||row.identity||'';
  if(key==='type')return {tool:'Tool',mcp:'MCP',skill:'Skill'}[row.type]||row.type||'';
- if(key==='runtime')return [row.runtime,row.source,row.plugin_id,row.path].filter(Boolean).join(' · ');
+ if(key==='runtime')return [runtimeName(row.runtime),row.source,row.plugin_id,row.path].filter(Boolean).join(' · ');
  if(key==='state')return capabilityConfigurationText(row);
  if(key==='use')return Number(capabilityUseCount(row))||0;
  if(key==='last'){
@@ -238,7 +238,7 @@ function renderCapabilityTable(cap,{force=false}={}){
   if(capabilityState==='enabled'&&row.enabled!==true)return false;
   if(capabilityState==='observed'&&!capabilityUseCount(row))return false;
   if(capabilityState==='unused'&&(row.used||row.unmeasurable))return false;
-  if(q&&![row.name,row.identity,row.runtime,row.source,row.plugin_id,row.path,row.state].join(' ').toLowerCase().includes(q))return false;
+  if(q&&![row.name,row.identity,row.runtime,runtimeName(row.runtime),row.source,row.plugin_id,row.path,row.state].join(' ').toLowerCase().includes(q))return false;
   return true;
  }).map((row,index)=>({row,index})).sort((a,b)=>compareCapabilityRows(a.row,b.row)||a.index-b.index).map(item=>item.row);
  const visibleRows=rows.slice(0,capabilityVisibleLimit);
@@ -311,7 +311,7 @@ function requestCapabilityToggle(row,cap){
  const controlId=row.control_id||row.id;
  pendingCapabilityAction={row,controlId,fingerprint:capabilityGroupFingerprint({...row,id:controlId})};
  $('cap-dialog-title').textContent=`${enabled?'Enable':'Disable'} skill pack?`;
- $('cap-dialog-sub').textContent=`${row.runtime} · ${row.plugin_id} · ${row.source||row.origin||'configured plugin'}`;
+ $('cap-dialog-sub').textContent=`${runtimeName(row.runtime)} · ${row.plugin_id} · ${row.source||row.origin||'configured plugin'}`;
  $('cap-dialog-evidence').innerHTML=`<div>This changes the entire pack, not only ${esc(row.name)}.</div><div>${f(members.length)} affected ${countWord(members.length,'skill')}: ${esc(shown.join(', '))}${members.length>shown.length?` and ${f(members.length-shown.length)} more`:''}</div>`;
  $('cap-dialog-control').textContent=controlId;
  $('cap-dialog-setting').textContent=`The persisted ${row.setting_path||'runtime setting'} will be read back and verified before success is reported. Restart the IDE or agent afterward.`;

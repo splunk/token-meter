@@ -671,9 +671,9 @@ Cursor is now called Grok Build. Token Meter shows it as **Grok Build (Cursor)**
 and keeps the `grok` terminal app separate as **Grok**. Saved history, filters,
 settings, and MCP results still use the name `Cursor`.
 
-Token Meter reads local runtime stores: JSONL traces for Claude, Codex, Cursor,
-Kiro, Pi, and Antigravity; read-only SQLite enrichment for Cursor, OpenCode,
-Hermes Agent, and Antigravity; Grok session directories plus numeric inference
+Token Meter reads local runtime stores: JSONL traces for Claude, Codex,
+Grok Build (Cursor), Kiro, Pi, and Antigravity; read-only SQLite enrichment for
+Grok Build (Cursor), OpenCode, Hermes Agent, and Antigravity; Grok session directories plus numeric inference
 events in `~/.grok/logs/unified.jsonl`; numeric usage rows from Freehand's
 `~/.freehand/sessions/<id>/log/journal.jsonl`; and
 runtime-owned metadata needed to join a visible session to its trace.

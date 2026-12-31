@@ -248,7 +248,8 @@ CURSOR_PRICE = {
     "grok-4.7-500k-fast": {
         "input": 6.0, "output": 18.0, "cache_write": 0.0, "cache_read": 1.50,
     },
-    # Cursor is now Grok Build. It bills third-party models at the model's API list price.
+    # Cursor is now Grok Build. It bills third-party models at the model's API list price. Teams and
+    # Enterprise plans add a $0.25 per 1M token rate to some models, which is not modeled.
     "claude-opus-5-5": {
         "input": 4.0, "output": 20.0, "cache_write": 5.0, "cache_read": 0.20,
     },
@@ -399,7 +400,8 @@ BUILTIN_MODEL_PRICE_HISTORY = {
         "gpt-5.6-sol": (
             (None, _GPT_56_PRE_UPDATE_PRICE),
             (GPT_56_SOL_PRICE_UPDATE_AT, _GPT_56_SOL_PROMOTION_PRICE),
-            # Cursor published no end date of its own; this follows OpenAI's.
+            # Cursor listed its promotion through 2026-11-21 (recorded 2026-09-30). OpenAI's list price
+            # stayed promotional until 2026-11-30, so this follows OpenAI's date.
             (GPT_56_SOL_PROMOTION_END_AT, CURSOR_PRICE["gpt-5.6-sol"]),
         ),
     },

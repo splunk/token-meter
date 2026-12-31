@@ -88,6 +88,13 @@ process.stdout.write(JSON.stringify({names:['Cursor','Codex + Cursor','Codex','G
         ])
         self.assertEqual(payload["key"], "m::Cursor")
 
+    def test_no_page_text_shows_the_stored_runtime_name(self):
+        raw = re.findall(r'(.{0,24})\$\{(?:esc\()?\w+\.runtime\)?\}', self.page)
+        shown = [before for before in raw if not re.search(r'(?:-runtime="|::|\\n|\\u0000|␟|`)$', before)]
+        self.assertEqual(shown, [])
+        self.assertIn("${value===workRuntime?' selected':''}>${esc(runtimeName(value))}</option>", self.page)
+        self.assertIn("row.runtime,runtimeName(row.runtime),row.source", self.page)
+
     @unittest.skipUnless(shutil.which("node"), "Node.js is required for dashboard JavaScript")
     def test_models_leaderboard_groups_variants_and_never_counts_missing_cost_as_zero(self):
         script = f"""

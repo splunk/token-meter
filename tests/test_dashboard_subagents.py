@@ -500,8 +500,9 @@ eval(extract('subagentCategoryLabels'));eval(extract('subagentCategoryLabel'));e
 const subagentTaskText=()=>null;eval(extract('subagentRunMetrics'));eval(extract('subagentRollup'));eval(extract('subagentGroupOpen'));
 eval(extract('subagentGroupHtml'));eval(extract('filterSubagentInventory'));
 ['subagentModelName','subagentModels','subagentProfile','subagentAgoLabel','subagentRoleTagHtml','agentSecondaryWithoutRole','subagentTimestampLabel','subagentRowTip','subagentSummaryLine'].forEach(name=>eval.call(globalThis,extract(name)));
+globalThis.appFilterLabel=row=>row.provider==='cursor'?'Grok Build (Cursor)':'Claude';
 const rows=[
- {{id:'a',role:'Explore',category:'explore',effort:'high',launch:'background',kind:'spawned',activity_state:'complete',model:'m',cost:1,cost_available:true,tokens:10,tokens_available:true,work_time_s:5,attention:[]}},
+ {{id:'a',runtime:'cursor',role:'Explore',category:'explore',effort:'high',launch:'background',kind:'spawned',activity_state:'complete',model:'m',cost:1,cost_available:true,tokens:10,tokens_available:true,work_time_s:5,attention:[]}},
  {{id:'b',role:null,category:'unassigned',kind:'spawned',activity_state:'complete',model:'m',cost:2,cost_available:true,tokens:20,tokens_available:true,work_time_s:5,attention:[]}},
 ];
 rows.forEach(row=>{{row.root_session_id='root';row.project='/token-meter';}});
@@ -510,6 +511,7 @@ const base={{status:'all',signal:'all',window:'all',sort:'recent'}};
 process.stdout.write(JSON.stringify({{html,
  explore:filterSubagentInventory({{inventory:rows}},{{...base,category:'explore'}}).rows.map(row=>row.id),
  search:filterSubagentInventory({{inventory:rows}},{{...base,query:'no role'}}).rows.map(row=>row.id),
+ app:filterSubagentInventory({{inventory:rows}},{{...base,query:'grok build'}}).rows.map(row=>row.id),
  counts:subagentCategoryCounts(rows)}}));
 """
         completed = subprocess.run(["node", "-e", script], capture_output=True, text=True)
@@ -519,6 +521,7 @@ process.stdout.write(JSON.stringify({{html,
         self.assertIn("No role reported", payload["html"])
         self.assertEqual(payload["explore"], ["a"])
         self.assertEqual(payload["search"], ["b"])
+        self.assertEqual(payload["app"], ["a"])
         self.assertEqual(
             {item["category"]: item["runs"] for item in payload["counts"]},
             {"explore": 1, "unassigned": 1},

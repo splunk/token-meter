@@ -79,7 +79,7 @@ function filterSubagentInventory(usage,filters,nowSeconds){
   if(signal!=='all'&&signal!=='attention'&&!reasons.some(reason=>String(reason?.code||'')===signal))return false;
   if(rangeStart&&Number(row?.last_activity_at||0)<rangeStart)return false;
   if(rangeEnd&&Number(row?.last_activity_at||0)>=rangeEnd)return false;
-  if(query&&!(['role','label','model','project','runtime','client','effort','launch'].some(key=>String(row?.[key]||'').toLowerCase().includes(query))||subagentCategoryLabel(row?.category).toLowerCase().includes(query)))return false;
+  if(query&&!(['role','label','model','project','runtime','client','effort','launch'].some(key=>String(row?.[key]||'').toLowerCase().includes(query))||appFilterLabel({provider:row?.runtime}).toLowerCase().includes(query)||subagentCategoryLabel(row?.category).toLowerCase().includes(query)))return false;
   return true;
  });
  const name=row=>String(row?.role||row?.label||row?.id||'').toLowerCase();

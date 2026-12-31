@@ -2058,6 +2058,7 @@ console.log(JSON.stringify([goalTargetText({comparison:'between',target:15,targe
     def test_work_breakdown_sorts_by_any_column_with_unavailable_values_last(self):
         page = DASHBOARD_PAGE
         script = """
+globalThis.runtimeName=String;
 const fs=require('fs');const page=fs.readFileSync(process.argv[1],'utf8');
 function extract(name){let start=page.indexOf(`function ${name}(`);let i=page.indexOf('{',start),depth=0;for(;i<page.length;i++){if(page[i]==='{')depth++;else if(page[i]==='}'&&--depth===0)return page.slice(start,i+1);}}
 const WORK_TYPE_LABELS={feature:'Feature work',docs:'Docs & writing'};
