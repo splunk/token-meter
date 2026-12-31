@@ -2124,10 +2124,12 @@ def parse_cursor_quota(payload, now=None):
     return cursor_quotas.parse_quota(payload, now=now)
 
 
+QUOTA_LABELS = {"claude": "Claude", "codex": "Codex", "cursor": CURSOR_DISPLAY_LABEL}
+
+
 def _quota_loading_row(provider):
-    labels = {"claude": "Claude", "codex": "Codex", "cursor": CURSOR_DISPLAY_LABEL}
     return quota_provider(
-        provider, labels[provider], "loading", "Provider account", error="Loading provider quotas.",
+        provider, QUOTA_LABELS[provider], "loading", "Provider account", error="Loading provider quotas.",
     )
 
 

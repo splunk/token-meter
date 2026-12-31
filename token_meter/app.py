@@ -123,6 +123,7 @@ from token_meter.app_helpers.codex_traces import (
 )
 from token_meter.domain.usage import latest_model
 from token_meter.app_helpers.common import (
+    QUOTA_LABELS,
     AGENT_ACCESS_CLIENTS,
     AGENT_ACCESS_SERVER,
     AGENT_CHECK_FOCUS,
@@ -10545,8 +10546,7 @@ def _quota_failure_row(provider, error, now):
         previous["error"] = compact_text(safe_error, 180)
         previous["attempted_at"] = now
         return previous
-    labels = {"claude": "Claude", "codex": "Codex", "cursor": CURSOR_DISPLAY_LABEL}
-    row = quota_provider(provider, labels[provider], "error", "Provider account", error=safe_error)
+    row = quota_provider(provider, QUOTA_LABELS[provider], "error", "Provider account", error=safe_error)
     row["fetched_at"] = now
     row["attempted_at"] = now
     return row
