@@ -103,11 +103,11 @@ class ModelPricingCacheTests(unittest.TestCase):
         )
 
     def test_all_history_save_of_a_scheduled_model_keeps_the_chosen_price(self):
-        current = dict(meter.OPENAI_PRICE["gpt-5.6"])
+        promotion = {"input": 4.0, "output": 20.0, "cache_write": 5.0, "cache_read": 0.40}
         with tempfile.TemporaryDirectory() as tmp:
             path = str(Path(tmp) / "settings.json")
             result = meter.set_model_price(
-                "codex", "gpt-5.6", current, path=path, apply_to_all_history=True,
+                "codex", "gpt-5.6", promotion, path=path, apply_to_all_history=True,
             )
             stored = json.loads(Path(path).read_text())
             before = self._quote(path, "openai", "gpt-5.6", GPT_56_SOL_PRICE_UPDATE_AT - 86_400)
@@ -178,12 +178,12 @@ class ModelPricingCacheTests(unittest.TestCase):
         self.assertTrue(result["ok"])
         self.assertEqual((after.input_per_million, after.output_per_million), (4.0, 20.0))
 
-    def test_dated_save_of_the_current_price_before_the_change_is_kept(self):
-        current = dict(meter.OPENAI_PRICE["gpt-5.6"])
+    def test_dated_save_of_a_later_price_before_the_change_is_kept(self):
+        promotion = {"input": 4.0, "output": 20.0, "cache_write": 5.0, "cache_read": 0.40}
         with tempfile.TemporaryDirectory() as tmp:
             path = str(Path(tmp) / "settings.json")
             result = meter.set_model_price(
-                "codex", "gpt-5.6", current, path=path,
+                "codex", "gpt-5.6", promotion, path=path,
                 effective_from=GPT_56_SOL_PRICE_UPDATE_AT - 10 * 86_400,
             )
             before = self._quote(path, "openai", "gpt-5.6", GPT_56_SOL_PRICE_UPDATE_AT - 86_400)
@@ -240,7 +240,7 @@ class ModelPricingCacheTests(unittest.TestCase):
 
 
     def test_all_history_restore_clears_a_flat_override_a_from_now_restore_leaves(self):
-        shown = dict(meter.OPENAI_PRICE["gpt-5.6"])
+        shown = {"input": 4.0, "output": 20.0, "cache_write": 5.0, "cache_read": 0.40}
         early = GPT_56_SOL_PRICE_UPDATE_AT - 86_400
         with tempfile.TemporaryDirectory() as tmp:
             path = str(Path(tmp) / "settings.json")

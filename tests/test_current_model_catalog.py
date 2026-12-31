@@ -5,7 +5,7 @@ from pathlib import Path
 from unittest import mock
 
 import meter
-from token_meter.models.catalog import GPT_56_SOL_PRICE_UPDATE_AT
+from token_meter.models.catalog import GPT_56_SOL_PRICE_UPDATE_AT, GPT_56_SOL_PROMOTION_END_AT
 
 
 class CurrentModelCatalogTests(unittest.TestCase):
@@ -294,11 +294,22 @@ class CurrentModelCatalogTests(unittest.TestCase):
             "cache_read": 0.175,
         })
 
-    def test_gpt_5_6_sol_uses_the_current_promotional_rate(self):
+    def test_gpt_5_6_sol_promotional_rate_ends_after_november_30(self):
         price, unavailable = meter.price_for("gpt-5.6-sol", "codex")
 
         self.assertFalse(unavailable)
         self.assertEqual(price, {
+            "input": 5.0,
+            "output": 30.0,
+            "cache_write": 6.25,
+            "cache_read": 0.5,
+        })
+        promotion, promotion_unavailable = meter.price_for(
+            "gpt-5.6-sol", "codex",
+            at=datetime.fromtimestamp(GPT_56_SOL_PROMOTION_END_AT - 1, timezone.utc),
+        )
+        self.assertFalse(promotion_unavailable)
+        self.assertEqual(promotion, {
             "input": 4.0,
             "output": 20.0,
             "cache_write": 5.0,
@@ -315,6 +326,24 @@ class CurrentModelCatalogTests(unittest.TestCase):
             "cache_write": 6.25,
             "cache_read": 0.5,
         })
+
+    def test_gpt_5_6_sol_session_cost_before_and_after_the_promotion(self):
+        usage = {
+            "input_tokens": 1_000_000,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 10_000_000,
+            "output_tokens": 200_000,
+        }
+        for day, expected in (
+            (datetime(2026, 11, 30, 12, tzinfo=timezone.utc), 12.0),  # 4 + 10 x 0.40 + 0.2 x 20
+            (datetime(2026, 12, 1, 12, tzinfo=timezone.utc), 16.0),   # 5 + 10 x 0.50 + 0.2 x 30
+        ):
+            for model in ("gpt-5.6", "gpt-5.6-sol"):
+                with self.subTest(day=day, model=model):
+                    cost = meter.cost_of(usage, model, "codex", at=day)
+                    self.assertAlmostEqual(
+                        cost["input"] + cost["cache_read"] + cost["output"], expected,
+                    )
 
     def test_cursor_third_party_model_names_do_not_borrow_provider_rates(self):
         for model_id in ("gpt-5.3-codex", "claude-opus-5"):
