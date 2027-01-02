@@ -2,7 +2,8 @@
 
 Hermes stores raw messages and tool payloads separately.  This adapter never
 queries those tables: it reads only the bounded aggregate columns from
-``sessions`` that Hermes already maintains for each session.
+``sessions`` that Hermes already maintains for each session, and extracts only
+the numeric context window and last-request prompt tokens from ``model_config``.
 """
 
 import contextlib
@@ -36,6 +37,7 @@ from token_meter.models.discounts import VENDOR_PRICE_LISTS, channel_from_provid
 
 MAX_SOURCES = 2_000
 MAX_MODEL_ALIASES_BYTES = 256 * 1024
+MAX_MODEL_CONFIG_BYTES = 64 * 1024
 _SESSION_COLUMNS = frozenset((
     "id", "model", "billing_provider", "started_at", "ended_at",
     "last_activity_at", "input_tokens", "output_tokens", "cache_read_tokens",
@@ -55,7 +57,11 @@ _MODEL_PROVIDERS = frozenset((
 _BILLING_MODES = frozenset((
     "official_docs_snapshot", "official_models_api", "subscription_included", "unknown",
 ))
-_SAFE_READS = {"sessions": _SESSION_COLUMNS, "session_model_usage": _MODEL_USAGE_COLUMNS}
+_SAFE_READS = {
+    "sessions": _SESSION_COLUMNS | frozenset(("model_config",)),
+    "session_model_usage": _MODEL_USAGE_COLUMNS,
+}
+_SAFE_FUNCTIONS = frozenset(("json_extract", "json_type", "json_valid", "length"))
 _APPLICATION_PROFILE_ARN_RE = re.compile(
     r"^arn:aws(?:-[a-z0-9-]+)?:bedrock:[a-z0-9-]+:[0-9]{12}:"
     r"application-inference-profile/[A-Za-z0-9._:-]{1,160}$",
@@ -77,6 +83,8 @@ def _restricted_authorizer(action, arg1, arg2, database, trigger):
         return sqlite3.SQLITE_OK if (
             str(arg1).lower() == "table_info" and str(arg2).lower() in _SAFE_READS
         ) else sqlite3.SQLITE_DENY
+    if action == sqlite3.SQLITE_FUNCTION:
+        return sqlite3.SQLITE_OK if str(arg2 or arg1 or "").lower() in _SAFE_FUNCTIONS else sqlite3.SQLITE_DENY
     return sqlite3.SQLITE_DENY
 
 
@@ -116,6 +124,11 @@ def _date(value):
         return datetime.fromtimestamp(value).astimezone()
     except (OverflowError, OSError, ValueError):
         return None
+
+
+def _positive_integer(value):
+    number = _integer(value)
+    return number if number else None
 
 
 # One tolerance for reconciling model rows with the session and for leftover cost.
@@ -410,6 +423,30 @@ class HermesRuntimeAdapter:
 
     def _row_for(self, session_id):
         return next((row for row in self._rows() if row.get("id") == session_id), None)
+
+    def _context_evidence(self, session_id):
+        """Extract last-request prompt tokens and window size without retaining model_config."""
+        latest = None
+        window = None
+        if "model_config" not in self._columns():
+            return latest, window
+        try:
+            with contextlib.closing(self._connection()) as con:
+                row = con.execute(
+                    "SELECT CASE WHEN json_valid(model_config) AND length(model_config) <= ? "
+                    "AND json_type(model_config, '$._usage_anchor.prompt_tokens') IN ('integer', 'real') "
+                    "THEN json_extract(model_config, '$._usage_anchor.prompt_tokens') END, "
+                    "CASE WHEN json_valid(model_config) AND length(model_config) <= ? "
+                    "AND json_type(model_config, '$._context_route.context_length') IN ('integer', 'real') "
+                    "THEN json_extract(model_config, '$._context_route.context_length') END "
+                    "FROM sessions WHERE id = ?",
+                    (MAX_MODEL_CONFIG_BYTES, MAX_MODEL_CONFIG_BYTES, session_id),
+                ).fetchone()
+        except (OSError, sqlite3.Error):
+            return latest, window
+        if not row:
+            return latest, window
+        return _positive_integer(row[0]), _positive_integer(row[1])
 
     def _model_usage_rows(self, session_id):
         """Read Hermes' aggregate per-model rows, never messages or task bodies."""
@@ -746,13 +783,18 @@ class HermesRuntimeAdapter:
         start = _timestamp(row.get("started_at"))
         end = _timestamp(row.get("ended_at")) or _timestamp(row.get("last_activity_at"))
         model = model_ref.model_id
+        context_latest, context_window = self._context_evidence(str(source.get("id") or ""))
+        context_available = context_latest is not None and context_window is not None
+        context_pct = (
+            context_latest / context_window if context_available else None
+        )
         availability = compat["metric_availability"](
             "hermes", cost=cost_available,
             tokens=usage.input_tokens.value is not None and usage.output_tokens.value is not None,
             input_tokens=usage.input_tokens.value is not None,
             output_tokens=usage.output_tokens.value is not None,
             cache=usage.cache_read_tokens.value is not None and usage.cache_write_tokens.value is not None,
-            timing=False, throughput=False, context=False, tool_results=False,
+            timing=False, throughput=False, context=context_available, tool_results=False,
         )
         execution_count = _integer(row.get("api_call_count")) or 0
         aggregate_index = max(1, execution_count)
@@ -762,7 +804,8 @@ class HermesRuntimeAdapter:
             "cache": cache_read + cache_write, "cache_read": cache_read,
             "cache_write": cache_write, "think": reasoning_tokens > 0,
             "tools": 0, "side": False, "reasoning": reasoning_tokens,
-            "reasoning_ms": 0, "context_pct": None, "context_tokens": 0,
+            "reasoning_ms": 0, "context_pct": context_pct,
+            "context_tokens": context_latest or 0,
             "user_message": "", "user_input": "", "availability": availability,
             "aggregate": True,
         }]
@@ -777,8 +820,10 @@ class HermesRuntimeAdapter:
             "cost": total_cost, "discount_usd": discount_usd, "cost_breakdown": self._cost_breakdown(
                 total_cost, input_tokens, output_tokens, cache_read, cache_write, reasoning_tokens), "tools": [], "tool_count": 0,
             "model_calls": execution_count, "reasoning_tokens": reasoning_tokens,
-            "reasoning_duration_ms": 0, "context_tokens": 0, "context_window": 0,
-            "context_pct": None, "duration_ms": None, "wait_duration_ms": None,
+            "reasoning_duration_ms": 0,
+            "context_tokens": context_latest or 0,
+            "context_window": context_window or 0,
+            "context_pct": context_pct, "duration_ms": None, "wait_duration_ms": None,
             "summary": "Hermes session aggregate across {} recorded executions".format(
                 execution_count
             ), "user_message": "", "user_input": "",
@@ -786,6 +831,15 @@ class HermesRuntimeAdapter:
         }
         state_source = dict(source)
         state_source["cache_savings_available"] = False
+        if context_available:
+            state_source["_context_main_thread"] = {
+                "window": context_window, "latest": context_latest, "peak": context_latest,
+            }
+        else:
+            # Keep Hermes session-input totals from becoming a fake context peak.
+            state_source["_context_main_thread"] = {
+                "window": None, "latest": 0, "peak": 0,
+            }
         analyses = compat["analysis_block"](
             {"input": input_tokens, "output": output_tokens, "cache_read": cache_read, "cache_write": cache_write},
             total_cost, reasoning_tokens, 1 if reasoning_tokens > 0 else 0, 0.0,
@@ -893,13 +947,15 @@ class HermesRuntimeAdapter:
                     session_discount = sum(detail.get("discount") or 0.0 for detail in known)
                     unattributed_cost = session_list - known_list
                     cost = sum(detail["cost"] for detail in known) + unattributed_cost
+        context_latest, context_window = self._context_evidence(str(source.get("id") or ""))
+        context_available = context_latest is not None and context_window is not None
         available = compat["metric_availability"](
             "hermes", cost=usage.cost_usd.value is not None,
             tokens=usage.input_tokens.value is not None and usage.output_tokens.value is not None,
             input_tokens=usage.input_tokens.value is not None,
             output_tokens=usage.output_tokens.value is not None,
             cache=usage.cache_read_tokens.value is not None and usage.cache_write_tokens.value is not None,
-            timing=False, throughput=False, context=False, tool_results=False,
+            timing=False, throughput=False, context=context_available, tool_results=False,
         )
         # Hermes has session-wide aggregates but no per-call/day ledger.  Do not
         # misattribute a resumed or cross-day session's whole cost to its end day.
@@ -962,7 +1018,7 @@ class HermesRuntimeAdapter:
             ),
             discount_channel=channel_from_provider_name(row.get("billing_provider")),
         )
-        return compat["summary_row"](
+        summary = compat["summary_row"](
             source, "Hermes session", cost, total, _integer(row.get("api_call_count")) or 0,
             set(model_tokens), start, end, model_cost, model_tokens, day_cost,
             usage.cost_usd.basis is EvidenceBasis.ESTIMATED,
@@ -973,6 +1029,15 @@ class HermesRuntimeAdapter:
             # list price = cost + discount_usd, whichever rows priced the session.
             discount_usd=session_discount if usage.cost_usd.value is not None else 0.0,
         )
+        summary["context"] = {
+            "latest": context_latest,
+            "window": context_window,
+            "latest_pct": (
+                context_latest / context_window if context_available else None
+            ),
+            "estimated": False,
+        }
+        return summary
 
     def deletion_plan(self, source):
         del source

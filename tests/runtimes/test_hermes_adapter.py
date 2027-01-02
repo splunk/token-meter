@@ -1,3 +1,4 @@
+import json
 import sqlite3
 import tempfile
 import unittest
@@ -10,6 +11,9 @@ from token_meter.runtimes.hermes import HermesRuntimeAdapter
 
 
 class HermesRuntimeAdapterTests(unittest.TestCase):
+    CONTEXT_WINDOW = 8192
+    PROMPT_TOKENS = 2048
+
     def test_environment_precedence_is_state_db_then_home_then_default(self):
         self.assertEqual(meter.hermes_state_db_path({"HERMES_STATE_DB": "/one", "HERMES_HOME": "/two"}), "/one")
         self.assertEqual(meter.hermes_state_db_path({"HERMES_HOME": "/two"}), "/two/state.db")
@@ -808,6 +812,249 @@ class HermesRuntimeAdapterTests(unittest.TestCase):
 
         self.assertEqual(summary["model_stats"][0]["reasoning_tokens"], 3)
         self.assertEqual(summary["model_stats"][0]["executions"], 7)
+
+    def _write_model_config(self, db_path, payload):
+        con = sqlite3.connect(db_path)
+        columns = {row[1] for row in con.execute("PRAGMA table_info(sessions)")}
+        if "model_config" not in columns:
+            con.execute("ALTER TABLE sessions ADD COLUMN model_config TEXT")
+        con.execute(
+            "UPDATE sessions SET model_config=?",
+            (json.dumps(payload),),
+        )
+        con.commit()
+        con.close()
+
+    def test_summary_reads_recorded_context_window_and_last_prompt_tokens(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = self._create_store(tmp)
+            self._write_model_config(db_path, {
+                "_context_route": {
+                    "context_length": self.CONTEXT_WINDOW,
+                    "model": "example-local-model",
+                    "provider": "custom",
+                    "base_url": "http://127.0.0.1:9/v1",
+                },
+                "_usage_anchor": {
+                    "prompt_tokens": self.PROMPT_TOKENS,
+                    "completion_tokens": 125,
+                    "base_last_fp": "fingerprint-must-stay-private",
+                },
+            })
+            with mock.patch.object(meter, "HERMES_STATE_DB", str(db_path)), \
+                    mock.patch.object(meter, "_hermes_native_adapters", {}), \
+                    mock.patch.object(meter, "_RUNTIME_REGISTRY", None):
+                summary = meter.hermes_summary(meter.hermes_session_sources()[0])
+
+        self.assertEqual(summary["context"]["latest"], self.PROMPT_TOKENS)
+        self.assertEqual(summary["context"]["window"], self.CONTEXT_WINDOW)
+        self.assertAlmostEqual(summary["context"]["latest_pct"], self.PROMPT_TOKENS / self.CONTEXT_WINDOW)
+        self.assertTrue(summary["availability"]["context"])
+        self.assertEqual(summary["input_tokens"], 100)
+        self.assertEqual(summary["output_tokens"], 20)
+
+    def test_missing_context_evidence_stays_unavailable_not_zero(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = self._create_store(tmp)
+            with mock.patch.object(meter, "HERMES_STATE_DB", str(db_path)), \
+                    mock.patch.object(meter, "_hermes_native_adapters", {}), \
+                    mock.patch.object(meter, "_RUNTIME_REGISTRY", None):
+                summary = meter.hermes_summary(meter.hermes_session_sources()[0])
+
+        self.assertIsNone(summary["context"]["latest"])
+        self.assertIsNone(summary["context"]["window"])
+        self.assertIsNone(summary["context"]["latest_pct"])
+        self.assertFalse(summary["availability"]["context"])
+        self.assertEqual(summary["input_tokens"], 100)
+
+    def test_context_projection_omits_model_config_secrets_and_urls(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = self._create_store(tmp)
+            self._write_model_config(db_path, {
+                "_context_route": {
+                    "context_length": self.CONTEXT_WINDOW,
+                    "base_url": "http://127.0.0.1:9/v1",
+                },
+                "_usage_anchor": {
+                    "prompt_tokens": self.PROMPT_TOKENS,
+                    "base_last_fp": "fingerprint-must-stay-private",
+                    "base_prefix_fp": "prefix-must-stay-private",
+                },
+                "gateway_runtime": {"api_key": "secret-must-stay-private"},
+            })
+            with mock.patch.object(meter, "HERMES_STATE_DB", str(db_path)), \
+                    mock.patch.object(meter, "_hermes_native_adapters", {}), \
+                    mock.patch.object(meter, "_RUNTIME_REGISTRY", None):
+                source = meter.hermes_session_sources()[0]
+                summary = meter.hermes_summary(source)
+                state = meter.recompute(source)
+
+        blob = repr((source, summary, state))
+        self.assertNotIn("fingerprint-must-stay-private", blob)
+        self.assertNotIn("prefix-must-stay-private", blob)
+        self.assertNotIn("secret-must-stay-private", blob)
+        self.assertNotIn("http://127.0.0.1:9/v1", blob)
+        self.assertNotIn("model_config", blob)
+
+    def test_session_detail_uses_the_same_recorded_context(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = self._create_store(tmp)
+            self._write_model_config(db_path, {
+                "_context_route": {"context_length": self.CONTEXT_WINDOW},
+                "_usage_anchor": {"prompt_tokens": self.PROMPT_TOKENS},
+            })
+            with mock.patch.object(meter, "HERMES_STATE_DB", str(db_path)), \
+                    mock.patch.object(meter, "_hermes_native_adapters", {}), \
+                    mock.patch.object(meter, "_RUNTIME_REGISTRY", None):
+                state = meter.recompute(meter.hermes_session_sources()[0])
+
+        self.assertEqual(state["context"]["latest"], self.PROMPT_TOKENS)
+        self.assertEqual(state["context"]["window"], self.CONTEXT_WINDOW)
+        self.assertEqual(state["context"]["peak"], self.PROMPT_TOKENS)
+        self.assertAlmostEqual(state["context"]["latest_pct"], self.PROMPT_TOKENS / self.CONTEXT_WINDOW)
+        self.assertTrue(state["availability"]["context"])
+
+    def test_current_sessions_publish_hermes_context_quota(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = self._create_store(tmp)
+            self._write_model_config(db_path, {
+                "_context_route": {"context_length": self.CONTEXT_WINDOW},
+                "_usage_anchor": {"prompt_tokens": self.PROMPT_TOKENS},
+            })
+            with mock.patch.object(meter, "HERMES_STATE_DB", str(db_path)), \
+                    mock.patch.object(meter, "_hermes_native_adapters", {}), \
+                    mock.patch.object(meter, "_RUNTIME_REGISTRY", None):
+                summary = meter.hermes_summary(meter.hermes_session_sources()[0])
+            current = meter.current_session_summaries([summary], now=summary["mtime"] + 60)
+
+        self.assertEqual(len(current), 1)
+        self.assertEqual(current[0]["context"]["latest"], self.PROMPT_TOKENS)
+        self.assertEqual(current[0]["context"]["window"], self.CONTEXT_WINDOW)
+        self.assertAlmostEqual(current[0]["context"]["latest_pct"], self.PROMPT_TOKENS / self.CONTEXT_WINDOW)
+        self.assertTrue(current[0]["availability"]["context"])
+
+    def test_window_without_prompt_tokens_keeps_quota_unavailable(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = self._create_store(tmp)
+            self._write_model_config(db_path, {
+                "_context_route": {"context_length": self.CONTEXT_WINDOW},
+                "_usage_anchor": {"completion_tokens": 125},
+            })
+            with mock.patch.object(meter, "HERMES_STATE_DB", str(db_path)), \
+                    mock.patch.object(meter, "_hermes_native_adapters", {}), \
+                    mock.patch.object(meter, "_RUNTIME_REGISTRY", None):
+                summary = meter.hermes_summary(meter.hermes_session_sources()[0])
+
+        self.assertEqual(summary["context"]["window"], self.CONTEXT_WINDOW)
+        self.assertIsNone(summary["context"]["latest"])
+        self.assertIsNone(summary["context"]["latest_pct"])
+        self.assertFalse(summary["availability"]["context"])
+
+    def test_detail_keeps_missing_prompt_tokens_unavailable(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = self._create_store(tmp)
+            self._write_model_config(db_path, {
+                "_context_route": {"context_length": self.CONTEXT_WINDOW},
+                "_usage_anchor": None,
+            })
+            with mock.patch.object(meter, "HERMES_STATE_DB", str(db_path)), \
+                    mock.patch.object(meter, "_hermes_native_adapters", {}), \
+                    mock.patch.object(meter, "_RUNTIME_REGISTRY", None):
+                state = meter.recompute(meter.hermes_session_sources()[0])
+
+        self.assertFalse(state["availability"]["context"])
+        self.assertIsNone(state["context"]["latest_pct"])
+        self.assertIsNone(state["context"]["peak_pct"])
+        self.assertNotEqual(state["context"]["peak"], 100)
+        self.assertNotEqual(state["context"]["latest_pct"], 0.0)
+
+    def test_zero_prompt_tokens_are_treated_as_missing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = self._create_store(tmp)
+            self._write_model_config(db_path, {
+                "_context_route": {"context_length": self.CONTEXT_WINDOW},
+                "_usage_anchor": {"prompt_tokens": 0},
+            })
+            with mock.patch.object(meter, "HERMES_STATE_DB", str(db_path)), \
+                    mock.patch.object(meter, "_hermes_native_adapters", {}), \
+                    mock.patch.object(meter, "_RUNTIME_REGISTRY", None):
+                summary = meter.hermes_summary(meter.hermes_session_sources()[0])
+                state = meter.recompute(meter.hermes_session_sources()[0])
+
+        self.assertIsNone(summary["context"]["latest"])
+        self.assertFalse(summary["availability"]["context"])
+        self.assertFalse(state["availability"]["context"])
+        self.assertIsNone(state["context"]["latest_pct"])
+
+    def test_malformed_model_config_keeps_quota_unavailable(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = self._create_store(tmp)
+            con = sqlite3.connect(db_path)
+            con.execute("ALTER TABLE sessions ADD COLUMN model_config TEXT")
+            con.execute("UPDATE sessions SET model_config=?", ("{not-json",))
+            con.commit()
+            con.close()
+            with mock.patch.object(meter, "HERMES_STATE_DB", str(db_path)), \
+                    mock.patch.object(meter, "_hermes_native_adapters", {}), \
+                    mock.patch.object(meter, "_RUNTIME_REGISTRY", None):
+                summary = meter.hermes_summary(meter.hermes_session_sources()[0])
+
+        self.assertIsNone(summary["context"]["latest"])
+        self.assertIsNone(summary["context"]["latest_pct"])
+        self.assertFalse(summary["availability"]["context"])
+
+    def test_authorizer_allows_model_config_and_still_denies_messages(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = self._create_store(tmp)
+            self._write_model_config(db_path, {
+                "_context_route": {"context_length": self.CONTEXT_WINDOW},
+                "_usage_anchor": {"prompt_tokens": self.PROMPT_TOKENS},
+            })
+            con = sqlite3.connect(db_path)
+            con.execute("CREATE TABLE messages (content TEXT)")
+            con.commit()
+            con.close()
+            adapter = HermesRuntimeAdapter(db_path)
+            with adapter._connection() as con:
+                row = con.execute(
+                    "SELECT json_extract(model_config, '$._usage_anchor.prompt_tokens') FROM sessions"
+                ).fetchone()
+                with self.assertRaises(sqlite3.DatabaseError):
+                    con.execute("SELECT content FROM messages")
+        self.assertEqual(row[0], self.PROMPT_TOKENS)
+
+    def test_context_uses_the_window_hermes_recorded(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = self._create_store(tmp)
+            self._write_model_config(db_path, {
+                "_context_route": {"context_length": 32768},
+                "_usage_anchor": {"prompt_tokens": 4096},
+            })
+            with mock.patch.object(meter, "HERMES_STATE_DB", str(db_path)), \
+                    mock.patch.object(meter, "_hermes_native_adapters", {}), \
+                    mock.patch.object(meter, "_RUNTIME_REGISTRY", None):
+                summary = meter.hermes_summary(meter.hermes_session_sources()[0])
+
+        self.assertEqual(summary["context"]["latest"], 4096)
+        self.assertEqual(summary["context"]["window"], 32768)
+        self.assertAlmostEqual(summary["context"]["latest_pct"], 4096 / 32768)
+        self.assertTrue(summary["availability"]["context"])
+
+    def test_non_numeric_context_fields_stay_unavailable(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = self._create_store(tmp)
+            self._write_model_config(db_path, {
+                "_context_route": {"context_length": True},
+                "_usage_anchor": {"prompt_tokens": True},
+            })
+            with mock.patch.object(meter, "HERMES_STATE_DB", str(db_path)), \
+                    mock.patch.object(meter, "_hermes_native_adapters", {}), \
+                    mock.patch.object(meter, "_RUNTIME_REGISTRY", None):
+                summary = meter.hermes_summary(meter.hermes_session_sources()[0])
+
+        self.assertIsNone(summary["context"]["latest"])
+        self.assertIsNone(summary["context"]["window"])
+        self.assertFalse(summary["availability"]["context"])
 
 
 if __name__ == "__main__":
