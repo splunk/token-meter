@@ -54,7 +54,9 @@ on macOS, `${XDG_CONFIG_HOME:-~/.config}` on Linux, and `%APPDATA%` on Windows:
   `local-agent-mode-sessions` under `<appdata>/Claude` and `<appdata>/Claude-3p`.
 - Codex: `sessions` and `archived_sessions` under `CODEX_HOME` (default
   `~/.codex`); the server sees only a `CODEX_HOME` the installer recorded.
-- Cursor: `~/.cursor/projects`, plus
+- Cursor: `~/.cursor/projects` and the rebrand root
+  `~/.grok/agent-host-daemon/projects` (override with `CURSOR_HOME` and
+  `CURSOR_AGENT_HOST_HOME`), plus
   `<appdata>/Cursor/User/globalStorage/state.vscdb` and `<appdata>/Cursor/logs`.
 - OpenCode: `opencode.db` under `${XDG_DATA_HOME:-~/.local/share}/opencode`
   (`%LOCALAPPDATA%\opencode` on Windows); `OPENCODE_DB` overrides it.

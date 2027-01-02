@@ -53,6 +53,38 @@ def isolated_pricing_state():
     return stack
 
 
+def isolated_cursor_paths(root):
+    """Point every Cursor discovery path at harmless locations under ``root``.
+
+    Tests that trigger real Cursor discovery (``all_session_sources``,
+    ``cursor_session_sources``, ``_cursor_adapter_for`` with no projects
+    override, etc.) MUST wrap the call in this context so a developer with a
+    real ``~/.grok/agent-host-daemon/projects``, ``~/.cursor/chats``, or
+    ``~/.cursor/ai-tracking/`` populated on their machine never has those
+    sessions leak into discovery. Patching only ``CURSOR_PROJECTS`` is not
+    enough: the adapter also reads ``CURSOR_AGENT_HOST_PROJECTS``,
+    ``CURSOR_AGENT_HOST_SESSIONS``, ``CURSOR_CHATS_ROOT``, and
+    ``CURSOR_AI_TRACKING_DB`` at discovery time. All seven module-level
+    constants are redirected under ``root`` here.
+    """
+    root = Path(root)
+    stack = contextlib.ExitStack()
+    overrides = {
+        "CURSOR_HOME": str(root / "cursor"),
+        "CURSOR_PROJECTS": str(root / "cursor" / "projects"),
+        "CURSOR_STATE_DB": str(root / "cursor" / "state.vscdb"),
+        "CURSOR_REQUEST_LOGS": str(root / "cursor" / "logs"),
+        "CURSOR_AGENT_HOST_HOME": str(root / "agent-host"),
+        "CURSOR_AGENT_HOST_PROJECTS": str(root / "agent-host" / "projects"),
+        "CURSOR_AGENT_HOST_SESSIONS": str(root / "agent-host" / "sessions"),
+        "CURSOR_CHATS_ROOT": str(root / "cursor" / "chats"),
+        "CURSOR_AI_TRACKING_DB": str(root / "cursor" / "ai-tracking.db"),
+    }
+    for name, value in overrides.items():
+        stack.enter_context(mock.patch.object(meter, name, value))
+    return stack
+
+
 class LocalApiHttpBase(unittest.TestCase):
     """A loopback server with temp settings and API token for the local API tests."""
 

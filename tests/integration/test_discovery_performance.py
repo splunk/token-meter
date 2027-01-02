@@ -52,6 +52,12 @@ class CursorMetadataCacheTests(unittest.TestCase):
                     (json.dumps({"modelConfig": {"modelName": "model-two-longer"}}),
                      "composerData:session-1"),
                 )
+            # SQLite UPDATEs on a page that hasn't grown in size do not bump
+            # the DB file's mtime on Linux (and sometimes on APFS), so the
+            # invalidation signature cannot see the write. Bump the mtime
+            # explicitly to model what a real Cursor commit would look like.
+            now = os.path.getmtime(path)
+            os.utime(path, (now + 1, now + 1))
             third = meter.cursor_metadata_index(str(path))
 
         self.assertEqual(first["session-1"]["model"], "model-one")

@@ -5,6 +5,7 @@ from collections import defaultdict
 
 
 TOOL_OVERSIZED_TOKENS = 8000
+UNDATED_TOOL_CAVEAT = "Cursor transcript-only calls without a recorded date are excluded from dated totals."
 
 
 def tool_identity(name):
@@ -246,7 +247,10 @@ def summarize_tool_evidence(calls, catalog=None):
         )
         previous_key, previous_ts = call_key, ts
         flagged = bool(oversized or repeated or error)
-        day = time.strftime("%Y-%m-%d", time.localtime(ts)) if ts else ""
+        # A missing key retains the source's existing basis; explicit None does not.
+        event_ts = int(call.get("event_ts", ts) or 0)
+        undated = "event_ts" in call and not event_ts
+        day = time.strftime("%Y-%m-%d", time.localtime(event_ts)) if event_ts else ""
         if day:
             day_tokens[day] += tokens
             if flagged:
@@ -260,9 +264,14 @@ def summarize_tool_evidence(calls, catalog=None):
         row["errors"] += 1 if error else 0
         row["oversized_calls"] += 1 if oversized else 0
         row["repeat_calls"] += 1 if repeated else 0
-        row["last_ts"] = max(row["last_ts"], ts)
+        row["last_ts"] = max(row["last_ts"], event_ts)
+        if undated:
+            row["undated_calls"] = row.get("undated_calls", 0) + 1
+            totals["undated_calls"] = totals.get("undated_calls", 0) + 1
         if day:
             daily = row["daily"].setdefault(day, _daily_evidence_row(day))
+            if call.get("event_date_basis") == "recorded":
+                daily["recorded_tool_date"] = True
             daily["calls"] += 1
             daily["output_tokens"] += tokens
             daily["flagged_tokens"] += tokens if flagged else 0
@@ -288,7 +297,9 @@ def summarize_tool_evidence(calls, catalog=None):
             )
             skill["activations"] += 1
             skill["native_activations"] += 1 if native_skill_call else 0
-            skill["last_ts"] = max(skill["last_ts"], ts)
+            skill["last_ts"] = max(skill["last_ts"], event_ts)
+            if undated:
+                skill["undated_activations"] = skill.get("undated_activations", 0) + 1
 
     for row in by_name.values():
         row["daily"] = [row["daily"][day] for day in sorted(row["daily"])]

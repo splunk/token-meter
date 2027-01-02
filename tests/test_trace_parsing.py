@@ -1,4 +1,5 @@
 import unittest
+import contextlib
 import json
 import os
 import sqlite3
@@ -126,6 +127,14 @@ class SourceDiscoveryCacheTests(unittest.TestCase):
                     mock.patch.object(meter, "CODEX_INDEX", str(index)), \
                     mock.patch.object(meter, "CLAUDE_PROJECTS", str(root / "no-claude")), \
                     mock.patch.object(meter, "CURSOR_PROJECTS", str(root / "no-cursor")), \
+                    mock.patch.object(meter, "CURSOR_AGENT_HOST_PROJECTS",
+                                      str(root / "no-agent-host-projects")), \
+                    mock.patch.object(meter, "CURSOR_AGENT_HOST_SESSIONS",
+                                      str(root / "no-agent-host-sessions")), \
+                    mock.patch.object(meter, "CURSOR_CHATS_ROOT",
+                                      str(root / "no-chats")), \
+                    mock.patch.object(meter, "CURSOR_AI_TRACKING_DB",
+                                      str(root / "no-ai-tracking.db")), \
                     mock.patch.object(meter, "OPENCODE_DB", str(root / "no-opencode.db")), \
                     mock.patch.object(meter, "CLAUDE_DESKTOP_DATA_ROOTS", []), \
                     mock.patch.object(meter, "claude_desktop_index", return_value={}), \
@@ -270,23 +279,33 @@ class CursorTraceTests(unittest.TestCase):
                 "composerId=newer durationMs=100 requestId=r1 traceId=t1 error=false\n"
             )
             os.utime(request_log, (1_784_550_000, 1_784_550_000))
-            with mock.patch.object(meter, "CURSOR_PROJECTS", str(projects)), \
-                    mock.patch.object(meter, "CURSOR_STATE_DB", str(db_path)), \
-                    mock.patch.object(meter, "CURSOR_REQUEST_LOGS", str(logs)), \
-                    mock.patch.object(meter, "OPENCODE_DB", str(root / "no-opencode.db")), \
-                    mock.patch.object(meter, "CLAUDE_PROJECTS", str(root / "no-claude")), \
-                    mock.patch.object(meter, "CODEX_SESSIONS", str(root / "no-codex")), \
-                    mock.patch.object(meter, "CODEX_INDEX", str(root / "no-index")), \
-                    mock.patch.object(meter, "KIRO_SESSIONS", str(root / "no-kiro")), \
-                    mock.patch.object(meter, "KIRO_AGENT_STORAGE", str(root / "no-kiro-agent")), \
-                    mock.patch.object(meter, "PI_AGENT_DIR", str(root / "no-pi-agent")), \
-                    mock.patch.object(meter, "HERMES_STATE_DB", str(root / "no-hermes.db")), \
-                    mock.patch.object(meter, "AGY_BRAIN_DIR", str(root / "no-agy-brain")), \
-                    mock.patch.object(meter, "GROK_SESSIONS_DIR", str(root / "no-grok-sessions")), \
-                    mock.patch.object(meter, "GROK_LOG_PATH", str(root / "no-grok-log.jsonl")), \
-                    mock.patch.object(meter, "FREEHAND_SESSIONS", str(root / "no-freehand")), \
-                    mock.patch.object(meter, "CLAUDE_DESKTOP_DATA_ROOTS", []), \
-                    mock.patch.object(meter, "claude_desktop_index", return_value={}):
+            with contextlib.ExitStack() as stack:
+                for name, value in (
+                    ("CURSOR_PROJECTS", str(projects)),
+                    ("CURSOR_STATE_DB", str(db_path)),
+                    ("CURSOR_REQUEST_LOGS", str(logs)),
+                    ("CURSOR_AGENT_HOST_PROJECTS", str(root / "no-agent-host-projects")),
+                    ("CURSOR_AGENT_HOST_SESSIONS", str(root / "no-agent-host-sessions")),
+                    ("CURSOR_CHATS_ROOT", str(root / "no-chats")),
+                    ("CURSOR_AI_TRACKING_DB", str(root / "no-ai-tracking.db")),
+                    ("OPENCODE_DB", str(root / "no-opencode.db")),
+                    ("CLAUDE_PROJECTS", str(root / "no-claude")),
+                    ("CODEX_SESSIONS", str(root / "no-codex")),
+                    ("CODEX_INDEX", str(root / "no-index")),
+                    ("KIRO_SESSIONS", str(root / "no-kiro")),
+                    ("KIRO_AGENT_STORAGE", str(root / "no-kiro-agent")),
+                    ("PI_AGENT_DIR", str(root / "no-pi-agent")),
+                    ("HERMES_STATE_DB", str(root / "no-hermes.db")),
+                    ("AGY_BRAIN_DIR", str(root / "no-agy-brain")),
+                    ("GROK_SESSIONS_DIR", str(root / "no-grok-sessions")),
+                    ("GROK_LOG_PATH", str(root / "no-grok-log.jsonl")),
+                    ("FREEHAND_SESSIONS", str(root / "no-freehand")),
+                    ("CLAUDE_DESKTOP_DATA_ROOTS", []),
+                ):
+                    stack.enter_context(mock.patch.object(meter, name, value))
+                stack.enter_context(
+                    mock.patch.object(meter, "claude_desktop_index", return_value={}),
+                )
                 sources = meter.all_session_sources()
             self.assertEqual({row["id"] for row in sources}, {"older", "newer", "child", "nested"})
             self.assertEqual(len(sources), 4)
@@ -519,6 +538,88 @@ class CursorTraceTests(unittest.TestCase):
         self.assertTrue(approximate)
         self.assertEqual(meter.cursor_price_variant(self.snapshot()["composer"], "composer-2.5"),
                          "fast")
+
+    def test_cursor_pricing_note_explains_missing_speed_variant(self):
+        snapshot = self.snapshot()
+        snapshot["composer"]["modelConfig"]["selectedModels"] = [
+            {"modelId": "composer-2.5", "parameters": []},
+        ]
+        with mock.patch.object(meter, "cursor_snapshot", return_value=snapshot), \
+                mock.patch.object(meter, "cursor_request_spans", return_value=self.spans()):
+            state = meter.recompute_cursor(self.source())
+        self.assertFalse(state["availability"]["cost"])
+        self.assertEqual(
+            state["source"]["pricing_note"],
+            "Cost unavailable: Cursor did not record the speed setting for this model.",
+        )
+
+    def test_cursor_pricing_note_explains_unpriced_max_mode(self):
+        snapshot = self.snapshot()
+        snapshot["composer"]["modelConfig"] = {
+            "modelName": "gpt-5.6-sol",
+            "maxMode": True,
+            "selectedModels": [{"modelId": "gpt-5.6-sol", "parameters": []}],
+        }
+        snapshot["bubbles"][0]["modelInfo"] = {"modelName": "gpt-5.6-sol"}
+        with mock.patch.object(meter, "cursor_snapshot", return_value=snapshot), \
+                mock.patch.object(meter, "cursor_request_spans", return_value=self.spans()):
+            state = meter.recompute_cursor(self.source())
+        self.assertFalse(state["availability"]["cost"])
+        self.assertEqual(
+            state["source"]["pricing_note"],
+            "Cost unavailable: no Max Mode rate is configured for this model.",
+        )
+
+    def test_cursor_pricing_note_explains_missing_context(self):
+        snapshot = self.snapshot()
+        snapshot["composer"]["contextTokensUsed"] = 0
+        snapshot["bubbles"][0].pop("contextWindowStatusAtCreation", None)
+        with mock.patch.object(meter, "cursor_snapshot", return_value=snapshot), \
+                mock.patch.object(meter, "cursor_request_spans", return_value=self.spans()):
+            state = meter.recompute_cursor(self.source())
+        self.assertFalse(state["availability"]["cost"])
+        self.assertFalse(state["availability"]["input_tokens"])
+        self.assertNotIn("priced with", state["source"]["pricing_note"])
+        self.assertEqual(
+            state["source"]["pricing_note"],
+            "Cost and input unavailable: Cursor recorded no context size for this session.",
+        )
+
+    def test_cursor_pricing_note_keeps_unpriced_model_text_for_auto(self):
+        snapshot = self.snapshot()
+        snapshot["composer"]["modelConfig"] = {
+            "modelName": "auto",
+            "selectedModels": [],
+        }
+        snapshot["bubbles"][0]["modelInfo"] = {"modelName": "auto"}
+        with mock.patch.object(meter, "cursor_snapshot", return_value=snapshot), \
+                mock.patch.object(meter, "cursor_request_spans", return_value=self.spans()):
+            state = meter.recompute_cursor(self.source())
+        self.assertFalse(state["availability"]["cost"])
+        self.assertEqual(
+            state["source"]["pricing_note"],
+            "Local Cursor token estimate (one context snapshot per execution plus trace-visible model text); "
+            "no configured public rate for auto.",
+        )
+
+    def test_cursor_bubble_only_context_still_prices_cost(self):
+        snapshot = self.snapshot()
+        snapshot["composer"]["contextTokensUsed"] = 0
+        with mock.patch.object(meter, "cursor_snapshot", return_value=snapshot), \
+                mock.patch.object(meter, "cursor_request_spans", return_value=self.spans()):
+            state = meter.recompute_cursor(self.source())
+        self.assertTrue(state["availability"]["input_tokens"])
+        self.assertTrue(state["availability"]["cost"])
+        self.assertGreater(state["total_cost"], 0)
+        self.assertIn("priced with", state["source"]["pricing_note"])
+
+    def test_cursor_pricing_note_keeps_priced_with_when_cost_is_available(self):
+        with mock.patch.object(meter, "cursor_snapshot", return_value=self.snapshot()), \
+                mock.patch.object(meter, "cursor_request_spans", return_value=self.spans()):
+            state = meter.recompute_cursor(self.source())
+        self.assertTrue(state["availability"]["cost"])
+        self.assertIn("priced with", state["source"]["pricing_note"])
+        self.assertIn("priced with", meter.cursor_pricing_note("composer-2.5", "fast", True))
 
     def test_cursor_subagent_prices_the_speed_its_parent_spawn_call_recorded(self):
         def child():

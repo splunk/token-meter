@@ -311,6 +311,23 @@ skills, so the package targets Claude Code.
 Full details: [User guide](specs/USER_GUIDE.md#data-and-evidence) ·
 [Security policy](specs/SECURITY.md).
 
+## Missing Cursor costs
+
+Some newer Cursor and Agent Host installs keep session transcripts and
+metadata in local places Token Meter didn't read before. Token Meter now
+finds those sessions and fills in the title, project, model, and timestamps
+where they're available locally.
+
+Finding a session doesn't mean Token Meter can estimate its cost. When the
+local records don't have enough usage data for an estimate, Token Meter
+leaves the cost unavailable (`--`, not `$0`) and explains why on the session
+row. Sessions with enough local usage data still get a cost estimate.
+
+Local Cursor account quota is a separate case. When Cursor turns on
+`cursor.storage.authTokenEncryptionAtRest` it encrypts `cursorAuth/accessToken`
+in `state.vscdb`. Token Meter doesn't decrypt it, so remaining Cursor quota
+can't be read locally on those installs and the Cursor quota row says so.
+
 ## Documentation
 
 | Document | Covers |

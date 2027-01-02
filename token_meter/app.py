@@ -68,6 +68,7 @@ from token_meter.app_helpers.agents import (
     agent_usage_tool_categories,
     caller_own_source,
 )
+from token_meter.app_helpers import cursor_fallback_metadata
 from token_meter.app_helpers import local_auth as _local_auth, read_api_runtime as _read_api_runtime
 from token_meter.app_helpers import server_restart as _server_restart
 from token_meter.app_helpers.session_context import state_context as _state_context
@@ -801,9 +802,8 @@ CODEX_SESSIONS = os.path.join(CODEX_HOME, "sessions")
 CODEX_ARCHIVED_SESSIONS = os.path.join(CODEX_HOME, "archived_sessions")
 CODEX_INDEX = os.path.join(CODEX_HOME, "session_index.jsonl")
 CODEX_CONFIG = os.path.join(CODEX_HOME, "config.toml")
-CURSOR_PROJECTS = os.path.expanduser("~/.cursor/projects")
-CURSOR_STATE_DB = _PLATFORM_PATHS.cursor_state_db
-CURSOR_REQUEST_LOGS = _PLATFORM_PATHS.cursor_request_logs
+globals().update(cursor_fallback_metadata.default_cursor_paths(
+    _PLATFORM_PATHS.cursor_state_db, _PLATFORM_PATHS.cursor_request_logs))
 # OpenCode keeps every session, message, and message part in one SQLite
 # database (WAL-mode, held open while OpenCode runs). Its relative database
 # override is rooted below the OpenCode XDG data directory, matching OpenCode.
@@ -3607,27 +3607,15 @@ def _cursor_compatibility():
     }
 
 
-def _cursor_adapter_for(projects_root=None, database_path=None, request_logs=None):
-    key = tuple(os.path.abspath(os.path.expanduser(path)) for path in (
-        projects_root or CURSOR_PROJECTS,
-        database_path or CURSOR_STATE_DB,
-        request_logs or CURSOR_REQUEST_LOGS,
-    ))
-    adapter = _cursor_native_adapters.get(key)
-    if adapter is None:
-        adapter = CursorRuntimeAdapter(
-            *key,
-            project_resolver=home_shorten,
-            project_decoder=decode_cursor_project,
-            compatibility=_cursor_compatibility(),
-            path_cache=_recursive_path_cache,
-        )
-        _cursor_native_adapters[key] = adapter
-        if len(_cursor_native_adapters) > 8:
-            oldest = next(iter(_cursor_native_adapters))
-            if oldest != key:
-                _cursor_native_adapters.pop(oldest, None)
-    return adapter
+_CURSOR_PATH_DEFAULT = cursor_fallback_metadata._CURSOR_PATH_DEFAULT
+
+
+def _cursor_adapter_for(**selectors):
+    return cursor_fallback_metadata.build_cursor_adapter(
+        sys.modules[__name__], _cursor_native_adapters, CursorRuntimeAdapter,
+        project_resolver=home_shorten, project_decoder=decode_cursor_project,
+        compatibility=_cursor_compatibility(), path_cache=_recursive_path_cache,
+        **selectors)
 
 
 def _cursor_native_adapter():
@@ -4215,15 +4203,15 @@ def source_from_path(path):
             "tool_namespaces": meta.get("tool_namespaces") or [],
         }
         return enrich_codex_model_identities([source])[0]
-    if path and path.startswith(os.path.expanduser("~/.cursor/")):
+    if path and any(path.startswith(p + os.sep) for p in (
+            CURSOR_PROJECTS, CURSOR_AGENT_HOST_PROJECTS, os.path.expanduser("~/.cursor"))):
         sid = os.path.basename(path).rsplit(".", 1)[0]
         adapter = _cursor_native_adapter()
         metadata = adapter.metadata_index().get(sid) or {}
         project_dir = os.path.basename(os.path.dirname(os.path.dirname(os.path.dirname(path))))
-        metadata_mtime = max(
-            float(metadata.get("updated_at") or 0) / 1000.0,
-            float(metadata.get("checkpoint_at") or 0) / 1000.0,
-        )
+        metadata_mtime = max(float(metadata.get(k) or 0) / 1000.0
+                             for k in ("updated_at", "checkpoint_at",
+                                        "created_at" if metadata.get("fallback") else "updated_at"))
         activity_mtime = max(safe_mtime(path), metadata_mtime)
         return {
             "provider": "cursor", "client": "cursor", "label": "Cursor",
@@ -4232,6 +4220,7 @@ def source_from_path(path):
             "project": home_shorten(metadata.get("project") or decode_cursor_project(project_dir)),
             "mtime": activity_mtime,
             "signature_mtime": activity_mtime,
+            "activity_ts": metadata_mtime or safe_mtime(path),
             "request_revision": adapter.request_revision_index().get(sid, ""),
             "trace_mtime": safe_mtime(path), "title": metadata.get("title") or None,
             "model": metadata.get("model") or "unknown",
@@ -6468,8 +6457,9 @@ def capability_inventory(waste=None):
                        "unused_eager_definition_tokens"):
             u[metric] += int(row.get(metric) or 0)
         last_used = row.get("last_used") or "Never"
-        if row.get("last_ts") and last_used != "Never" and (
-            u["last_used"] == "Never" or last_used > u["last_used"]
+        if last_used != "Never" and (
+            u["last_used"] == "Never" or row.get("last_ts")
+            and (u["last_used"] == "Date unknown" or last_used > u["last_used"])
         ):
             u["last_used"] = last_used
     provider_labels = {"codex": "Codex", "claude": "Claude", "cursor": "Cursor"}
@@ -9338,6 +9328,7 @@ def _source_inventory_roots():
         CODEX_SESSIONS,
         CODEX_ARCHIVED_SESSIONS,
         CURSOR_PROJECTS,
+        CURSOR_AGENT_HOST_PROJECTS,
         KIRO_SESSIONS,
         KIRO_AGENT_STORAGE,
         PI_AGENT_DIR,
@@ -9965,7 +9956,7 @@ def agent_usage_evidence(day_keys):
     with connection_manager as shared_opencode_conn:
         for index in sorted(chosen):
             summarize(index, shared_opencode_conn)
-    # Recent sessions are ordered by source mtime, which bounded summarizers copy.
+    # Fill the recent-session list by source mtime.
     remaining = sorted(
         (index for index in range(len(source_rows)) if index not in chosen),
         key=lambda index: -_source_order_mtime(source_rows[index]),
@@ -10013,9 +10004,7 @@ def agent_usage(window="7d", focus="changes"):
                 providers[provider.get("provider") or "unknown"] += float(provider.get("cost") or 0)
     provider_rank = sorted(providers.items(), key=lambda item: (-item[1], item[0]))[:5]
     model_rank = agent_usage_model_categories(internal_rows, day_keys)
-    tool_rank, tool_tokens, flagged_tokens = agent_usage_tool_categories(
-        internal_rows, day_keys,
-    )
+    tool_rank, tool_tokens, flagged_tokens, tool_caveat = agent_usage_tool_categories(internal_rows, day_keys)
 
     newest = selected[0] if selected else {}
     previous = selected[1] if len(selected) > 1 else {}
@@ -10039,11 +10028,12 @@ def agent_usage(window="7d", focus="changes"):
         "tools": ("tools", "spend", "change"),
         "changes": ("change", "spend", "tools"),
     }[focus]
-    if not selected:
+    has_evidence = bool(selected or focus == "tools" and tool_rank)
+    if focus == "tools" and tool_tokens is None:
+        answer, action, assessment = "Dated tool evidence unavailable.", "", "Tool dates unavailable"
+    elif not has_evidence:
         answer = f"Token Meter has no aggregate usage for {window}."
-        action = "Run {}, then ask again after Token Meter observes a local trace.".format(
-            supported_runtime_phrase()
-        )
+        action = f"Run {supported_runtime_phrase()}, then ask again after Token Meter observes a local trace."
         assessment = "No data"
     elif focus == "spend":
         answer = (f"Estimated spend among cost-covered logs is ${total_cost:.2f} across the selected {window} window"
@@ -10087,7 +10077,7 @@ def agent_usage(window="7d", focus="changes"):
         assessment = "No change baseline"
     approximate = any(bool(row.get("cost_approx")) for row in recent_sessions)
     result = {
-        "ok": bool(selected),
+        "ok": has_evidence,
         "answer": answer,
         "assessment": assessment,
         "evidence": [evidence_pool[key] for key in order],
@@ -10096,7 +10086,7 @@ def agent_usage(window="7d", focus="changes"):
                    + ("Cursor values are local context-and-visible-output proxies, not dashboard billing. "
                       if any(row.get("provider") == "cursor" for row in recent_sessions) else "")
                    + ("Spend is partial because one or more traces lack pricing evidence."
-                      if not cost_complete else "")),
+                      if not cost_complete else "") + f" {tool_caveat}".rstrip()),
         "coverage": {"cost_complete": cost_complete},
         "dashboard_url": agent_dashboard_url(panel="spend"),
         "as_of": agent_as_of(),
@@ -11850,7 +11840,7 @@ def _read_api_filesystem_available(runtime):
             for store in ("claude-code-sessions", "local-agent-mode-sessions")
         )),
         "codex": ((CODEX_SESSIONS, 3),),
-        "cursor": ((CURSOR_PROJECTS, 4),),
+        "cursor": ((CURSOR_PROJECTS, 4), (CURSOR_AGENT_HOST_PROJECTS, 4)),
         "kiro": ((KIRO_SESSIONS, 3), (KIRO_AGENT_STORAGE, 3)),
         "pi": ((PI_AGENT_DIR, 0), (os.path.join(PI_AGENT_DIR, "sessions"), 3)),
         "agy": ((AGY_BRAIN_DIR, 3),),

@@ -296,6 +296,20 @@ def _event_type(row):
     return SAFE_EVENT_TYPES.get(kind, "")
 
 
+def _put_event_date(result, row, event_type):
+    if event_type in {"tool_call", "tool_result"} and "event_date_basis" in row:
+        basis = row.get("event_date_basis")
+        timestamp = safe_number(row.get("event_ts")) if basis == "recorded" else None
+        result["timestamp"] = timestamp
+        result["event_date_basis"] = (
+            "recorded" if timestamp is not None else
+            "session_activity" if basis == "session_activity" else "unknown"
+        )
+    else:
+        # Older projections and non-tool events retain their original timing.
+        _put_number(result, "timestamp", row.get("ts"))
+
+
 def _event_projection(row, sequence, cost_available=True):
     row = _mapping(row)
     event_type = _event_type(row)
@@ -307,8 +321,8 @@ def _event_projection(row, sequence, cost_available=True):
         "type": event_type,
         "label": EVENT_LABELS[event_type],
     }
+    _put_event_date(result, row, event_type)
     for key, value, integer in (
-        ("timestamp", row.get("ts"), False),
         ("execution", row.get("execution"), True),
         ("tokens", row.get("tokens"), True),
         ("duration_ms", row.get("duration_ms"), False),
@@ -455,9 +469,7 @@ def native_structure_projection(source, state, execution=None, event_types=None)
             result["native_subtype"] = native_subtype
         if event_execution is not None:
             result["execution"] = event_execution
-        timestamp = safe_number(event.get("ts"))
-        if timestamp is not None:
-            result["timestamp"] = timestamp
+        _put_event_date(result, event, semantic_type)
         for key, value, integer in (
             ("tokens", event.get("tokens"), True),
             ("duration_ms", event.get("duration_ms"), False),

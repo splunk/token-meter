@@ -408,6 +408,8 @@ function drawBuilderRecap(canvas,payload,options){
  ctx.fillStyle=gradientFill(ctx,0,0,1080,0,[[0,c(P.a,.7)],[.55,c(P.hi,.28)],[1,c(P.c,0)]]);ctx.fillRect(24,1220,1056,1);
  ctx.fillStyle=light;setTracking(ctx,'1.2px');ctx.font='900 24px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif';ctx.fillText('BUILD YOURS →',72,1282);
  ctx.fillStyle=sky;setTracking(ctx,'.6px');ctx.font='800 16px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif';ctx.fillText('github.com/splunk/token-meter',72,1316);setTracking(ctx,'0px');
+ const undatedTools=payload?.coverage?.tools?.undated_calls>0;
+ if(undatedTools){ctx.fillStyle=light;ctx.textAlign='right';ctx.fillText('UNDATED CALLS IN SCANNED HISTORY EXCLUDED',976,1316);ctx.textAlign='left';}
  const agentNames=options.includeUsage===false?[]:agentRows.map(row=>String(row.label||'')).filter(Boolean),modelNames=options.includeUsage===false?[]:modelRows.map(row=>`${row.runtime||'Unknown runtime'} ${row.label||''}`.trim()).filter(Boolean);
  const sessions=features.find(stat=>stat.id==='sessions'),sessionsSummary=sessions&&sessions.available===true?`AI sessions ${formatStat(sessions)}.`:'AI sessions unavailable.';
  const spendSummary=spend&&spend.available===true?`Covered equivalent spend ${formatSpend(spend)}, an estimate.`:'Covered equivalent spend unavailable.';
@@ -415,7 +417,7 @@ function drawBuilderRecap(canvas,payload,options){
  const headlineSummary=headline?`Headline ${headline.title}: ${headline.value} ${headline.detail}. `:'';
  const identitySummary=name?`Name ${name}. `:'',summary=`${range}-day Builder Field Sheet. ${identitySummary}${headlineSummary}${currentSummary} ${commitSummary} ${active} active days. ${rhythmSummary} ${sessionsSummary} ${spendSummary}`;
  const usageSummary=options.includeUsage===false?'Usage charts excluded.':!hasUsage?'Usage charts unavailable.':`Agent usage: ${agentNames.join(', ')||'unavailable'}. Models: ${modelNames.join(', ')||'unavailable'}; runtime-scoped model usage.`;
- canvas.setAttribute('aria-label',`${summary} ${usageSummary}`);
+ canvas.setAttribute('aria-label',`${summary} ${usageSummary}${undatedTools?' Tool calls in scanned history without a recorded date are excluded from dated totals.':''}`);
  return {summary,layout};
 }
 function drawPlaceholder(canvas,label){
@@ -444,7 +446,7 @@ function retryLogo(){
  logo.removeAttribute('src');logo.src=source;return false;
 }
 function handleLogoLoad(){builderRecapState.logoError=false;if(builderRecapState.payload&&!builderRecapState.error)return renderPreview();return false;}
-function hasActivity(payload){const sessionActivity=safeArray(payload&&payload.activity_days).some(day=>day&&day.recorded_session===true),lines=safeArray(payload&&payload.spotlights).find(stat=>stat&&stat.id==='lines_pushed');return sessionActivity||Boolean(lines&&lines.available===true&&Number.isFinite(Number(lines.current))&&Number(lines.current)>0);}
+function hasActivity(payload){const sessionActivity=safeArray(payload&&payload.activity_days).some(day=>day&&day.recorded_session===true),lines=safeArray(payload&&payload.spotlights).find(stat=>stat&&stat.id==='lines_pushed');return sessionActivity||payload?.coverage?.tools?.available===true||Boolean(lines&&lines.available===true&&Number.isFinite(Number(lines.current))&&Number(lines.current)>0);}
 function renderControls(payload){
  fetch('/work-insights/status',{cache:'no-store'}).then(response=>response.json()).then(payload=>{$('rail-work').hidden=payload?.settings?.supported!==true;}).catch(()=>{});
 document.querySelectorAll('[data-range]').forEach(button=>button.classList.toggle('on',Number(button.dataset.range)===builderRecapState.range));
@@ -467,9 +469,10 @@ document.querySelectorAll('[data-range]').forEach(button=>button.classList.toggl
 function renderPreview(){
  const download=$('download');download.disabled=true;builderRecapState.rendered=false;
  if(builderRecapState.loading||builderRecapState.error||!builderRecapState.payload)return false;
- if(!hasActivity(builderRecapState.payload)){drawPlaceholder($('poster'),'NO RECORDED ACTIVITY');setStatus('No recorded activity in this period.');return false;}
+ const toolCaveat=builderRecapState.payload.coverage?.tools?.caveat||'';
+ if(!hasActivity(builderRecapState.payload)){drawPlaceholder($('poster'),'NO RECORDED ACTIVITY');setStatus(`No recorded activity in this period.${toolCaveat?' '+toolCaveat:''}`);return false;}
  const options=builderOptions(),logo=options.logo;if(!logo)return showLogoFailure();if(!logo.complete){setStatus('Loading local brand asset…');return false;}if(Number(logo.naturalWidth)<=0)return showLogoFailure();
- try{drawBuilderRecap($('poster'),builderRecapState.payload,options);builderRecapState.logoError=false;builderRecapState.rendered=true;download.disabled=false;$('retry').hidden=true;setStatus('');return true;}catch(error){builderRecapState.error='preview';drawPlaceholder($('poster'),'PREVIEW UNAVAILABLE');setStatus('Preview unavailable. Try again.','error');$('retry').hidden=false;return false;}
+ try{drawBuilderRecap($('poster'),builderRecapState.payload,options);builderRecapState.logoError=false;builderRecapState.rendered=true;download.disabled=false;$('retry').hidden=true;setStatus(toolCaveat);return true;}catch(error){builderRecapState.error='preview';drawPlaceholder($('poster'),'PREVIEW UNAVAILABLE');setStatus('Preview unavailable. Try again.','error');$('retry').hidden=false;return false;}
 }
 async function loadRecap(range=30){
  range=[7,30,90].includes(Number(range))?Number(range):30;builderRecapState.range=range;

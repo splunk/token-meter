@@ -21,6 +21,8 @@ from pathlib import Path
 from token_meter.domain.hourly import counter_snapshot, record_hour
 from token_meter.domain.usage import latest_model
 
+from token_meter.app_helpers import cursor_fallback_metadata
+from token_meter.app_helpers.cursor_fallback_metadata import CURSOR_SESSION_ID_RE
 from token_meter.contracts import (
     DeletionDisposition,
     DeletionPlan,
@@ -43,7 +45,11 @@ from token_meter.domain.cache_window import CacheRequestTracker
 from token_meter.domain.timing import merge_execution_intervals as _merge_execution_intervals
 from token_meter.domain.usage import format_usd
 from token_meter.domain.work_evidence import tool_action as _work_tool_action
-from token_meter.models.catalog import CURSOR_EFFORT_SUFFIX_RE
+from token_meter.models.catalog import (
+    CURSOR_EFFORT_SUFFIX_RE,
+    CURSOR_VARIANT_MODEL_IDS,
+)
+from token_meter.models.pricing import model_alias_matches
 
 
 CHARS_PER_TOKEN = 4
@@ -230,6 +236,19 @@ def _workspace_path(*values):
     return ""
 
 
+def _cursor_pricing_reason(enriched, model, variant, pricing_supported, input_available):
+    if not enriched:
+        return "transcript_only"
+    if not pricing_supported:
+        if not variant and any(model_alias_matches(model, "cursor", mid)
+                               for mid in CURSOR_VARIANT_MODEL_IDS):
+            return "speed_variant_not_recorded"
+        if variant in ("max", "max-fast"):
+            return "max_mode_unpriced"
+        return "model_unpriced"
+    return "" if input_available else "no_context"
+
+
 def cursor_model_name(composer, header=None):
     config = composer.get("modelConfig") if isinstance(composer, dict) else {}
     if isinstance(config, dict) and config.get("modelName"):
@@ -293,13 +312,19 @@ class CursorRuntimeAdapter:
     def __init__(self, projects_root, database_path, request_logs=None,
                  project_resolver=None, compatibility=None,
                  max_bubbles=MAX_BUBBLES, path_cache=None,
-                 project_decoder=None):
-        self.projects_root = Path(os.path.abspath(os.path.expanduser(str(projects_root))))
-        self.database_path = Path(os.path.abspath(os.path.expanduser(str(database_path))))
-        self.request_logs = (
-            Path(os.path.abspath(os.path.expanduser(str(request_logs))))
-            if request_logs else None
-        )
+                 project_decoder=None, extra_projects_roots=(),
+                 agent_host_sessions=None, chats_root=None,
+                 ai_tracking_db=None):
+        _p = lambda v: Path(os.path.abspath(os.path.expanduser(str(v))))
+        self.projects_root = _p(projects_root)
+        self.database_path = _p(database_path)
+        self.request_logs = _p(request_logs) if request_logs else None
+        self._projects_roots = (self.projects_root,) + tuple(
+            _p(r) for r in (extra_projects_roots or ()) if str(r or "").strip())
+        self._agent_host_sessions = _p(agent_host_sessions) if agent_host_sessions else None
+        self._chats_root = _p(chats_root) if chats_root else None
+        self._ai_tracking_db = (
+            os.path.abspath(os.path.expanduser(str(ai_tracking_db))) if ai_tracking_db else "")
         self.project_resolver = project_resolver or (lambda value: value)
         self.project_decoder = project_decoder or (lambda value: value.replace("-", "/"))
         self.compatibility = dict(compatibility or {})
@@ -308,6 +333,9 @@ class CursorRuntimeAdapter:
         self._metadata_signature = None
         self._metadata_rows = {}
         self._request_cache = {}
+        self._chat_session_dir_signature = None
+        self._chat_session_dir_index = {}
+        self._bulk_cache = cursor_fallback_metadata.CursorFallbackCache()
 
     @staticmethod
     def _file_signature(path):
@@ -380,9 +408,18 @@ class CursorRuntimeAdapter:
         return result
 
     def metadata_index(self):
-        signature = self._database_signature()
+        bulk_signature = self._fallback_bulk_signature()
+        ai_signature = self._ai_tracking_file_signature()
+        signature = (self._database_signature(), bulk_signature, ai_signature)
         if signature != self._metadata_signature:
+            ai_models = (cursor_fallback_metadata.ai_tracking_models(self._ai_tracking_db)
+                         if self._ai_tracking_db else {})
             rows = self._query_metadata()
+            for sid, row in cursor_fallback_metadata.fallback_metadata_index(
+                    self._agent_host_sessions, self._chats_root, self._ai_tracking_db,
+                    paths=self._fallback_metadata_paths(),
+                    ai_models=ai_models).items():
+                rows.setdefault(sid, row)
             self._metadata_rows = rows
             self._metadata_signature = signature
         return {key: dict(value) for key, value in self._metadata_rows.items()}
@@ -390,17 +427,34 @@ class CursorRuntimeAdapter:
     def reset_metadata_cache(self):
         self._metadata_signature = None
         self._metadata_rows = {}
+        self._chat_session_dir_signature = None
+        self._chat_session_dir_index = {}
+        self._bulk_cache.reset()
+
+    def _fallback_bulk_signature(self):
+        return self._bulk_cache.bulk(
+            self._agent_host_sessions, self._chats_root, self._file_signature)
+
+    def _ai_tracking_file_signature(self):
+        return self._bulk_cache.ai(self._ai_tracking_db, self._file_signature)
 
     def _transcript_paths(self):
-        transcripts = self.projects_root / "*" / "agent-transcripts" / "*"
         paths = []
-        for pattern in (transcripts / "*.jsonl", transcripts / "subagents" / "*.jsonl"):
-            pattern = str(pattern)
-            paths.extend(
-                self.path_cache.paths(pattern) if self.path_cache is not None
-                else glob.glob(pattern)
-            )
+        for root in self._projects_roots:
+            transcripts = root / "*" / "agent-transcripts" / "*"
+            for pattern in (transcripts / "*.jsonl", transcripts / "subagents" / "*.jsonl"):
+                pattern = str(pattern)
+                paths.extend(
+                    self.path_cache.paths(pattern) if self.path_cache is not None
+                    else glob.glob(pattern)
+                )
         return paths
+
+    def _fallback_metadata_paths(self):
+        return cursor_fallback_metadata.fallback_metadata_paths(
+            self._agent_host_sessions, self._chats_root,
+            path_glob=(self.path_cache.paths if self.path_cache is not None else None),
+        )
 
     def _legacy_records(self):
         metadata = self.metadata_index()
@@ -425,8 +479,10 @@ class CursorRuntimeAdapter:
             metadata_mtime = max(
                 _safe_float(row.get("updated_at")) / 1000.0,
                 _safe_float(row.get("checkpoint_at")) / 1000.0,
+                _safe_float(row.get("created_at")) / 1000.0 if row.get("fallback") else 0.0,
             )
             activity_mtime = max(trace_mtime, metadata_mtime)
+            activity_ts = metadata_mtime or trace_mtime
             candidate = {
                 "id": session_id,
                 "path": path,
@@ -434,6 +490,7 @@ class CursorRuntimeAdapter:
                 "mtime": activity_mtime,
                 "signature_mtime": activity_mtime,
                 "trace_mtime": trace_mtime,
+                "activity_ts": activity_ts,
                 "request_revision": request_revisions.get(session_id, ""),
                 "title": row.get("title") or None,
                 "model": row.get("model") or "unknown",
@@ -471,6 +528,11 @@ class CursorRuntimeAdapter:
             self._mtime(self.database_path),
             self._mtime(str(self.database_path) + "-wal"),
         ]
+        if self._ai_tracking_db:
+            values.append(self._mtime(self._ai_tracking_db))
+            values.append(self._mtime(self._ai_tracking_db + "-wal"))
+        for path in self._fallback_metadata_paths():
+            values.append(self._mtime(path))
         values.extend(self._mtime(path) for path in self._request_trace_paths())
         return max(values, default=0.0)
 
@@ -584,6 +646,7 @@ class CursorRuntimeAdapter:
             "mtime": record["mtime"],
             "signature_mtime": record["signature_mtime"],
             "trace_mtime": record["trace_mtime"],
+            "activity_ts": record["activity_ts"],
             "request_revision": record["request_revision"],
             "title": record["title"],
             "model": record["model"],
@@ -615,9 +678,26 @@ class CursorRuntimeAdapter:
         trace = self._file_signature(path)
         updated, checkpoint = self._session_revision(session_id)
         request_revision = self.request_revision_index().get(session_id, "")
+        fallback_revision = self._session_fallback_revision(session_id)
         return SourceRevision((
-            trace[0], trace[1], updated, checkpoint, request_revision,
+            trace[0], trace[1], updated, checkpoint, request_revision, fallback_revision,
         ))
+
+    def _session_fallback_revision(self, session_id):
+        return cursor_fallback_metadata.session_fallback_revision(
+            session_id, self._agent_host_sessions,
+            self._chat_session_dir_for(session_id) if session_id else "",
+            self._ai_tracking_db, self._file_signature)
+
+    def _chat_session_dir_for(self, session_id):
+        if not self._chats_root:
+            return ""
+        signature = self._fallback_bulk_signature()
+        if signature != self._chat_session_dir_signature:
+            self._chat_session_dir_index = (
+                cursor_fallback_metadata.chat_session_dir_index(self._chats_root))
+            self._chat_session_dir_signature = signature
+        return self._chat_session_dir_index.get(session_id, "")
 
     @staticmethod
     def _conversation_headers(connection, session_id, composer, limit):
@@ -913,6 +993,13 @@ class CursorRuntimeAdapter:
             groups = cursor_transcript_groups(transcript, source)
         if not groups:
             return None
+        if not enriched:
+            default_ts = (float(source.get("activity_ts") or 0)
+                          or float(source.get("mtime") or 0))
+            if default_ts:
+                for group in groups:
+                    if not group.get("start_ts"):
+                        group["start_ts"] = default_ts
         spans = request_spans(source.get("id")) if enriched else []
         composer = snapshot_data.get("composer") or {}
         spawn_model = cursor_spawn_model(snapshot_data.get("header"), snapshot) if enriched else ""
@@ -1051,8 +1138,9 @@ class CursorRuntimeAdapter:
                     elif block.get("type") == "tool_use":
                         ident = cursor_tool_identity(block.get("name"))
                         arguments = block.get("input") or {}
+                        tool_date = {} if enriched else bubble.get("tool_date", {})
                         tool = {
-                            **ident, "id": block.get("id"), "call_id": block.get("id"),
+                            **ident, **tool_date, "id": block.get("id"), "call_id": block.get("id"),
                             "args_chars": len(str(arguments or "")),
                             "args_fingerprint": argument_fingerprint(arguments),
                             "output_chars": 0, "output_tokens": 0,
@@ -1060,11 +1148,12 @@ class CursorRuntimeAdapter:
                             "skills": skill_names_from_value(arguments, block.get("name")),
                         }
                         tools.append(tool)
-                        trace.append(trace_event(ts, "tool_call", ident["display"], ident["namespace"],
-                                                 idx, tool=ident["name"], severity="tool", model=model,
-                                                 args_chars=tool["args_chars"], tool_kind="tool",
-                                                 native_type="message",
-                                                 native_subtype="tool_call"))
+                        trace.append(trace_event(
+                            ts, "tool_call", ident["display"], ident["namespace"], idx,
+                            tool=ident["name"], severity="tool", model=model,
+                            args_chars=tool["args_chars"], tool_kind="tool",
+                            native_type="message", native_subtype="tool_call", **tool_date,
+                        ))
     
             if timing.get("retries"):
                 trace.append(trace_event(
@@ -1191,10 +1280,16 @@ class CursorRuntimeAdapter:
         if not active_s:
             active_s = sum(float(execution.get("duration_ms") or 0) / 1000.0 for execution in executions)
         source = dict(source)
+        input_available = bool(executions and all(metric_available(e, "input_tokens") for e in executions))
+        output_available = bool(executions and all(metric_available(e, "output_tokens") for e in executions))
+        cost_available = bool(executions and all(metric_available(e, "cost") for e in executions))
         primary_variant = cursor_price_variant(composer, primary_model, spawn_model)
         primary_price, _ = price_for(primary_model, "cursor", primary_variant)
         pricing_supported = any(float(value or 0) > 0 for value in primary_price.values())
-        pricing_note = cursor_pricing_note(primary_model, primary_variant, pricing_supported)
+        pricing_reason = _cursor_pricing_reason(
+            enriched, primary_model, primary_variant, pricing_supported, input_available)
+        pricing_note = cursor_pricing_note(
+            primary_model, primary_variant, pricing_supported, pricing_reason)
         source.update({
             "context_latest": latest_context or (executions[-1].get("context_tokens") if executions else 0),
             "context_window": latest_window or max((e.get("context_window") or 0 for e in executions), default=0),
@@ -1203,9 +1298,6 @@ class CursorRuntimeAdapter:
             "estimate_basis": "context_proxy_and_visible_output",
             "pricing_variant": primary_variant,
         })
-        input_available = bool(executions and all(metric_available(e, "input_tokens") for e in executions))
-        output_available = bool(executions and all(metric_available(e, "output_tokens") for e in executions))
-        cost_available = bool(executions and all(metric_available(e, "cost") for e in executions))
         throughput = performance_summary(performance_samples, tot["output"])
         availability = metric_availability(
             "cursor", cost=cost_available, tokens=bool(input_available or output_available),
@@ -1446,11 +1538,10 @@ class CursorRuntimeAdapter:
                                        float(execution.get("ts") or 0))
                      for execution in executions for tool in execution.get("tools") or []] if work_on else (),
         )
-        calls = []
-        for execution in executions:
-            for tool in execution.get("tools") or []:
-                calls.append({**tool, "ts": execution.get("ts") or 0})
-        row["_tool_evidence"] = summarize_tool_evidence(calls)
+        row["_tool_evidence"] = summarize_tool_evidence(
+            {**tool, "ts": execution.get("ts")}
+            for execution in executions for tool in execution.get("tools") or ()
+        )
         row["context"] = state.get("context") or {}
         row["_context_samples"] = [
             int(execution.get("context_tokens") or

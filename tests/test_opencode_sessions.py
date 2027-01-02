@@ -118,6 +118,14 @@ class OpenCodeTests(OpenCodeCase):
                     mock.patch.object(meter, "CODEX_SESSIONS", str(root / "no-codex")), \
                     mock.patch.object(meter, "CODEX_INDEX", str(root / "no-index")), \
                     mock.patch.object(meter, "CURSOR_PROJECTS", str(root / "no-cursor")), \
+                    mock.patch.object(meter, "CURSOR_AGENT_HOST_PROJECTS",
+                                      str(root / "no-agent-host-projects")), \
+                    mock.patch.object(meter, "CURSOR_AGENT_HOST_SESSIONS",
+                                      str(root / "no-agent-host-sessions")), \
+                    mock.patch.object(meter, "CURSOR_CHATS_ROOT",
+                                      str(root / "no-chats")), \
+                    mock.patch.object(meter, "CURSOR_AI_TRACKING_DB",
+                                      str(root / "no-ai-tracking.db")), \
                     mock.patch.object(meter, "KIRO_SESSIONS", str(root / "no-kiro")), \
                     mock.patch.object(meter, "KIRO_AGENT_STORAGE", str(root / "no-kiro-agent")), \
                     mock.patch.object(meter, "PI_AGENT_DIR", str(root / "no-pi-agent")), \
@@ -327,6 +335,14 @@ class OpenCodeTests(OpenCodeCase):
                     mock.patch.object(meter, "CODEX_SESSIONS", str(root / "no-codex")), \
                     mock.patch.object(meter, "CODEX_INDEX", str(root / "no-index")), \
                     mock.patch.object(meter, "CURSOR_PROJECTS", str(root / "no-cursor")), \
+                    mock.patch.object(meter, "CURSOR_AGENT_HOST_PROJECTS",
+                                      str(root / "no-agent-host-projects")), \
+                    mock.patch.object(meter, "CURSOR_AGENT_HOST_SESSIONS",
+                                      str(root / "no-agent-host-sessions")), \
+                    mock.patch.object(meter, "CURSOR_CHATS_ROOT",
+                                      str(root / "no-chats")), \
+                    mock.patch.object(meter, "CURSOR_AI_TRACKING_DB",
+                                      str(root / "no-ai-tracking.db")), \
                     mock.patch.object(meter, "claude_desktop_index", return_value={}):
                 state = meter.recompute({
                     "provider": "opencode", "id": "ses_top", "model": "deepseek-v4-pro",

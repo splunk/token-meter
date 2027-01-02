@@ -5,6 +5,7 @@ import os
 import time
 from collections import defaultdict
 
+from token_meter.domain.tools import UNDATED_TOOL_CAVEAT
 from token_meter.mcp.contracts import (
     MCPQueryError,
     bounded_page,
@@ -176,14 +177,14 @@ def _metric_grain(metrics, group_by):
     return "tool" if (has_tool_metric or has_tool_dimension) else "execution"
 
 
-def _record_dimensions(session, model=None, timestamp=None, tool=None):
+def _record_dimensions(session, model=None, timestamp=None, tool=None, *, fallback_day=True):
     tool = tool or {}
     return {
         "runtime": session.get("runtime"),
         "client": session.get("client"),
         "model_provider": session.get("model_provider"),
         "model": model or session.get("model"),
-        "day": _utc_day(timestamp or session.get("started_at")),
+        "day": _utc_day(timestamp or (session.get("started_at") if fallback_day else None)),
         "session_id": session.get("id"),
         "tool_category": tool.get("category"),
         "tool_name": tool.get("name"),
@@ -265,7 +266,6 @@ def _tool_records(source, state):
     for execution in state.get("executions") or []:
         if not isinstance(execution, dict):
             continue
-        timestamp = safe_number(execution.get("ts"))
         model = safe_identity(execution.get("model"), 160) or None
         for tool in execution.get("tools") or []:
             if not isinstance(tool, dict):
@@ -277,6 +277,8 @@ def _tool_records(source, state):
             category = safe_identity(
                 tool.get("category") or namespace or tool.get("kind")
             ) or None
+            # Explicitly undated calls keep both timestamp and day null.
+            timestamp = safe_number(tool.get("event_ts", execution.get("ts")))
             rows.append({
                 "session_id": session.get("id"),
                 "timestamp": timestamp,
@@ -285,9 +287,11 @@ def _tool_records(source, state):
                     model,
                     timestamp,
                     tool={"name": name, "category": category},
+                    fallback_day="event_ts" not in tool,
                 ),
                 "metrics": {
                     "tool_calls": 1,
+                    "_undated_tool_calls": 1 if "event_ts" in tool and timestamp is None else None,
                     "tool_result_tokens": safe_number(
                         tool.get("output_tokens"), integer=True,
                     ),
@@ -329,7 +333,7 @@ STAT_ROW_METRICS = {
         "discount_usd", "active_seconds", "wait_seconds", "ttft_seconds",
         "model_calls", "attempts", "retries", "failed_attempts",
     ),
-    "tool": ("tool_calls", "tool_result_tokens"),
+    "tool": ("tool_calls", "tool_result_tokens", "_undated_tool_calls"),
 }
 
 
@@ -678,11 +682,18 @@ class MCPQueryService:
         limit = normalize_limit(limit, 20, 100)
         records = []
         matched_sources = []
+        excluded_undated_calls = 0
+        dated_tools = grain == "tool" and (filters["start"] is not None or filters["end"] is not None)
+        # Cursor transcript tool dates are independent of session activity.
+        # Preserve activity pruning for other runtimes' existing evidence.
+        source_filters = {**filters, "start": None, "end": None} if dated_tools else filters
         source_rows = list(self._sources() or ())
         live_roots = self._live_family_roots(source_rows) if filters["state"] else set()
         candidates = [
             source for source in source_rows
-            if self._source_matches(source, filters)
+            if self._source_matches(
+                source, source_filters if source.get("provider") == "cursor" else filters,
+            )
         ]
         self._prefetch(candidates, True)
         for source in candidates:
@@ -693,11 +704,18 @@ class MCPQueryService:
             if filters["state"] and listed.get("state") != filters["state"]:
                 continue
             stat_rows = self._stat_rows(source)
+            undated_calls = 0
             if stat_rows:
                 source_records = [
                     record for record in expand_stat_rows(stat_rows, grain)
-                    if _record_matches_filters(record, filters)
+                    if _record_matches_filters(record, source_filters)
                 ]
+                if dated_tools:
+                    undated_calls = sum(
+                        record["metrics"].get("_undated_tool_calls") or 0 for record in source_records
+                    )
+                    source_records = [record for record in source_records
+                                      if _record_matches_filters(record, filters)]
             elif grain == "execution":
                 source_records = [{
                     "session_id": listed.get("id"),
@@ -713,9 +731,10 @@ class MCPQueryService:
                 ]
             else:
                 source_records = []
-            if source_records:
+            if source_records or undated_calls:
                 matched_sources.append(source)
                 records.extend(source_records)
+                excluded_undated_calls += undated_calls
         groups = _aggregate_records(records, metrics, group_by)
         totals_rows = _aggregate_records(records, metrics, ())
         if totals_rows:
@@ -772,6 +791,14 @@ class MCPQueryService:
             "group_by": list(group_by),
             "totals": totals,
             "coverage": coverage,
+            **({
+                "tool_date_coverage": {
+                    "excluded_undated_calls": excluded_undated_calls,
+                    "scope": "matching_history",
+                },
+                "caveat": (UNDATED_TOOL_CAVEAT + " The count covers "
+                           "history matching the other filters, not calls known to be in this period."),
+            } if excluded_undated_calls else {}),
             "groups": page.pop("items"),
             "page": page,
         }

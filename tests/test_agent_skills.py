@@ -625,7 +625,7 @@ class ShippedSkillTests(unittest.TestCase):
                      "work-insights.sqlite3", "api-token"):
             self.assertIn(f"~/.token-meter/{name}", app)
             self.assertIn(f"`{name}`", text)
-        for root in ("~/.claude/projects", "~/.cursor/projects", "~/.kiro/sessions",
+        for root in ("~/.claude/projects", "~/.kiro/sessions",
                      "~/.pi/agent", "~/.hermes"):
             self.assertIn(root, app)
             self.assertIn(root, text)
@@ -634,6 +634,18 @@ class ShippedSkillTests(unittest.TestCase):
         self.assertIn('"~/.codex"', app)
         self.assertIn('"archived_sessions"', app)
         for fragment in ("`CODEX_HOME`", "~/.codex", "`sessions`", "`archived_sessions`"):
+            self.assertIn(fragment, text)
+        # Cursor roots follow CURSOR_HOME (default ~/.cursor) and the
+        # agent-host-daemon root CURSOR_AGENT_HOST_HOME (default
+        # ~/.grok/agent-host-daemon). ``projects`` serve the composer-era and
+        # rebrand transcript layouts.
+        self.assertIn('"CURSOR_HOME"', app)
+        self.assertIn('"~/.cursor"', app)
+        self.assertIn('"CURSOR_AGENT_HOST_HOME"', app)
+        self.assertIn('"~/.grok/agent-host-daemon"', app)
+        self.assertIn('"projects"', app)
+        for fragment in ("`CURSOR_HOME`", "`CURSOR_AGENT_HOST_HOME`",
+                         "~/.cursor/projects", "~/.grok/agent-host-daemon/projects"):
             self.assertIn(fragment, text)
         for env in ("OPENCODE_DB", "KIRO_SESSIONS", "PI_CODING_AGENT_DIR", "HERMES_HOME", "HERMES_STATE_DB"):
             self.assertIn(f'"{env}"', app)

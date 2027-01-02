@@ -129,7 +129,8 @@ SESSION_FIELDS = {
 TRACE_FIELDS = {
     "session": "content-free session header and totals",
     "executions": "per-execution token, cost, timing, context, and count evidence",
-    "events": "semantic event types without event detail or payloads",
+    "events": ("semantic event types without event detail or payloads; tool events may "
+               "include event_date_basis and a null timestamp when no date was recorded"),
     "tools": "tool identity/category aggregates without arguments or results",
     "context": "latest, peak, window, and percentage evidence",
     "coverage": "availability, estimates, and truncation",
@@ -141,7 +142,8 @@ NATIVE_FIELDS = {
     "native_type": "allowlisted runtime-native structural type",
     "native_subtype": "allowlisted runtime-native structural subtype",
     "execution": "standardized execution number",
-    "timestamp": "Unix timestamp",
+    "timestamp": "Unix timestamp, or null when a tool event has no recorded date",
+    "event_date_basis": "when available for a tool event: recorded, session_activity, or unknown",
     "numeric": "allowlisted numeric usage, timing, and context fields",
     "status": "allowlisted status enum",
     "model": "sanitized model identity",
@@ -299,6 +301,8 @@ def schema_projection(subject, descriptors, runtime=""):
             },
             "maximum_metrics": 8,
             "maximum_dimensions": 3,
+            "tool_date_coverage": ("On date-filtered tool stats when undated calls were excluded: "
+                                   "excluded_undated_calls over matching non-date filters."),
             "default_limit": 20,
             "maximum_limit": 100,
         })

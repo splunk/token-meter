@@ -1,9 +1,14 @@
-import unittest
+import base64
+import contextlib
 import json
 import os
+import sqlite3
+import ssl
 import tempfile
+import unittest
 from pathlib import Path
 from unittest import mock
+from urllib.error import URLError
 import meter
 from tests.meter_support import isolated_pricing_state
 
@@ -165,6 +170,176 @@ class ProviderQuotaTests(unittest.TestCase):
         self.assertIn("Session and Weekly limits were not reported by Cursor",
                       result["coverage_note"])
         self.assertIn("missing does not mean 0%", result["coverage_note"])
+
+    def test_cursor_quota_maps_escaping_tls_and_network_errors_without_leaks(self):
+        now = 1_000_000.0
+        for exc in (
+            ssl.SSLError("CERTIFICATE_VERIFY_FAILED proxy.fake.invalid token-secret-99"),
+            OSError("network unreachable proxy.fake.invalid token-secret-99"),
+        ):
+            with self.subTest(exc=type(exc).__name__):
+                meter.reset_provider_quota_cache()
+
+                def opener(_request, timeout=None):
+                    raise exc
+
+                with mock.patch.object(
+                    meter, "cursor_auth_session", return_value=("token-secret-99", "user-1"),
+                ):
+                    result = meter.refresh_provider_quota(
+                        "cursor",
+                        lambda now: meter.load_cursor_quota(now=now, opener=opener),
+                        now=now,
+                    )
+
+                self.assertEqual(result["status"], "error")
+                self.assertEqual(
+                    result["error"],
+                    "Cursor's usage service could not be reached (network or TLS).",
+                )
+                for secret in ("proxy.fake.invalid", "token-secret-99", "CERTIFICATE_VERIFY_FAILED"):
+                    self.assertNotIn(secret, result["error"])
+
+    def test_cursor_quota_connect_failed_leaks_no_host_or_token(self):
+        now = 1_000_000.0
+
+        def opener(_request, timeout=None):
+            raise URLError("proxy.fake.invalid rejected secret-token-123")
+
+        with mock.patch.object(
+            meter, "cursor_auth_session", return_value=("secret-token-123", "user-1"),
+        ):
+            result = meter.refresh_provider_quota(
+                "cursor",
+                lambda now: meter.load_cursor_quota(now=now, opener=opener),
+                now=now,
+            )
+
+        self.assertEqual(result["status"], "error")
+        self.assertEqual(result["error"], "Provider quota request could not connect.")
+        self.assertNotIn("proxy.fake.invalid", result["error"])
+        self.assertNotIn("secret-token-123", result["error"])
+
+    def test_cursor_quota_preserves_existing_unavailable_reasons(self):
+        now = 1_000_000.0
+
+        def jwt_token(payload):
+            body = base64.urlsafe_b64encode(
+                json.dumps(payload).encode("utf-8")
+            ).decode("ascii").rstrip("=")
+            return f"hdr.{body}.sig"
+
+        with tempfile.TemporaryDirectory() as tmp:
+            missing_db = Path(tmp) / "missing.vscdb"
+            with self.assertRaises(meter.QuotaUnavailable) as ctx:
+                meter.cursor_auth_session(now=now, db_path=str(missing_db))
+            self.assertEqual(str(ctx.exception), "Cursor is not signed in locally.")
+
+            db = Path(tmp) / "state.vscdb"
+            with contextlib.closing(sqlite3.connect(db)) as conn, conn:
+                conn.execute("CREATE TABLE ItemTable (key TEXT PRIMARY KEY, value TEXT)")
+
+            with self.assertRaises(meter.QuotaUnavailable) as ctx:
+                meter.cursor_auth_session(now=now, db_path=str(db))
+            self.assertEqual(str(ctx.exception), "Cursor is not signed in locally.")
+
+            for label, token, expected in (
+                ("malformed_jwt", "hdr.***.sig", "Cursor local authentication is invalid."),
+                ("bad_sub", jwt_token({"sub": "bad user!", "exp": now + 3600}),
+                 "Cursor local authentication is invalid."),
+                ("expired", jwt_token({"sub": "auth0|user_1", "exp": now + 30}),
+                 "Cursor authentication needs to be refreshed."),
+            ):
+                with self.subTest(case=label):
+                    with contextlib.closing(sqlite3.connect(db)) as conn, conn:
+                        conn.execute(
+                            "INSERT OR REPLACE INTO ItemTable VALUES (?, ?)",
+                            ("cursorAuth/accessToken", token),
+                        )
+                    with self.assertRaises(meter.QuotaUnavailable) as ctx:
+                        meter.cursor_auth_session(now=now, db_path=str(db))
+                    self.assertEqual(str(ctx.exception), expected)
+
+        no_cap = meter.parse_cursor_quota({"membershipType": "pro"}, now=now)
+        self.assertEqual(no_cap["status"], "unavailable")
+        self.assertEqual(
+            no_cap["error"],
+            "This Cursor account does not report a capped plan window.",
+        )
+
+        unlimited = meter.parse_cursor_quota({"isUnlimited": True}, now=now)
+        self.assertEqual(unlimited["status"], "unavailable")
+        self.assertEqual(
+            unlimited["error"],
+            "Cursor reports an unlimited plan without a usage cap.",
+        )
+
+    def test_cursor_quota_rejects_encrypted_at_rest_access_token(self):
+        now = 1_000_000.0
+        expected = (
+            "Cursor encrypts local authentication tokens at rest, so local "
+            "quota cannot be read from state.vscdb."
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Path(tmp) / "state.vscdb"
+            with contextlib.closing(sqlite3.connect(db)) as conn, conn:
+                conn.execute(
+                    "CREATE TABLE ItemTable (key TEXT PRIMARY KEY, value TEXT)"
+                )
+
+            def jwt_token(payload):
+                body = base64.urlsafe_b64encode(
+                    json.dumps(payload).encode("utf-8")
+                ).decode("ascii").rstrip("=")
+                return f"hdr.{body}.sig"
+
+            good_token = jwt_token({"sub": "auth0|u", "exp": now + 3600})
+
+            for label, flag_value, token_value in (
+                ("flag_true_json", "true", good_token),
+                ("flag_true_string", '"true"', good_token),
+                ("flag_numeric_1", "1", good_token),
+                ("flag_envelope", '{"enabled": true}', good_token),
+                ("flag_bytes", "SECRET_ENCRYPTED_BLOB_NO_DOTS", "SECRET_ENCRYPTED_BLOB_NO_DOTS"),
+            ):
+                with self.subTest(case=label):
+                    with contextlib.closing(sqlite3.connect(db)) as conn, conn:
+                        conn.execute("DELETE FROM ItemTable")
+                        conn.execute(
+                            "INSERT INTO ItemTable VALUES (?, ?)",
+                            ("cursorAuth/accessToken", token_value),
+                        )
+                        if label != "flag_bytes":
+                            conn.execute(
+                                "INSERT INTO ItemTable VALUES (?, ?)",
+                                ("cursor.storage.authTokenEncryptionAtRest",
+                                 flag_value),
+                            )
+                    with self.assertRaises(meter.QuotaUnavailable) as ctx:
+                        meter.cursor_auth_session(now=now, db_path=str(db))
+                    message = str(ctx.exception)
+                    self.assertEqual(message, expected)
+                    self.assertNotIn("SECRET", message)
+                    self.assertNotIn(token_value, message)
+
+    def test_cursor_quota_keeps_malformed_jwt_distinct_from_encrypted_blob(self):
+        now = 1_000_000.0
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Path(tmp) / "state.vscdb"
+            with contextlib.closing(sqlite3.connect(db)) as conn, conn:
+                conn.execute(
+                    "CREATE TABLE ItemTable (key TEXT PRIMARY KEY, value TEXT)"
+                )
+                conn.execute(
+                    "INSERT INTO ItemTable VALUES (?, ?)",
+                    ("cursorAuth/accessToken", "aaa.bbb.ccc"),
+                )
+            with self.assertRaises(meter.QuotaUnavailable) as ctx:
+                meter.cursor_auth_session(now=now, db_path=str(db))
+            self.assertEqual(
+                str(ctx.exception),
+                "Cursor local authentication is invalid.",
+            )
 
     def test_cache_marks_old_provider_data_stale_and_recomputes_pace(self):
         row = meter.quota_provider("codex", "Codex", "ok", "test", windows=[
