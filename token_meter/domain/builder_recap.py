@@ -6,6 +6,8 @@ import re
 import statistics
 import time
 
+from token_meter.domain.tools import UNDATED_TOOL_CAVEAT
+
 
 VALID_RECAP_RANGES = (7, 30, 90)
 _MAX_RECAP_CHANGED_LINES = (1 << 53) - 1
@@ -184,7 +186,8 @@ def _period_rollup(rows, start, end):
         "tool_calls": 0, "git_days": set(), "durations": [],
         "runtime_sessions": {}, "model_executions": {}, "speed": {},
         "session_output": {}, "session_runtime": {}, "tools": {}, "daily_total": 0,
-        "paired_days": 0, "timing_total": 0, "tool_total": 0,
+        "paired_days": 0, "timing_total": 0, "tool_total": 0, "undated_calls": 0,
+        "recorded_tool_dates": False,
         "day_paired": {}, "cache_read": 0, "cache_input": 0,
     }
     for index, row in enumerate(rows or []):
@@ -267,11 +270,16 @@ def _period_rollup(rows, start, end):
             kind = str(tool.get("kind") or "").strip().casefold()
             diagnostic = (kind == "mcp" and namespace == "tokenmeter") or name.casefold().startswith("mcp__tokenmeter__")
             safe_tool = bool(display) and not diagnostic
+            if safe_tool:
+                result["undated_calls"] += max(0, int(_number(tool.get("undated_calls"))))
             for daily in tool.get("daily") or []:
                 daily = daily if isinstance(daily, dict) else {}
                 day = _date(daily.get("day"))
                 if _in_window(day, start, end) and safe_tool:
-                    result["active_days"].add(day)
+                    if daily.get("recorded_tool_date"):
+                        result["recorded_tool_dates"] = True
+                    else:
+                        result["active_days"].add(day)
                     result["tool_total"] += 1
                     calls = max(0, int(_number(daily.get("calls"))))
                     # Code-mode call sites are already inside a counted wrapper call.
@@ -496,6 +504,8 @@ def _spotlights(current, previous, history):
 def _supporting_stats(current, previous, spotlight_family):
     current_efficiency = _efficiency(current)
     previous_efficiency = _efficiency(previous)
+    tools_available = bool(current["tool_total"] or not current["undated_calls"])
+    previous_tools = previous["tool_calls"] if previous["tool_total"] or not previous["undated_calls"] else None
     candidates = [
         _stat("active_days", "Active days", "consistency", True, len(current["active_days"]), len(previous["active_days"]), "days", "dated session evidence", len(current["active_days"]), []),
         _stat("sessions", "AI coding sessions", "activity", True, len(current["sessions"]), len(previous["sessions"]), "sessions", "last recorded activity day", len(current["sessions"]), []),
@@ -504,10 +514,12 @@ def _supporting_stats(current, previous, spotlight_family):
         _stat("covered_spend", "Covered equivalent spend", "cost", current["paired_cost"] > 0, current["paired_cost"] if current["paired_cost"] > 0 else None, previous["paired_cost"] if previous["paired_cost"] > 0 else None, "USD", "paired cost-covered output and cost", current["paired_days"], []),
         _stat("runtimes", "Unique runtimes", "stack", True, len(current["runtimes"]), len(previous["runtimes"]), "runtimes", "known runtime session evidence", len(current["runtimes"]), []),
         _stat("models", "Unique models", "stack", True, len(current["models"]), len(previous["models"]), "models", "runtime-scoped known model evidence", len(current["models"]), []),
-        _stat("tool_calls", "Tool calls", "tools", True, current["tool_calls"], previous["tool_calls"], "calls", "dated safe tool evidence", current["tool_calls"], []),
+        _stat("tool_calls", "Tool calls", "tools", tools_available, current["tool_calls"], previous_tools, "calls", "dated safe tool evidence", current["tool_calls"], []),
     ]
-    return [stat for stat in candidates
-            if stat["available"] and stat["family"] != spotlight_family]
+    return [stat for stat in candidates if stat["available"] and (
+        stat["family"] != spotlight_family
+        or (stat["id"] == "tool_calls" and current["recorded_tool_dates"])
+    )]
 
 
 _IDENTITY_MIN_SESSIONS = 3
@@ -694,7 +706,9 @@ def build_builder_recap(session_rows, git_days, range_days, *, today=None,
                        "basis": "measured generation samples"},
             "tools": {"available": current["tool_total"] > 0,
                       "eligible": sum(1 for value in current["tools"].values() if value > 0),
-                      "total": current["tool_total"], "basis": "dated safe tool evidence"},
+                      "total": current["tool_total"], "basis": "dated safe tool evidence",
+                      "undated_calls": current["undated_calls"],
+                      **({"caveat": UNDATED_TOOL_CAVEAT} if current["undated_calls"] else {})},
             "git": {"projection_available": git_days is not None,
                     "available": current_git_measured,
                     "eligible": len(current_git["measured"]) if current_git else 0, "total": range_days,

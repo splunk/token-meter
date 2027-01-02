@@ -5,6 +5,7 @@ import os
 import time
 from collections import defaultdict
 
+from token_meter.domain.tools import UNDATED_TOOL_CAVEAT
 from token_meter.mcp.contracts import (
     MCPQueryError,
     bounded_page,
@@ -176,14 +177,14 @@ def _metric_grain(metrics, group_by):
     return "tool" if (has_tool_metric or has_tool_dimension) else "execution"
 
 
-def _record_dimensions(session, model=None, timestamp=None, tool=None):
+def _record_dimensions(session, model=None, timestamp=None, tool=None, *, fallback_day=True):
     tool = tool or {}
     return {
         "runtime": session.get("runtime"),
         "client": session.get("client"),
         "model_provider": session.get("model_provider"),
         "model": model or session.get("model"),
-        "day": _utc_day(timestamp or session.get("started_at")),
+        "day": _utc_day(timestamp or (session.get("started_at") if fallback_day else None)),
         "session_id": session.get("id"),
         "tool_category": tool.get("category"),
         "tool_name": tool.get("name"),
@@ -265,7 +266,6 @@ def _tool_records(source, state):
     for execution in state.get("executions") or []:
         if not isinstance(execution, dict):
             continue
-        timestamp = safe_number(execution.get("ts"))
         model = safe_identity(execution.get("model"), 160) or None
         for tool in execution.get("tools") or []:
             if not isinstance(tool, dict):
@@ -277,6 +277,8 @@ def _tool_records(source, state):
             category = safe_identity(
                 tool.get("category") or namespace or tool.get("kind")
             ) or None
+            # Explicitly undated calls keep both timestamp and day null.
+            timestamp = safe_number(tool.get("event_ts", execution.get("ts")))
             rows.append({
                 "session_id": session.get("id"),
                 "timestamp": timestamp,
@@ -285,6 +287,7 @@ def _tool_records(source, state):
                     model,
                     timestamp,
                     tool={"name": name, "category": category},
+                    fallback_day="event_ts" not in tool,
                 ),
                 "metrics": {
                     "tool_calls": 1,
@@ -763,6 +766,10 @@ class MCPQueryService:
             revision=revision,
             max_bytes=TRACE_PAGE_BYTES,
         )
+        dated_tools = (
+            grain == "tool" and filters["runtime"] in ("", "cursor")
+            and (filters["start"] is not None or filters["end"] is not None or "day" in group_by)
+        )
         return {
             "ok": True,
             "schema_version": "1.0",
@@ -772,6 +779,7 @@ class MCPQueryService:
             "group_by": list(group_by),
             "totals": totals,
             "coverage": coverage,
+            **({"caveat": UNDATED_TOOL_CAVEAT} if dated_tools else {}),
             "groups": page.pop("items"),
             "page": page,
         }

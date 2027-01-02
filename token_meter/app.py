@@ -6457,8 +6457,9 @@ def capability_inventory(waste=None):
                        "unused_eager_definition_tokens"):
             u[metric] += int(row.get(metric) or 0)
         last_used = row.get("last_used") or "Never"
-        if row.get("last_ts") and last_used != "Never" and (
-            u["last_used"] == "Never" or last_used > u["last_used"]
+        if last_used != "Never" and (
+            u["last_used"] == "Never" or row.get("last_ts")
+            and (u["last_used"] == "Date unknown" or last_used > u["last_used"])
         ):
             u["last_used"] = last_used
     provider_labels = {"codex": "Codex", "claude": "Claude", "cursor": "Cursor"}
@@ -9955,7 +9956,7 @@ def agent_usage_evidence(day_keys):
     with connection_manager as shared_opencode_conn:
         for index in sorted(chosen):
             summarize(index, shared_opencode_conn)
-    # Recent sessions are ordered by source mtime, which bounded summarizers copy.
+    # Fill the recent-session list by source mtime.
     remaining = sorted(
         (index for index in range(len(source_rows)) if index not in chosen),
         key=lambda index: -_source_order_mtime(source_rows[index]),
@@ -10003,9 +10004,7 @@ def agent_usage(window="7d", focus="changes"):
                 providers[provider.get("provider") or "unknown"] += float(provider.get("cost") or 0)
     provider_rank = sorted(providers.items(), key=lambda item: (-item[1], item[0]))[:5]
     model_rank = agent_usage_model_categories(internal_rows, day_keys)
-    tool_rank, tool_tokens, flagged_tokens = agent_usage_tool_categories(
-        internal_rows, day_keys,
-    )
+    tool_rank, tool_tokens, flagged_tokens, tool_caveat = agent_usage_tool_categories(internal_rows, day_keys)
 
     newest = selected[0] if selected else {}
     previous = selected[1] if len(selected) > 1 else {}
@@ -10029,11 +10028,12 @@ def agent_usage(window="7d", focus="changes"):
         "tools": ("tools", "spend", "change"),
         "changes": ("change", "spend", "tools"),
     }[focus]
-    if not selected:
+    has_evidence = bool(selected or focus == "tools" and tool_rank)
+    if focus == "tools" and tool_tokens is None:
+        answer, action, assessment = "Dated tool evidence unavailable.", "", "Tool dates unavailable"
+    elif not has_evidence:
         answer = f"Token Meter has no aggregate usage for {window}."
-        action = "Run {}, then ask again after Token Meter observes a local trace.".format(
-            supported_runtime_phrase()
-        )
+        action = f"Run {supported_runtime_phrase()}, then ask again after Token Meter observes a local trace."
         assessment = "No data"
     elif focus == "spend":
         answer = (f"Estimated spend among cost-covered logs is ${total_cost:.2f} across the selected {window} window"
@@ -10077,7 +10077,7 @@ def agent_usage(window="7d", focus="changes"):
         assessment = "No change baseline"
     approximate = any(bool(row.get("cost_approx")) for row in recent_sessions)
     result = {
-        "ok": bool(selected),
+        "ok": has_evidence,
         "answer": answer,
         "assessment": assessment,
         "evidence": [evidence_pool[key] for key in order],
@@ -10086,7 +10086,7 @@ def agent_usage(window="7d", focus="changes"):
                    + ("Cursor values are local context-and-visible-output proxies, not dashboard billing. "
                       if any(row.get("provider") == "cursor" for row in recent_sessions) else "")
                    + ("Spend is partial because one or more traces lack pricing evidence."
-                      if not cost_complete else "")),
+                      if not cost_complete else "") + f" {tool_caveat}".rstrip()),
         "coverage": {"cost_complete": cost_complete},
         "dashboard_url": agent_dashboard_url(panel="spend"),
         "as_of": agent_as_of(),

@@ -104,6 +104,25 @@ def cursor_message_content(row):
     return content if isinstance(content, list) else []
 
 
+def _transcript_event_ts(value):
+    """Only accept an actual timestamp on the JSONL message envelope."""
+    try:
+        if isinstance(value, str):
+            stamp = datetime.datetime.fromisoformat(value.replace("Z", "+00:00"))
+            ts = stamp.timestamp() if stamp.utcoffset() is not None else 0
+        elif not isinstance(value, bool) and isinstance(value, (int, float)):
+            ts = cursor_timestamp(value)
+        else:
+            return None
+        # Bound both UTC and local calendar conversion, including malformed numbers.
+        if ts > 0 and math.isfinite(ts):
+            datetime.datetime.fromtimestamp(ts).astimezone()
+            return ts
+    except (ValueError, OverflowError, OSError):
+        pass
+    return None
+
+
 def cursor_transcript_groups(rows, source):
     """Reconstruct coarse turns when Cursor SQLite enrichment is unavailable."""
     groups = []
@@ -125,7 +144,14 @@ def cursor_transcript_groups(rows, source):
             if current is None:
                 current = {"user_text": "", "model": source.get("model") or "unknown",
                            "bubbles": [], "completed": False}
-            current["bubbles"].append({"type": 2, "content": cursor_message_content(row)})
+            event_ts = _transcript_event_ts(row.get("timestamp"))
+            basis = ("recorded" if event_ts is not None else
+                     "activity_only" if source.get("activity_ts") or source.get("mtime") else "unknown")
+            # Keep tool dates separate from createdAt, which drives execution timing and pricing.
+            current["bubbles"].append({
+                "type": 2, "content": cursor_message_content(row),
+                "tool_date": {"event_ts": event_ts, "event_date_basis": basis},
+            })
             continue
         if row.get("type") == "turn_ended" and current:
             current["completed"] = row.get("status") in (None, "success", "completed")

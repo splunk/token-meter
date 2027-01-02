@@ -1265,6 +1265,7 @@ def global_tool_waste(session_rows, runtime_resolver=None, capability_host_resol
             for key in ("calls", "output_tokens", "flagged_tokens", "errors", "oversized_calls",
                         "repeat_calls", "nested_calls"):
                 row[key] += int(item.get(key) or 0)
+            row["undated_calls"] = row.get("undated_calls", 0) + int(item.get("undated_calls") or 0)
             row["host_provided"] = row["host_provided"] or bool(item.get("host_provided"))
             row["last_ts"] = max(row["last_ts"], int(item.get("last_ts") or 0))
             row["sessions"].add(session_id)
@@ -1309,6 +1310,9 @@ def global_tool_waste(session_rows, runtime_resolver=None, capability_host_resol
             host_row["native_activations"] += int(item.get("native_activations") or 0)
             host_row["last_ts"] = max(host_row["last_ts"], item_ts)
             host_row["sessions"].add(session_id)
+            for entry in (row, host_row):
+                entry["undated_activations"] = (entry.get("undated_activations", 0)
+                                               + int(item.get("undated_activations") or 0))
 
         session_used = {item.get("name") for item in evidence.get("tools") or []}
         for item in evidence.get("catalog") or []:
@@ -1345,6 +1349,11 @@ def global_tool_waste(session_rows, runtime_resolver=None, capability_host_resol
                 row["eager_definition_tokens"] += definition_tokens
                 if name not in session_used:
                     row["unused_eager_definition_tokens"] += definition_tokens
+
+    def day_label(ts, undated):
+        if ts:
+            return time.strftime("%Y-%m-%d", time.localtime(ts))
+        return "Date unknown" if undated else "Never"
 
     total_sessions = len(session_rows)
     tool_rows = []
@@ -1401,7 +1410,7 @@ def global_tool_waste(session_rows, runtime_resolver=None, capability_host_resol
             "projects": sorted(row["projects"]), "top_project": top_project,
             "project_share": project_share, "providers": sorted(row["providers"]),
             "last_ts": row["last_ts"],
-            "last_used": time.strftime("%Y-%m-%d", time.localtime(row["last_ts"])) if row["last_ts"] else "Never",
+            "last_used": day_label(row["last_ts"], row.get("undated_calls")),
             "recommendation": recommendation, "reason": reason,
             "mcp_server": row["namespace"] if row["kind"] == "mcp" and not row["host_provided"] else "",
             "diagnostic": diagnostic,
@@ -1451,20 +1460,17 @@ def global_tool_waste(session_rows, runtime_resolver=None, capability_host_resol
             priority=9,
         ))
 
-    def day_label(ts):
-        return time.strftime("%Y-%m-%d", time.localtime(ts)) if ts else "Never"
-
     skill_rows = [{
         "name": row["name"], "activations": row["activations"],
         "sessions_used": len(row["sessions"]), "projects": sorted(row["projects"]),
         "providers": sorted(row["providers"]), "last_ts": row["last_ts"],
-        "last_used": day_label(row["last_ts"]),
+        "last_used": day_label(row["last_ts"], row["undated_activations"]),
         "hosts": {
             host: {
                 "activations": value["activations"],
                 "native_activations": value["native_activations"],
                 "sessions_used": len(value["sessions"]),
-                "last_used": day_label(value["last_ts"]),
+                "last_used": day_label(value["last_ts"], value["undated_activations"]),
             }
             for host, value in sorted(row["hosts"].items())
         },

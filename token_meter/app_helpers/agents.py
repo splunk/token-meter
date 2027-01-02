@@ -7,6 +7,7 @@ import shlex
 import time
 
 from token_meter.app_helpers.common import AGENT_CURRENT_MAX_AGE_S, compact_text, fold_child_source, parse_iso
+from token_meter.domain.tools import UNDATED_TOOL_CAVEAT
 
 
 def agent_access_command_display(command):
@@ -117,12 +118,14 @@ def agent_usage_tool_categories(session_rows, day_keys, limit=5):
     categories = {}
     total_tokens = 0
     flagged_tokens = 0
+    has_undated = has_dated = False
     for session in session_rows or []:
         evidence = session.get("_tool_evidence") or {}
-        total_tokens += sum(
-            int(value or 0) for day, value in (evidence.get("day_tokens") or {}).items()
-            if day in day_keys
-        )
+        has_undated |= bool(evidence.get("undated_calls"))
+        for day, value in (evidence.get("day_tokens") or {}).items():
+            if day in day_keys:
+                total_tokens += int(value or 0)
+                has_dated = True
         flagged_tokens += sum(
             int(value or 0) for day, value in (evidence.get("day_flagged") or {}).items()
             if day in day_keys
@@ -154,4 +157,5 @@ def agent_usage_tool_categories(session_rows, day_keys, limit=5):
         (row for row in categories.values() if row["calls"] or row["returned_tokens"]),
         key=lambda row: (-row["returned_tokens"], -row["calls"], row["name"]),
     )[:limit]
-    return ranked, total_tokens, flagged_tokens
+    return (ranked, None if has_undated and not has_dated else total_tokens, flagged_tokens,
+            UNDATED_TOOL_CAVEAT if has_undated else "")

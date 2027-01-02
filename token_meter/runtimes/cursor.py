@@ -1140,6 +1140,7 @@ class CursorRuntimeAdapter:
                         arguments = block.get("input") or {}
                         tool = {
                             **ident, "id": block.get("id"), "call_id": block.get("id"),
+                            **({} if enriched else bubble.get("tool_date", {})),
                             "args_chars": len(str(arguments or "")),
                             "args_fingerprint": argument_fingerprint(arguments),
                             "output_chars": 0, "output_tokens": 0,
@@ -1536,11 +1537,10 @@ class CursorRuntimeAdapter:
                                        float(execution.get("ts") or 0))
                      for execution in executions for tool in execution.get("tools") or []] if work_on else (),
         )
-        calls = []
-        for execution in executions:
-            for tool in execution.get("tools") or []:
-                calls.append({**tool, "ts": execution.get("ts") or 0})
-        row["_tool_evidence"] = summarize_tool_evidence(calls)
+        row["_tool_evidence"] = summarize_tool_evidence(
+            {**tool, "ts": execution.get("ts")}
+            for execution in executions for tool in execution.get("tools") or ()
+        )
         row["context"] = state.get("context") or {}
         row["_context_samples"] = [
             int(execution.get("context_tokens") or
