@@ -1138,9 +1138,9 @@ class CursorRuntimeAdapter:
                     elif block.get("type") == "tool_use":
                         ident = cursor_tool_identity(block.get("name"))
                         arguments = block.get("input") or {}
+                        tool_date = {} if enriched else bubble.get("tool_date", {})
                         tool = {
-                            **ident, "id": block.get("id"), "call_id": block.get("id"),
-                            **({} if enriched else bubble.get("tool_date", {})),
+                            **ident, **tool_date, "id": block.get("id"), "call_id": block.get("id"),
                             "args_chars": len(str(arguments or "")),
                             "args_fingerprint": argument_fingerprint(arguments),
                             "output_chars": 0, "output_tokens": 0,
@@ -1148,11 +1148,12 @@ class CursorRuntimeAdapter:
                             "skills": skill_names_from_value(arguments, block.get("name")),
                         }
                         tools.append(tool)
-                        trace.append(trace_event(ts, "tool_call", ident["display"], ident["namespace"],
-                                                 idx, tool=ident["name"], severity="tool", model=model,
-                                                 args_chars=tool["args_chars"], tool_kind="tool",
-                                                 native_type="message",
-                                                 native_subtype="tool_call"))
+                        trace.append(trace_event(
+                            ts, "tool_call", ident["display"], ident["namespace"], idx,
+                            tool=ident["name"], severity="tool", model=model,
+                            args_chars=tool["args_chars"], tool_kind="tool",
+                            native_type="message", native_subtype="tool_call", **tool_date,
+                        ))
     
             if timing.get("retries"):
                 trace.append(trace_event(

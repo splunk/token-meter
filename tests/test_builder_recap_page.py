@@ -277,9 +277,9 @@ console.log(JSON.stringify({{texts:textOps.map(op=>op[1]),logos:canvas.ctx.ops.f
             "Covered equivalent spend $2.18K, an estimate.", rendered["aria"],
         )
         self.assertIn("AI sessions unavailable.", rendered["missingAria"])
-        self.assertIn("UNDATED TOOL CALLS EXCLUDED", rendered["missingTexts"])
-        self.assertIn("Calls without a recorded date are excluded", rendered["missingAria"])
-        self.assertNotIn("UNDATED TOOL CALLS EXCLUDED", rendered["texts"])
+        self.assertIn("UNDATED CALLS IN SCANNED HISTORY EXCLUDED", rendered["missingTexts"])
+        self.assertIn("calls in scanned history without a recorded date", rendered["missingAria"])
+        self.assertNotIn("UNDATED CALLS IN SCANNED HISTORY EXCLUDED", rendered["texts"])
         self.assertIn(
             "Covered equivalent spend unavailable.", rendered["missingAria"],
         )

@@ -4,9 +4,11 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 import meter
+from token_meter.app_helpers import agents as agent_helpers
 from token_meter.contracts import DiscoveryContext
 from token_meter.domain.aggregates import global_tool_waste
 from token_meter.domain.builder_recap import build_builder_recap
@@ -17,6 +19,12 @@ from token_meter.runtimes.cursor import CursorRuntimeAdapter
 JAN = "2026-01-15T12:00:00Z"
 JAN_TS = datetime.datetime.fromisoformat(JAN.replace("Z", "+00:00")).timestamp()
 LOCAL_DAY = datetime.date.fromtimestamp(JAN_TS).isoformat()
+
+
+class JanuaryDate(datetime.date):
+    @classmethod
+    def today(cls):
+        return cls.fromisoformat(LOCAL_DAY)
 
 
 class CursorToolDatesTests(unittest.TestCase):
@@ -100,7 +108,7 @@ class CursorToolDatesTests(unittest.TestCase):
                                  (1, True, "Date unknown"))
                 self.assertEqual(
                     [tool["event_date_basis"] for tool in state["executions"][0]["tools"]],
-                    ["recorded", "activity_only", "activity_only"],
+                    ["recorded", "session_activity", "session_activity"],
                 )
 
                 self.assert_reports(source, row, state, recorded=True)
@@ -114,10 +122,12 @@ class CursorToolDatesTests(unittest.TestCase):
 
     def test_only_valid_assistant_envelope_timestamps_supply_tool_dates(self):
         cases = [
-            (JAN_TS, JAN_TS), (int(JAN_TS * 1000), JAN_TS),
+            (JAN_TS + 0.125, JAN_TS + 0.125), (int(JAN_TS * 1000), JAN_TS),
+            (JAN_TS + 2 * 86400, JAN_TS + 2 * 86400),  # Later than the session's activity.
             ("2026-01-15T13:00:00+01:00", JAN_TS), ("2026-01-15", None),
             ("2026-01-15T12:00:00", None), (True, None), (0, None),
-            (10 ** 60, None), (float("inf"), None),
+            (0.25, None), ("1970-01-01T00:00:00.500Z", None), (12345, None),
+            ("2099-01-01T00:00:00Z", None), (10 ** 60, None), (float("inf"), None),
         ]
         rows = [
             {"role": "assistant", "timestamp": raw, "message": {"content": [{
@@ -136,35 +146,63 @@ class CursorToolDatesTests(unittest.TestCase):
         tools = next((stat for stat in recap["supporting"] if stat["id"] == "tool_calls"), None)
         self.assertEqual(tools["current"] if tools else None, 1 if recorded else None)
         self.assertEqual(recap["coverage"]["tools"]["undated_calls"], 2 if recorded else 3)
-        self.assertIn("without a recorded date", recap["coverage"]["tools"]["caveat"])
+        self.assertIn("scanned history", recap["coverage"]["tools"]["caveat"])
+        self.assertEqual(recap["coverage"]["tools"]["undated_scope"], "scanned_history")
         self.assertEqual(
             any(day["recorded_session"] for day in recap["activity_days"]),
             source["activity_ts"] == JAN_TS,
         )
         feb = build_builder_recap([row], None, 30, today=datetime.date(2026, 2, 28))
         self.assertFalse(feb["coverage"]["tools"]["available"])
+        self.assertEqual(feb["coverage"]["tools"]["undated_calls"], 2 if recorded else 3)
+        self.assertIn("scanned history", feb["coverage"]["tools"]["caveat"])
 
-        stats_rows = session_stat_rows(source, state)
+        stats_rows = json.loads(json.dumps(session_stat_rows(source, state)))
         service = MCPQueryService(
             sources=lambda: [source], summary=lambda _source: row, state=lambda _source: state,
             stat_rows=lambda _source: stats_rows, revision=lambda _source: "revision",
-            find_session=None, project_key=None, runtime_descriptors=None,
+            find_session=lambda _session_id, sources: sources[0],
+            project_key=None, runtime_descriptors=None, now=lambda: JAN_TS + 90 * 86400,
+            activity_bound=lambda _source: source["activity_ts"],
         )
+        trace = service.trace(source["id"], sections=["executions", "events"])
+        self.assertEqual(trace["executions"][0]["timestamp"], source["activity_ts"])
+        native = service.trace(source["id"], view="native_structure", event_types=["tool_call"])
+        for calls in ([event for event in trace["events"] if event["type"] == "tool_call"],
+                      native["records"]):
+            self.assertEqual(
+                [(call["timestamp"], call["event_date_basis"]) for call in calls],
+                [(JAN_TS, "recorded") if recorded else (None, "session_activity"),
+                 (None, "session_activity"), (None, "session_activity")],
+            )
         lifetime = service.stats(metrics=["tool_calls"], group_by=["day"])
         self.assertEqual(lifetime["totals"]["tool_calls"], 3)
+        self.assertNotIn("tool_date_coverage", lifetime)
+        self.assertNotIn("caveat", lifetime)
         self.assertEqual(
             {group["dimensions"]["day"]: group["metrics"]["tool_calls"]
              for group in lifetime["groups"]},
             {"2026-01-15": 1, None: 2} if recorded else {None: 3},
         )
         dated = service.stats(metrics=["tool_calls"], start="2026-01-01T00:00:00Z",
-                              end="2026-01-31T23:59:59Z")
+                              end="2026-01-31T23:59:59Z", runtime="cursor",
+                              client=source["client"], session_id=source["id"],
+                              model=state["executions"][0]["model"], state="historical")
         self.assertEqual(dated["totals"]["tool_calls"], 1 if recorded else None)
         self.assertIn("without a recorded date", dated["caveat"])
-        feb_stats = service.stats(metrics=["tool_calls"], start="2026-02-01T00:00:00Z")
-        self.assertIsNone(feb_stats["totals"]["tool_calls"])
+        self.assertEqual(dated["tool_date_coverage"]["excluded_undated_calls"], 2 if recorded else 3)
+        later = "2026-04-01T00:00:00Z"
+        later_stats = service.stats(metrics=["tool_calls"], start=later)
+        self.assertIsNone(later_stats["totals"]["tool_calls"])
+        self.assertEqual(later_stats["tool_date_coverage"], dated["tool_date_coverage"])
+        for excluded in ({"model": "unmatched-model"}, {"session_id": "unmatched-session"},
+                         {"runtime": "codex"}, {"client": "codex"}, {"state": "current"}):
+            unrelated = service.stats(metrics=["tool_calls"], start=later, **excluded)
+            self.assertNotIn("tool_date_coverage", unrelated, excluded)
+            self.assertNotIn("caveat", unrelated, excluded)
 
-        with mock.patch.object(meter, "agent_usage_day_keys", return_value={LOCAL_DAY}), \
+        calendar = SimpleNamespace(date=JanuaryDate, timedelta=datetime.timedelta)
+        with mock.patch.object(agent_helpers, "datetime", calendar), \
                 mock.patch.object(meter, "agent_usage_evidence", return_value=(
                     meter.daily_summaries([row], limit=None), [row], [],
                 )):

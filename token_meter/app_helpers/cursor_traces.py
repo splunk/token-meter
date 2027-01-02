@@ -104,7 +104,7 @@ def cursor_message_content(row):
     return content if isinstance(content, list) else []
 
 
-def _transcript_event_ts(value):
+def _transcript_event_ts(value, latest):
     """Only accept an actual timestamp on the JSONL message envelope."""
     try:
         if isinstance(value, str):
@@ -114,9 +114,9 @@ def _transcript_event_ts(value):
             ts = cursor_timestamp(value)
         else:
             return None
-        # Bound both UTC and local calendar conversion, including malformed numbers.
-        if ts > 0 and math.isfinite(ts):
-            datetime.datetime.fromtimestamp(ts).astimezone()
+        # 2023-01-01 UTC predates public Cursor releases. The upper bound allows
+        # clock skew; neither bound depends on resumable session metadata or mtime.
+        if 1_672_531_200 <= ts <= latest:
             return ts
     except (ValueError, OverflowError, OSError):
         pass
@@ -127,6 +127,7 @@ def cursor_transcript_groups(rows, source):
     """Reconstruct coarse turns when Cursor SQLite enrichment is unavailable."""
     groups = []
     current = None
+    latest = datetime.datetime.now(datetime.timezone.utc).timestamp() + 86400
     for row in rows or []:
         role = row.get("role") if isinstance(row, dict) else None
         if role == "user":
@@ -144,9 +145,9 @@ def cursor_transcript_groups(rows, source):
             if current is None:
                 current = {"user_text": "", "model": source.get("model") or "unknown",
                            "bubbles": [], "completed": False}
-            event_ts = _transcript_event_ts(row.get("timestamp"))
+            event_ts = _transcript_event_ts(row.get("timestamp"), latest)
             basis = ("recorded" if event_ts is not None else
-                     "activity_only" if source.get("activity_ts") or source.get("mtime") else "unknown")
+                     "session_activity" if source.get("activity_ts") or source.get("mtime") else "unknown")
             # Keep tool dates separate from createdAt, which drives execution timing and pricing.
             current["bubbles"].append({
                 "type": 2, "content": cursor_message_content(row),

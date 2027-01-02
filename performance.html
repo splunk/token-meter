@@ -409,7 +409,7 @@ function drawBuilderRecap(canvas,payload,options){
  ctx.fillStyle=light;setTracking(ctx,'1.2px');ctx.font='900 24px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif';ctx.fillText('BUILD YOURS →',72,1282);
  ctx.fillStyle=sky;setTracking(ctx,'.6px');ctx.font='800 16px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif';ctx.fillText('github.com/splunk/token-meter',72,1316);setTracking(ctx,'0px');
  const undatedTools=payload?.coverage?.tools?.undated_calls>0;
- if(undatedTools){ctx.fillStyle=light;ctx.textAlign='right';ctx.fillText('UNDATED TOOL CALLS EXCLUDED',976,1316);ctx.textAlign='left';}
+ if(undatedTools){ctx.fillStyle=light;ctx.textAlign='right';ctx.fillText('UNDATED CALLS IN SCANNED HISTORY EXCLUDED',976,1316);ctx.textAlign='left';}
  const agentNames=options.includeUsage===false?[]:agentRows.map(row=>String(row.label||'')).filter(Boolean),modelNames=options.includeUsage===false?[]:modelRows.map(row=>`${row.runtime||'Unknown runtime'} ${row.label||''}`.trim()).filter(Boolean);
  const sessions=features.find(stat=>stat.id==='sessions'),sessionsSummary=sessions&&sessions.available===true?`AI sessions ${formatStat(sessions)}.`:'AI sessions unavailable.';
  const spendSummary=spend&&spend.available===true?`Covered equivalent spend ${formatSpend(spend)}, an estimate.`:'Covered equivalent spend unavailable.';
@@ -417,7 +417,7 @@ function drawBuilderRecap(canvas,payload,options){
  const headlineSummary=headline?`Headline ${headline.title}: ${headline.value} ${headline.detail}. `:'';
  const identitySummary=name?`Name ${name}. `:'',summary=`${range}-day Builder Field Sheet. ${identitySummary}${headlineSummary}${currentSummary} ${commitSummary} ${active} active days. ${rhythmSummary} ${sessionsSummary} ${spendSummary}`;
  const usageSummary=options.includeUsage===false?'Usage charts excluded.':!hasUsage?'Usage charts unavailable.':`Agent usage: ${agentNames.join(', ')||'unavailable'}. Models: ${modelNames.join(', ')||'unavailable'}; runtime-scoped model usage.`;
- canvas.setAttribute('aria-label',`${summary} ${usageSummary}${undatedTools?' Calls without a recorded date are excluded from dated totals.':''}`);
+ canvas.setAttribute('aria-label',`${summary} ${usageSummary}${undatedTools?' Tool calls in scanned history without a recorded date are excluded from dated totals.':''}`);
  return {summary,layout};
 }
 function drawPlaceholder(canvas,label){

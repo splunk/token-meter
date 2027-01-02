@@ -6,8 +6,6 @@ import re
 import statistics
 import time
 
-from token_meter.domain.tools import UNDATED_TOOL_CAVEAT
-
 
 VALID_RECAP_RANGES = (7, 30, 90)
 _MAX_RECAP_CHANGED_LINES = (1 << 53) - 1
@@ -708,7 +706,11 @@ def build_builder_recap(session_rows, git_days, range_days, *, today=None,
                       "eligible": sum(1 for value in current["tools"].values() if value > 0),
                       "total": current["tool_total"], "basis": "dated safe tool evidence",
                       "undated_calls": current["undated_calls"],
-                      **({"caveat": UNDATED_TOOL_CAVEAT} if current["undated_calls"] else {})},
+                      **({
+                          "undated_scope": "scanned_history",
+                          "caveat": ("Calls without a recorded date were found in scanned history "
+                                     "and excluded from dated totals."),
+                      } if current["undated_calls"] else {})},
             "git": {"projection_available": git_days is not None,
                     "available": current_git_measured,
                     "eligible": len(current_git["measured"]) if current_git else 0, "total": range_days,

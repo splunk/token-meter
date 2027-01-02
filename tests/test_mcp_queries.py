@@ -336,6 +336,23 @@ class MCPTraceProjectionTests(unittest.TestCase):
         self.assertEqual(missing["events"], [])
         self.assertEqual(len(selected["events"]), 1)
 
+    def test_trace_projections_allowlist_tool_date_basis_without_replacing_other_timing(self):
+        from token_meter.mcp.projections import native_structure_projection, standardized_trace_projection
+
+        source, state = synthetic_source_and_state()
+        legacy = state["trace"][0]
+        state["trace"] = [
+            legacy,
+            {**legacy, "event_date_basis": "SENTINEL-PRIVATE", "event_ts": legacy["ts"] + 1},
+            {**legacy, "event_date_basis": "recorded"},
+            {**legacy, "kind": "message", "event_date_basis": "session_activity"},
+        ]
+        standard = standardized_trace_projection(source, state, sections=("events",))
+        for rows in (standard["events"], native_structure_projection(source, state)):
+            self.assertEqual([row["timestamp"] for row in rows], [legacy["ts"], None, None, legacy["ts"]])
+            self.assertEqual([row.get("event_date_basis") for row in rows], [None, "unknown", "unknown", None])
+            self.assertNotIn("SENTINEL-PRIVATE", json.dumps(rows))
+
 
     def test_estimated_runtimes_omit_unavailable_tokens(self):
         from token_meter.mcp.projections import standardized_trace_projection
@@ -611,6 +628,8 @@ class MCPQueryServiceTests(unittest.TestCase):
 
         self.assertEqual(result["totals"]["tool_calls"], 1)
         self.assertEqual(result["totals"]["tool_result_tokens"], 400)
+        self.assertNotIn("tool_date_coverage", result)
+        self.assertNotIn("caveat", result)
         self.assertEqual(result["groups"][0]["dimensions"], {
             "tool_category": "shell", "tool_name": "exec_command",
         })
