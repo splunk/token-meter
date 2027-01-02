@@ -376,6 +376,11 @@ class DeletionPlan:
         return cls(DeletionDisposition.DENY, reason, ())
 
 
+# Cursor is now Grok Build. This is display text only: the runtime id "cursor" and the stored
+# runtime name "Cursor" are keys in settings, saved filters, and MCP results, so they stay.
+CURSOR_DISPLAY_LABEL = "Grok Build (Cursor)"
+
+
 @dataclass(frozen=True)
 class RuntimeDescriptor:
     runtime_id: str

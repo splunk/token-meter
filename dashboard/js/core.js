@@ -162,13 +162,15 @@ const runtimeMarkSvg=session=>{
  return `<svg class=runtimeMark viewBox="0 0 100 100" aria-hidden=true focusable=false>${mark}</svg>`;
 };
 const runtimeBadgeContent=(session,label)=>`${runtimeMarkSvg(session)}<span>${esc(label)}</span>`;
-const runtimeLabel=session=>session?.runtime||session?.label||runtimeMeta(session).label;
+// The stored runtime name stays "Cursor" because it is a key; only what people read changes.
+const runtimeName=value=>String(value??'').split(' + ').map(name=>name==='Cursor'?'Grok Build (Cursor)':name).join(' + ');
+const runtimeLabel=session=>runtimeName(session?.runtime||session?.label||runtimeMeta(session).label);
 const PROVIDER_COLOR_IDS=new Set(['claude','codex','cursor','opencode','kiro','grok']);
 const providerColor=id=>PROVIDER_COLOR_IDS.has(id)?`var(--provider-${id})`:'var(--provider-other)';
 const runtimeHarness=session=>providerColor(runtimeId(session));
 const appBadgeClass=session=>PROVIDER_COLOR_IDS.has(runtimeId(session))?runtimeId(session):'neutral';
 const appFilterGroup=session=>runtimeId(session);
-const appFilterLabel=session=>runtimeMeta(session).label||session?.label||session?.runtime||'Unknown app';
+const appFilterLabel=session=>runtimeMeta(session).label||runtimeName(session?.label||session?.runtime)||'Unknown app';
 const countWord=(n,one,many=one+'s')=>Number(n)===1?one:many;
 const speedFmt=n=>{n=Number(n)||0;if(n<=0)return'--';if(n>=100)return n.toFixed(0);if(n>=10)return n.toFixed(1);return n.toFixed(2);};
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -321,7 +323,7 @@ function dt12(v){
  });
 }
 function costTipHtml(s,tok){
- if(!metricAvailable(s,'cost'))return `<div class=h>Cost unavailable</div><div class=note>${s.provider==='cursor'?'No supported public rate or input-context evidence was found for this Cursor trace.':'This trace does not expose enough pricing evidence.'}</div>`;
+ if(!metricAvailable(s,'cost'))return `<div class=h>Cost unavailable</div><div class=note>${s.provider==='cursor'?'No supported public rate or input-context evidence was found for this Grok Build (Cursor) trace.':'This trace does not expose enough pricing evidence.'}</div>`;
  const cost=s.cost||{};
  const rate=(usd,tokens)=>tokens?money((usd||0)*1e6/tokens):'$0.00';
  const row=(name,tokens,usd)=>tokens||usd?`<div class=r><span class=name>${name}</span><span class=formula>${f(tokens)} x ${rate(usd,tokens)} / 1M</span><span class=amt>${money(usd)}</span></div>`:'';
@@ -337,7 +339,7 @@ function costTipHtml(s,tok){
   row('Output',tok.output||0,cost.output||0),
   requestRow('Web searches',cost.server_tools||0),
  ]).join('');
- const note=s.source?.pricing_note||(cursor?'Local Cursor estimate; cache and hidden model work are excluded.':`${s.cost_approx?'Estimated with public API rates. ':''}Cached input is priced separately from uncached input.`);
+ const note=s.source?.pricing_note||(cursor?'Local Grok Build (Cursor) estimate; cache and hidden model work are excluded.':`${s.cost_approx?'Estimated with public API rates. ':''}Cached input is priced separately from uncached input.`);
  return `<div class=h>${cursor?'Local cost estimate':'Cost calculation'}</div>${rows}<div class=total><span>Total</span><span>${money(s.total_cost||0)}${s.cost_approx?' est':''}</span></div><div class=note>${esc(note)}</div>`;
 }
 let LATEST=null, CURRENT=null, pinned=null, sessionRequest=0, selectedPollId='', RUNTIME_CATALOG={};

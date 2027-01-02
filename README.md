@@ -10,7 +10,7 @@
 
 Token Meter is an open-source, local-first usage and cost insights dashboard for AI
 coding agents. It shows token usage, estimated cost, context pressure, time, and
-tool activity for **Claude, Codex, Cursor, OpenCode, Kiro, Pi, Antigravity, Grok, and Freehand** in one place.
+tool activity for **Claude, Codex, Grok Build (Cursor), OpenCode, Kiro, Pi, Antigravity, Grok, and Freehand** in one place.
 
 - **Local only.** Python standard library; no telemetry; no provider API keys required. The dashboard and API run on loopback.
 - **Honest numbers.** Estimates are labelled; missing evidence stays unavailable, never zero.
@@ -73,9 +73,9 @@ troubleshooting are in the [User guide](specs/USER_GUIDE.md).
 | Linux | Supported | AppIndicator tray |
 | Windows | Beta | Notification area |
 
-Runtimes: Claude Code and Desktop (Agent/Cowork), Codex CLI and desktop, Cursor
-Agent/Composer, OpenCode (current `session_v2` and legacy storage), Kiro, Pi,
-Antigravity, Grok, and Freehand. Only sessions stored locally are visible, and agent databases
+Runtimes: Claude Code and Desktop (Agent/Cowork), Codex CLI and desktop, Grok Build
+(formerly Cursor) Agent/Composer, OpenCode (current `session_v2` and legacy storage), Kiro, Pi,
+Antigravity, Grok (the `grok` terminal app), and Freehand. Only sessions stored locally are visible, and agent databases
 are opened read-only.
 
 ## A glance now, a deep dive later

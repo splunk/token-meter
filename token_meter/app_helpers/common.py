@@ -19,7 +19,7 @@ import time
 from http.server import ThreadingHTTPServer
 
 from token_meter import dashboard_page
-from token_meter.contracts import EvidenceBasis, ModelRef, PriceQuery, PriceQuote
+from token_meter.contracts import CURSOR_DISPLAY_LABEL, EvidenceBasis, ModelRef, PriceQuery, PriceQuote
 from token_meter.domain.usage import make_usage_provenance as _domain_make_usage_provenance, metric_available as _domain_metric_available, usage_io_token_counts as _domain_usage_io_token_counts, usage_provenance as _domain_usage_provenance, usage_token_total_counts as _domain_usage_token_total_counts
 from token_meter.domain.aggregates import add_model_daily as _domain_add_model_daily, add_model_summary as _domain_add_model_summary, current_session_summaries as _domain_current_session_summaries, daily_summaries as _domain_daily_summaries, metric_coverage as _domain_metric_coverage, monthly_summaries as _domain_monthly_summaries, spend_log_summaries as _domain_spend_log_summaries, spend_projection as _domain_spend_projection
 from token_meter.domain.compare import trace_key as _compare_trace_key
@@ -617,7 +617,7 @@ def _matched_discount(rules, raw):
 def _discount_scope(op):
     price_list = str(op.get("price_list") or "").strip().lower()
     if price_list not in _discounts.PRICE_LISTS:
-        raise ValueError("Choose Anthropic, OpenAI, Cursor, Kiro, or OpenCode.")
+        raise ValueError("Choose Anthropic, OpenAI, Grok Build (Cursor), Kiro, or OpenCode.")
     channel = op.get("channel")
     channel = _discounts.ANY_CHANNEL if channel is None else str(channel).strip().lower()
     if channel not in _discounts.RULE_CHANNELS:
@@ -2124,10 +2124,12 @@ def parse_cursor_quota(payload, now=None):
     return cursor_quotas.parse_quota(payload, now=now)
 
 
+QUOTA_LABELS = {"claude": "Claude", "codex": "Codex", "cursor": CURSOR_DISPLAY_LABEL}
+
+
 def _quota_loading_row(provider):
-    labels = {"claude": "Claude", "codex": "Codex", "cursor": "Cursor"}
     return quota_provider(
-        provider, labels[provider], "loading", "Provider account", error="Loading provider quotas.",
+        provider, QUOTA_LABELS[provider], "loading", "Provider account", error="Loading provider quotas.",
     )
 
 

@@ -340,15 +340,15 @@ def cursor_model_call_count(bubbles):
 def cursor_pricing_note(model, variant, supported):
     basis = "one context snapshot per execution plus trace-visible model text"
     if not supported:
-        return f"Local Cursor token estimate ({basis}); no configured public rate for {model}."
+        return f"Local Grok Build (Cursor) token estimate ({basis}); no configured public rate for {model}."
     rate = "selected-model public API rates"
     if variant == "max":
-        rate += " plus Cursor's 20% Max Mode markup"
+        rate += " plus Grok Build's 20% Max Mode markup"
     elif variant == "max-fast":
-        rate = "selected-model public fast-mode API rates plus Cursor's 20% Max Mode markup"
+        rate = "selected-model public fast-mode API rates plus Grok Build's 20% Max Mode markup"
     for cursor_model_id in CURSOR_VARIANT_MODEL_IDS:
         if _catalog_model_alias_matches(model, "cursor", cursor_model_id):
             rate = (f"{cursor_model_id.replace('-', ' ').title()} "
                     f"{variant.replace('-', ' ').title()} public rates")
             break
-    return f"Local Cursor estimate ({basis}), priced with {rate}; cache and hidden model work are excluded."
+    return f"Local Grok Build (Cursor) estimate ({basis}), priced with {rate}; cache and hidden model work are excluded."

@@ -593,7 +593,7 @@ the single lookup; runtimes without an identity color use
 |---|---|---|
 | Claude | `--provider-claude` | `#e3825c` rust (Claude terracotta, lightened to stay readable on dark panels) |
 | Codex | `--provider-codex` | `#6f9cff` blue |
-| Cursor | `--provider-cursor` | `#3cc6c0` teal |
+| Grok Build (Cursor) | `--provider-cursor` | `#3cc6c0` teal |
 | OpenCode | `--provider-opencode` | `#ff8fb8` pink |
 | Kiro | `--provider-kiro` | `#e3cc5c` gold |
 | Grok | `--provider-grok` | `#c084fc` violet |

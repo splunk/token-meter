@@ -123,6 +123,7 @@ from token_meter.app_helpers.codex_traces import (
 )
 from token_meter.domain.usage import latest_model
 from token_meter.app_helpers.common import (
+    QUOTA_LABELS,
     AGENT_ACCESS_CLIENTS,
     AGENT_ACCESS_SERVER,
     AGENT_CHECK_FOCUS,
@@ -511,6 +512,7 @@ from token_meter.app_helpers.pricing_values import (
 from token_meter.app_helpers.settings_values import _update_message
 from token_meter.compat import envelope_to_legacy_source, legacy_source_to_envelope
 from token_meter.contracts import (
+    CURSOR_DISPLAY_LABEL,
     AdapterFailure,
     DetailLevel,
     DiscoveryContext,
@@ -1177,7 +1179,7 @@ def model_pricing_settings(path=None):
     path = path or TOKEN_METER_SETTINGS
     histories = _load_model_price_histories(path)
     rows = []
-    labels = {"claude": "Claude", "codex": "Codex / OpenAI", "cursor": "Cursor",
+    labels = {"claude": "Claude", "codex": "Codex / OpenAI", "cursor": CURSOR_DISPLAY_LABEL,
                "opencode": "OpenCode", "google": "Google Gemini", "grok": "Grok / xAI"}
     for provider in MODEL_PRICE_PROVIDERS:
         builtins = builtin_model_price_tables()[provider]
@@ -1521,7 +1523,7 @@ def resolve_cost_discount(price_list, channel, at=None, path=None):
     price_list = str(price_list or "").strip().lower()
     channel = str(channel or "").strip().lower() or "unknown"
     if price_list not in _discounts.PRICE_LISTS:
-        return {"ok": False, "error": "Choose Anthropic, OpenAI, Cursor, Kiro, or OpenCode."}
+        return {"ok": False, "error": "Choose Anthropic, OpenAI, Grok Build (Cursor), Kiro, or OpenCode."}
     if channel not in _discounts.RULE_CHANNELS + _discounts.REQUEST_CHANNELS:
         return {"ok": False, "error": "Choose a supported billing channel."}
     if isinstance(at, str) and re.fullmatch(r"\d{1,12}(?:\.\d{1,6})?", at.strip()):
@@ -4226,7 +4228,7 @@ def source_from_path(path):
         )
         activity_mtime = max(safe_mtime(path), metadata_mtime)
         return {
-            "provider": "cursor", "client": "cursor", "label": "Cursor",
+            "provider": "cursor", "client": "cursor", "label": CURSOR_DISPLAY_LABEL,
             "runtime": "Cursor", "id": sid, "session": os.path.basename(path),
             "path": path,
             "project": home_shorten(metadata.get("project") or decode_cursor_project(project_dir)),
@@ -9836,7 +9838,7 @@ def agent_check(focus="continue", execution=None, session_id=None, caller=None):
         },
         "evidence": evidence,
         "recommended_action": compact_text(action, 220),
-        "caveat": ("Cursor input is a local one-context-snapshot-per-execution proxy; output uses trace-visible model text. Cost applies the persisted model variant's public rate. Cache, hidden reasoning, repeated internal model-call input, and authoritative dashboard billing are excluded."
+        "caveat": ("Grok Build (Cursor) input is a local one-context-snapshot-per-execution proxy; output uses trace-visible model text. Cost applies the persisted model variant's public rate. Cache, hidden reasoning, repeated internal model-call input, and authoritative dashboard billing are excluded."
                    if cursor_estimate else
                    "Costs are estimates based on public API rates." if state.get("cost_approx") else
                    "Tool-result volume is trace-observed and may not include content the client did not log."),
@@ -10093,7 +10095,7 @@ def agent_usage(window="7d", focus="changes"):
         "evidence": [evidence_pool[key] for key in order],
         "recommended_action": action,
         "caveat": ("History is aggregate-only; run titles, project names, session ids, and paths are omitted. "
-                   + ("Cursor values are local context-and-visible-output proxies, not dashboard billing. "
+                   + ("Grok Build (Cursor) values are local context-and-visible-output proxies, not dashboard billing. "
                       if any(row.get("provider") == "cursor" for row in recent_sessions) else "")
                    + ("Spend is partial because one or more traces lack pricing evidence."
                       if not cost_complete else "")),
@@ -10544,8 +10546,7 @@ def _quota_failure_row(provider, error, now):
         previous["error"] = compact_text(safe_error, 180)
         previous["attempted_at"] = now
         return previous
-    labels = {"claude": "Claude", "codex": "Codex", "cursor": "Cursor"}
-    row = quota_provider(provider, labels[provider], "error", "Provider account", error=safe_error)
+    row = quota_provider(provider, QUOTA_LABELS[provider], "error", "Provider account", error=safe_error)
     row["fetched_at"] = now
     row["attempted_at"] = now
     return row
@@ -10590,7 +10591,7 @@ def quota_registry():
                     lambda now=None: load_codex_quota(now=now),
                 ),
                 CallableQuotaAdapter(
-                    "cursor", "cursor", "Cursor",
+                    "cursor", "cursor", CURSOR_DISPLAY_LABEL,
                     lambda now=None: load_cursor_quota(now=now),
                 ),
             ))

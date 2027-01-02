@@ -22,6 +22,7 @@ from token_meter.domain.hourly import counter_snapshot, record_hour
 from token_meter.domain.usage import latest_model
 
 from token_meter.contracts import (
+    CURSOR_DISPLAY_LABEL,
     DeletionDisposition,
     DeletionPlan,
     DetailLevel,
@@ -283,7 +284,7 @@ class CursorRuntimeAdapter:
 
     descriptor = RuntimeDescriptor(
         "cursor",
-        "Cursor",
+        CURSOR_DISPLAY_LABEL,
         frozenset(("sessions", "models", "tools", "quota")),
         "runtime.cursor",
         "runtime-cursor",
@@ -575,7 +576,7 @@ class CursorRuntimeAdapter:
         return tuple({
             "provider": "cursor",
             "client": "cursor",
-            "label": "Cursor",
+            "label": CURSOR_DISPLAY_LABEL,
             "runtime": "Cursor",
             "id": record["id"],
             "session": os.path.basename(record["path"]),

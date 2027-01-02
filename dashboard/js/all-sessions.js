@@ -45,7 +45,7 @@ function allSessionsCountText(view){
   :'';
  const inventoryNote=sessionGroupInventoryTruncated()?' · subagent detail covers only the 1,000 most recent subagent runs, so older sessions may show fewer':'';
  const surfacedNote=view.surfacedParents?` · ${f(view.surfacedParents)} parent ${countWord(view.surfacedParents,'session')} shown for matching runs`:'';
- return `${f(view.matchedSessions)} of ${f(view.total)} sessions · ${money(cost)} covered spend · ${f(costCovered)} of ${f(statsRows.length)} cost-covered${localEstimates?` · includes ${f(localEstimates)} Cursor local ${countWord(localEstimates,'estimate')}`:''}${childNote}${surfacedNote}${inventoryNote}`;
+ return `${f(view.matchedSessions)} of ${f(view.total)} sessions · ${money(cost)} covered spend · ${f(costCovered)} of ${f(statsRows.length)} cost-covered${localEstimates?` · includes ${f(localEstimates)} Grok Build (Cursor) local ${countWord(localEstimates,'estimate')}`:''}${childNote}${surfacedNote}${inventoryNote}`;
 }
 function renderAllSessions(xs){
  if(!xs)return;
@@ -181,7 +181,7 @@ $('slist').onkeydown=event=>{
  selectSession(row.dataset.id);
 };
 function sessionCoverageCopy(totals,sessionCount,localEstimates){
- const costCovered=Number(totals?.costCovered)||0,tokenCovered=Number(totals?.tokenCovered)||0,estimateNote=localEstimates?` · includes ${f(localEstimates)} Cursor local ${countWord(localEstimates,'estimate')}`:'';
+ const costCovered=Number(totals?.costCovered)||0,tokenCovered=Number(totals?.tokenCovered)||0,estimateNote=localEstimates?` · includes ${f(localEstimates)} Grok Build (Cursor) local ${countWord(localEstimates,'estimate')}`:'';
  return {
   costNote:sessionCount?(costCovered?`${f(costCovered)} of ${f(sessionCount)} cost-covered sessions · ${money(Number(totals?.cost||0)/costCovered)}/covered session${estimateNote}`:'cost unavailable for matching sessions'):'no matching sessions',
   tokenTitle:tokenCovered?`${f(tokenCovered)} of ${f(sessionCount)} token-covered sessions${estimateNote}`:'token evidence unavailable',
@@ -213,5 +213,5 @@ function renderAllSessionStats(sessions){
  });
  const ranked=[...models.values()].sort((a,b)=>b.cost-a.cost||b.tokens-a.tokens||a.model.localeCompare(b.model));
  setLogText($('lf-model-count'),`${f(ranked.length)} ${countWord(ranked.length,'model')}`);
- setLogHtml($('lf-models'),ranked.length?ranked.slice(0,4).map(row=>`<div class=logModelRow><div><div class=logModelName title="${esc(row.model)} · ${esc(row.runtime)}">${esc(row.model)} · ${esc(row.runtime)}</div><div class=logModelMeta>${f(row.sessions)} ${countWord(row.sessions,'session')} · ${f(row.executions)} execs · ${row.tokenCovered?compactNumber(row.input)+' in · '+compactNumber(row.output)+' out'+(row.estimated?' · includes local estimates':''):'token evidence unavailable'}</div></div><div class=logModelValue><b class=mono>${costValueHtml(money(row.cost),Boolean(row.costCovered))}</b><span>${row.costCovered?pct(totals.cost?row.cost/totals.cost:0)+' of covered cost'+(row.estimated?' · API-rate estimate':''):'billing unavailable'}</span></div></div>`).join('')+(ranked.length>4?`<div class=logModelEmpty>+${f(ranked.length-4)} more ${countWord(ranked.length-4,'model runtime')}</div>`:''):'<div class=logModelEmpty>No model data for these filters</div>');
+ setLogHtml($('lf-models'),ranked.length?ranked.slice(0,4).map(row=>`<div class=logModelRow><div><div class=logModelName title="${esc(row.model)} · ${esc(runtimeName(row.runtime))}">${esc(row.model)} · ${esc(runtimeName(row.runtime))}</div><div class=logModelMeta>${f(row.sessions)} ${countWord(row.sessions,'session')} · ${f(row.executions)} execs · ${row.tokenCovered?compactNumber(row.input)+' in · '+compactNumber(row.output)+' out'+(row.estimated?' · includes local estimates':''):'token evidence unavailable'}</div></div><div class=logModelValue><b class=mono>${costValueHtml(money(row.cost),Boolean(row.costCovered))}</b><span>${row.costCovered?pct(totals.cost?row.cost/totals.cost:0)+' of covered cost'+(row.estimated?' · API-rate estimate':''):'billing unavailable'}</span></div></div>`).join('')+(ranked.length>4?`<div class=logModelEmpty>+${f(ranked.length-4)} more ${countWord(ranked.length-4,'model runtime')}</div>`:''):'<div class=logModelEmpty>No model data for these filters</div>');
 }

@@ -228,6 +228,27 @@ class ModelPricingBoundaryTests(unittest.TestCase):
         self.assertEqual(current_quote.input_per_million, 2.0)
         self.assertEqual(current_quote.output_per_million, 12.0)
 
+    def test_grok_build_sol_price_follows_the_openai_list_price(self):
+        for at, expected in (
+            (GPT_56_SOL_PRICE_UPDATE_AT - 1, (5.0, 0.5, 6.25, 30.0)),
+            (GPT_56_SOL_PRICE_UPDATE_AT, (4.0, 0.4, 5.0, 20.0)),
+            (GPT_56_SOL_PROMOTION_END_AT - 1, (4.0, 0.4, 5.0, 20.0)),
+            (GPT_56_SOL_PROMOTION_END_AT, (5.0, 0.5, 6.25, 30.0)),
+            (None, (5.0, 0.5, 6.25, 30.0)),
+        ):
+            with self.subTest(at=at):
+                when = datetime.fromtimestamp(at, timezone.utc) if at else None
+                quote = quote_for(PriceQuery(ModelRef("cursor", "gpt-5.6-sol"), when))
+                self.assertEqual(
+                    (
+                        quote.input_per_million,
+                        quote.cache_read_per_million,
+                        quote.cache_write_per_million,
+                        quote.output_per_million,
+                    ),
+                    expected,
+                )
+
     def test_sol_price_history_switches_at_both_ends_of_the_promotion(self):
         before = datetime.fromtimestamp(GPT_56_SOL_PRICE_UPDATE_AT - 1, timezone.utc)
         boundary = datetime.fromtimestamp(GPT_56_SOL_PRICE_UPDATE_AT, timezone.utc)

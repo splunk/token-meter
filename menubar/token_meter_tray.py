@@ -139,7 +139,7 @@ MENU_TABS = (
     ("overview", "All"),
     ("claude", "Claude"),
     ("codex", "Codex"),
-    ("cursor", "Cursor"),
+    ("cursor", "Grok Build (Cursor)"),
 )
 TITLE_METRICS = (
     ("cost", "Cost"),

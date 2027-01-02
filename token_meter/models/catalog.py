@@ -35,8 +35,8 @@ BUILTIN_PRICE_SOURCES = (
     },
     {
         "provider": "cursor",
-        "label": "Cursor Models & Pricing",
-        "url": "https://cursor.com/docs/models-and-pricing",
+        "label": "Grok Build (Cursor) Models & Pricing",
+        "url": "https://docs.grok.com/build/agents-window/models-and-pricing",
     },
     # Gemini rows were checked against this page on 2026-10-22.
     {
@@ -248,13 +248,15 @@ CURSOR_PRICE = {
     "grok-4.7-500k-fast": {
         "input": 6.0, "output": 18.0, "cache_write": 0.0, "cache_read": 1.50,
     },
-    # Cursor charges selected third-party models at the model's API price.
+    # Cursor is now Grok Build. It bills third-party models at the model's API list price. Teams and
+    # Enterprise plans add a $0.25 per 1M token rate to some models, which is not modeled.
     "claude-opus-5-5": {
         "input": 4.0, "output": 20.0, "cache_write": 5.0, "cache_read": 0.20,
     },
-    # Cursor lists this as promotional pricing through 2026-11-21.
+    # Grok Build's pricing page no longer lists this model (read 2026-12-29), so this is OpenAI's
+    # list price under the rule above. The promotion is kept in BUILTIN_MODEL_PRICE_HISTORY.
     "gpt-5.6-sol": {
-        "input": 4.0, "output": 20.0, "cache_write": 5.0, "cache_read": 0.40,
+        "input": 5.0, "output": 30.0, "cache_write": 6.25, "cache_read": 0.50,
     },
 }
 
@@ -397,7 +399,10 @@ BUILTIN_MODEL_PRICE_HISTORY = {
     "cursor": {
         "gpt-5.6-sol": (
             (None, _GPT_56_PRE_UPDATE_PRICE),
-            (GPT_56_SOL_PRICE_UPDATE_AT, CURSOR_PRICE["gpt-5.6-sol"]),
+            (GPT_56_SOL_PRICE_UPDATE_AT, _GPT_56_SOL_PROMOTION_PRICE),
+            # Cursor listed its promotion through 2026-11-21 (recorded 2026-09-30). OpenAI's list price
+            # stayed promotional until 2026-11-30, so this follows OpenAI's date.
+            (GPT_56_SOL_PROMOTION_END_AT, CURSOR_PRICE["gpt-5.6-sol"]),
         ),
     },
     "google": {

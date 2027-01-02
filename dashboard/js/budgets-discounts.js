@@ -241,7 +241,7 @@ function setBudgetEditorOpen(open,focus=false){
  if(input.value)input.select();
 }
 $('budget-plan-jump').onclick=()=>setBudgetEditorOpen($('budget-config').hidden,true);
-const DISCOUNT_LISTS={anthropic:['Anthropic','claude'],openai:['OpenAI','codex'],cursor:['Cursor','cursor'],kiro:['Kiro','kiro'],opencode:['OpenCode','opencode']};
+const DISCOUNT_LISTS={anthropic:['Anthropic','claude'],openai:['OpenAI','codex'],cursor:['Grok Build (Cursor)','cursor'],kiro:['Kiro','kiro'],opencode:['OpenCode','opencode']};
 const DISCOUNT_BILLED={direct:'The provider',bedrock:'AWS Bedrock',vertex:'Google Vertex',azure:'Microsoft Azure',any:'Anyone'};
 const DISCOUNT_OWN_LISTS=new Set(['cursor','kiro','opencode']);
 const DISCOUNT_CUE_KEY='tm_discount_cue_dismissed';

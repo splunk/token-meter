@@ -75,8 +75,38 @@ class DashboardModelsLayoutTests(DashboardLayoutCase):
             self.assertIn(marker, self.page)
 
     @unittest.skipUnless(shutil.which("node"), "Node.js is required for dashboard JavaScript")
+    def test_cursor_is_shown_as_grok_build_while_its_key_stays(self):
+        payload = self.run_chart_gap_harness(r"""
+const line=name=>page.match(new RegExp('^const '+name+'=.*$','m'))[0].replace(/^const /,'globalThis.');
+eval(line('runtimeName'));
+eval('globalThis.modelGroupKey='+page.match(/^function modelGroupKey.*$/m)[0]);
+process.stdout.write(JSON.stringify({names:['Cursor','Codex + Cursor','Codex','Grok','',null].map(value=>runtimeName(value)),key:modelGroupKey({model:'m',runtime:'Cursor'})}));
+""")
+
+        self.assertEqual(payload["names"], [
+            "Grok Build (Cursor)", "Codex + Grok Build (Cursor)", "Codex", "Grok", "", "",
+        ])
+        self.assertEqual(payload["key"], "m::Cursor")
+
+    def test_page_text_maps_the_stored_runtime_name(self):
+        raw = re.findall(r"(.{0,24})\$\{(?:esc\()?\w+\.runtime(?:\|\|'[^']*')?\)?\}", self.page)
+        shown = [before for before in raw if not re.search(r'(?:-runtime="|::|\\n|\\u0000|␟)$', before)]
+        self.assertEqual(shown, [])
+        for mapped in (
+            "${value===workRuntime?' selected':''}>${esc(runtimeName(value))}</option>",
+            "row.runtime,runtimeName(row.runtime),row.source",
+            "const source=[runtimeName(row.runtime),row.source]",
+            '<option value="${esc(runtime)}">${esc(runtimeName(runtime))}</option>',
+            "const runtimeLabel=session=>runtimeName(",
+            "textContent=`${runtimeName(row.runtime)} · ${row.plugin_id}",
+        ):
+            with self.subTest(mapped=mapped):
+                self.assertIn(mapped, self.page)
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js is required for dashboard JavaScript")
     def test_models_leaderboard_groups_variants_and_never_counts_missing_cost_as_zero(self):
         script = f"""
+globalThis.runtimeName=String;
 const fs=require('fs');
 const page=fs.readFileSync({json.dumps(str(Path(DASHBOARD_PAGE)))},'utf8');
 function extract(name){{let start=page.indexOf(`function ${{name}}(`);if(start<0)throw Error(`missing ${{name}}`);let i=page.indexOf('{{',start),depth=0;for(;i<page.length;i++){{if(page[i]==='{{')depth++;else if(page[i]==='}}'&&--depth===0)return page.slice(start,i+1);}}throw Error(`unclosed ${{name}}`);}}

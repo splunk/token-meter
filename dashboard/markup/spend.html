@@ -72,10 +72,10 @@
 	         <label class=budgetRuntimeInput><span>Budget</span><input id=budget-input-codex aria-label="Codex budget" type=number min=0 max=100000000 step=any value=0></label>
 	        </div>
 	        <div class=budgetRuntime id=budget-runtime-cursor data-runtime-id=cursor>
-	         <span class=budgetRuntimeName>Cursor</span>
+	         <span class=budgetRuntimeName>Grok Build (Cursor)</span>
 	         <span class=budgetRuntimeValue><b class=mono id=budget-runtime-spend-cursor>$0.00</b><small id=budget-runtime-share-cursor>0% of spend</small></span>
 	         <span class=budgetRuntimeTrack id=budget-runtime-track-cursor><i></i></span>
-           <label class=budgetRuntimeInput><span>Budget</span><input id=budget-input-cursor aria-label="Cursor budget" type=number min=0 max=100000000 step=any value=0></label>
+           <label class=budgetRuntimeInput><span>Budget</span><input id=budget-input-cursor aria-label="Grok Build (Cursor) budget" type=number min=0 max=100000000 step=any value=0></label>
 	       </div>
 	       <div class=budgetRuntime id=budget-runtime-opencode data-runtime-id=opencode>
 	        <span class=budgetRuntimeName>OpenCode</span>
@@ -93,7 +93,7 @@
      <div class=modelPriceTabs id=discount-tabs role=tablist aria-label="Discounts by provider"></div>
      <div class=modelPriceTableWrap><table class="tbl modelPriceTable"><thead><tr><th>Models from</th><th>Billed by</th><th class=num>Discount</th><th>From</th><th>Until</th><th>Note</th><th>Set by</th></tr></thead><tbody id=discount-rows></tbody></table></div>
      <div class="modelPriceAdd discountAdd" id=discount-form role=group aria-label="Add a discount">
-      <label><span>Models from</span><select id=d-list><option value=anthropic>Anthropic</option><option value=openai>OpenAI</option><option value=cursor>Cursor</option><option value=kiro>Kiro</option><option value=opencode>OpenCode</option></select></label>
+      <label><span>Models from</span><select id=d-list><option value=anthropic>Anthropic</option><option value=openai>OpenAI</option><option value=cursor>Grok Build (Cursor)</option><option value=kiro>Kiro</option><option value=opencode>OpenCode</option></select></label>
       <label><span>Billed by</span><select id=d-channel><option value=direct>The provider</option><option value=bedrock>AWS Bedrock</option><option value=vertex>Google Vertex</option><option value=azure>Microsoft Azure</option><option value=any>Anyone</option></select></label>
       <label><span>Discount %</span><input id=d-pct type=number min=0.01 max=99.99 step=0.01 placeholder=30></label>
       <label><span>From <i class=hint>blank = all past usage</i></span><input id=d-start type=date></label>

@@ -58,8 +58,8 @@ function chartLegendHtml(mode,cumulative=false){
   legendField('85% high','var(--bad)','High threshold: context is close to the model window limit.'),
  ].join('')+eventMarks;
  if(mode==='tokens') return [
-  legendField(cumulativeLabel+(cursor?'input context est':'input total'),'var(--c-input)',(cursor?'One trace-visible context snapshot per Cursor execution; this is a local proxy, not billable input.':'Total input/context tokens for each execution, including uncached input and prompt-cache tokens.')+cumulativeTip),
-  legendField(cumulativeLabel+(cursor?'visible output est':'output'),'var(--c-output)',(cursor?'Model-authored text persisted in Cursor bubbles, estimated at four characters per token.':'Model output tokens produced by the execution.')+cumulativeTip),
+  legendField(cumulativeLabel+(cursor?'input context est':'input total'),'var(--c-input)',(cursor?'One trace-visible context snapshot per Grok Build (Cursor) execution; this is a local proxy, not billable input.':'Total input/context tokens for each execution, including uncached input and prompt-cache tokens.')+cumulativeTip),
+  legendField(cumulativeLabel+(cursor?'visible output est':'output'),'var(--c-output)',(cursor?'Model-authored text persisted in Grok Build (Cursor) bubbles, estimated at four characters per token.':'Model output tokens produced by the execution.')+cumulativeTip),
   legendField(cumulativeLabel+'cache read','var(--c-cache-read)','Input tokens served from the provider prompt cache. These are usually cheaper than uncached input.'+cumulativeTip),
   legendField(cumulativeLabel+'cache write','var(--c-cache-write)','Input tokens written into the provider prompt cache for possible reuse later. Some providers may report zero.'+cumulativeTip),
   legendField(cumulativeLabel+'uncached input','var(--c-input)','Input tokens charged as normal input because they were new or did not hit prompt cache.'+cumulativeTip),
